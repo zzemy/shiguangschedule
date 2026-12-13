@@ -84,6 +84,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xingheyuzhuan.shiguangschedule.Destination
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamDiff
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamImportItem
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.IcsExamParser
 import com.xingheyuzhuan.shiguangschedule.data.db.main.ScheduleEvent
@@ -442,6 +443,7 @@ fun TodayScheduleScreen(
         NjuptExamSyncBottomSheet(
             state = examSyncState,
             savedClassCode = savedClassCode,
+            onCheckUpdates = viewModel::checkNjuptExamUpdates,
             onQuery = viewModel::syncNjuptExams,
             onImport = { exams ->
                 viewModel.batchAddEvents(exams.map { it.toScheduleEvent() })
@@ -1933,6 +1935,7 @@ private fun QuickImportCard(
 fun NjuptExamSyncBottomSheet(
     state: NjuptExamSyncUiState,
     savedClassCode: String,
+    onCheckUpdates: () -> Unit = {},
     onQuery: (String) -> Unit,
     onImport: (List<ExamImportItem>) -> Unit,
     onFallbackToIcs: () -> Unit,
@@ -1943,6 +1946,10 @@ fun NjuptExamSyncBottomSheet(
     }
     var selectedIndices by remember(state.exams) {
         mutableStateOf(state.exams.indices.toSet())
+    }
+
+    LaunchedEffect(Unit) {
+        onCheckUpdates()
     }
 
     LaunchedEffect(savedClassCode) {
@@ -1974,11 +1981,24 @@ fun NjuptExamSyncBottomSheet(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
+                val sourceLabel = state.source ?: "教务处"
+                val checkedLabel = state.lastCheckedAt?.let(::formatExamCheckedTime) ?: "尚未检查"
                 Text(
-                    text = "输入班级代码，从 StuDev 班级在线获取最新考试安排",
+                    text = "数据来源：$sourceLabel · 上次检查：$checkedLabel",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "输入班级代码，优先从教务处直连同步（失败自动回退 StuDev）",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline
                 )
+            }
+
+            state.diff?.takeIf { it.hasChanges }?.let { diff ->
+                ExamDiffSummaryCard(diff = diff)
             }
 
             OutlinedTextField(
@@ -2343,3 +2363,55 @@ private fun ExamImportItem.locationLine(): String? =
         .filter { it.isNotBlank() }
         .joinToString(" ")
         .ifBlank { null }
+
+@Composable
+private fun ExamDiffSummaryCard(diff: ExamDiff) {
+    val changeLines = buildList {
+        diff.added.forEach { add("新增：${it.courseName}") }
+        diff.updated.forEach { (newItem, _) -> add("变更：${newItem.courseName}") }
+        diff.removed.forEach { add("取消：${it.courseName}") }
+    }
+    val displayLines = if (changeLines.size <= 5) {
+        changeLines
+    } else {
+        changeLines.take(4) + "…等共 ${changeLines.size} 门课程"
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+        ),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = "检测到 ${diff.added.size} 场新增、${diff.updated.size} 场变更、${diff.removed.size} 场取消",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold
+            )
+            displayLines.forEach { line ->
+                Text(
+                    text = line,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+private fun formatExamCheckedTime(epochMillis: Long): String {
+    val localDateTime = Instant.fromEpochMilliseconds(epochMillis)
+        .toLocalDateTime(TimeZone.currentSystemDefault())
+    val month = localDateTime.month.number.toString().padStart(2, '0')
+    val day = localDateTime.day.toString().padStart(2, '0')
+    val hour = localDateTime.hour.toString().padStart(2, '0')
+    val minute = localDateTime.minute.toString().padStart(2, '0')
+    return "${localDateTime.year}-$month-$day $hour:$minute"
+}

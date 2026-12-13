@@ -2,9 +2,12 @@ package com.xingheyuzhuan.shiguangschedule.ui.today
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamDiff
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamImportItem
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamSyncException
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.NjuptExamSyncClient
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.NjuptJwcExamClient
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.computeExamDiff
 import com.xingheyuzhuan.shiguangschedule.data.db.main.Course
 import com.xingheyuzhuan.shiguangschedule.data.db.main.CourseTableConfig
 import com.xingheyuzhuan.shiguangschedule.data.db.main.CourseWithWeeks
@@ -46,13 +49,17 @@ class TodayScheduleViewModel(
     private val styleSettingsRepository: StyleSettingsRepository,
     private val timeScheduleRepository: TimeScheduleRepository,
     private val scheduleEventRepository: ScheduleEventRepository,
-    private val njuptExamSyncClient: NjuptExamSyncClient
+    private val njuptExamSyncClient: NjuptExamSyncClient,
+    private val njuptJwcExamClient: NjuptJwcExamClient
 ) : ViewModel() {
 
     companion object {
         const val DEFAULT_NJUPT_CLASS_CODE = "B000000"
         private const val DEFAULT_SEMESTER_TOTAL_WEEKS = 20
         private const val MAX_TIME_SORT_KEY = "99:99"
+        private const val EXAM_SOURCE_JWC = "教务处"
+        private const val EXAM_SOURCE_STUDEV = "StuDev"
+        private const val EXAM_CHECK_INTERVAL_MILLIS = 6L * 60L * 60L * 1000L
     }
 
     val gridStyle: StateFlow<ScheduleGridStyle> = styleSettingsRepository.styleFlow
@@ -196,12 +203,13 @@ class TodayScheduleViewModel(
     }
 
     /**
-     * 查询并同步南邮 StuDev 班级在线考试安排。
+     * 查询并同步南邮考试安排（优先直连教务处，失败或结果为空时回退 StuDev）。
      */
     fun syncNjuptExams(classCode: String) {
         val normalizedCode = classCode.filterNot { it.isWhitespace() }.uppercase()
         if (normalizedCode.isEmpty()) {
-            _njuptExamSyncState.value = NjuptExamSyncUiState(
+            _njuptExamSyncState.value = _njuptExamSyncState.value.copy(
+                isQuerying = false,
                 hasQueried = true,
                 errorMessage = "请输入班级代码"
             )
@@ -211,31 +219,140 @@ class TodayScheduleViewModel(
         njuptExamSyncJob?.cancel()
         njuptExamSyncJob = viewModelScope.launch {
             appSettingsRepository.saveNjuptExamClassCode(normalizedCode)
-            _njuptExamSyncState.value = NjuptExamSyncUiState(isQuerying = true)
+            _njuptExamSyncState.value = _njuptExamSyncState.value.copy(
+                isQuerying = true,
+                errorMessage = null
+            )
 
             try {
-                val exams = njuptExamSyncClient.fetchExams(normalizedCode)
-                _njuptExamSyncState.value = if (exams.isEmpty()) {
-                    NjuptExamSyncUiState(
+                val (exams, source) = fetchNjuptExamsWithFallback(normalizedCode)
+                val nowMillis = Clock.System.now().toEpochMilliseconds()
+                appSettingsRepository.saveNjuptExamLastCheckedAt(nowMillis)
+
+                if (exams.isEmpty()) {
+                    _njuptExamSyncState.value = _njuptExamSyncState.value.copy(
+                        isQuerying = false,
                         hasQueried = true,
-                        errorMessage = "未查询到该班级的考试安排"
+                        exams = emptyList(),
+                        errorMessage = "未查询到该班级的考试安排",
+                        source = source,
+                        lastCheckedAt = nowMillis,
+                        diff = null
                     )
                 } else {
-                    NjuptExamSyncUiState(
+                    val previousSnapshot = appSettingsRepository.getNjuptExamSnapshot(normalizedCode)
+                    val diff = previousSnapshot?.let { computeExamDiff(it, exams) }
+                    appSettingsRepository.saveNjuptExamSnapshot(normalizedCode, exams)
+                    appSettingsRepository.saveNjuptExamSource(source)
+
+                    _njuptExamSyncState.value = NjuptExamSyncUiState(
+                        isQuerying = false,
                         hasQueried = true,
-                        exams = exams
+                        exams = exams,
+                        errorMessage = null,
+                        source = source,
+                        lastCheckedAt = nowMillis,
+                        diff = diff
                     )
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _njuptExamSyncState.value = NjuptExamSyncUiState(
+                _njuptExamSyncState.value = _njuptExamSyncState.value.copy(
+                    isQuerying = false,
                     hasQueried = true,
                     errorMessage = (e as? ExamSyncException)?.message
                         ?: "网络连接失败，请检查网络后重试"
                 )
             }
         }
+    }
+
+    /**
+     * 检查南邮考试增量更新。
+     *
+     * 仅在已保存有效班级代码且距离上次检查超过 6 小时时发起真实网络请求；
+     * 无变化或网络失败时仅静默刷新状态，不向界面报错。
+     */
+    fun checkNjuptExamUpdates() {
+        if (njuptExamSyncJob?.isActive == true) return
+
+        njuptExamSyncJob = viewModelScope.launch {
+            val savedCode = appSettingsRepository.getNjuptExamClassCode()
+                .first()
+                .filterNot { it.isWhitespace() }
+                .uppercase()
+            val lastCheckedAt = appSettingsRepository.getNjuptExamLastCheckedAt().first()
+            val savedSource = appSettingsRepository.getNjuptExamSourceOnce()
+            val cachedSnapshot = if (savedCode.isNotEmpty() && savedCode != DEFAULT_NJUPT_CLASS_CODE) {
+                appSettingsRepository.getNjuptExamSnapshot(savedCode)
+            } else {
+                null
+            }
+
+            _njuptExamSyncState.value = _njuptExamSyncState.value.copy(
+                source = savedSource ?: _njuptExamSyncState.value.source,
+                lastCheckedAt = lastCheckedAt.takeIf { it > 0L },
+                exams = cachedSnapshot ?: _njuptExamSyncState.value.exams,
+                hasQueried = cachedSnapshot != null || _njuptExamSyncState.value.hasQueried
+            )
+
+            if (savedCode.isEmpty() || savedCode == DEFAULT_NJUPT_CLASS_CODE) return@launch
+
+            val nowMillis = Clock.System.now().toEpochMilliseconds()
+            if (lastCheckedAt > 0L && nowMillis - lastCheckedAt <= EXAM_CHECK_INTERVAL_MILLIS) {
+                return@launch
+            }
+
+            try {
+                val (exams, source) = fetchNjuptExamsWithFallback(savedCode)
+                appSettingsRepository.saveNjuptExamLastCheckedAt(nowMillis)
+
+                if (exams.isEmpty()) {
+                    _njuptExamSyncState.value = _njuptExamSyncState.value.copy(
+                        source = source,
+                        lastCheckedAt = nowMillis
+                    )
+                } else {
+                    val diff = cachedSnapshot?.let { computeExamDiff(it, exams) }
+                    appSettingsRepository.saveNjuptExamSnapshot(savedCode, exams)
+                    appSettingsRepository.saveNjuptExamSource(source)
+
+                    _njuptExamSyncState.value = _njuptExamSyncState.value.copy(
+                        hasQueried = true,
+                        exams = exams,
+                        errorMessage = null,
+                        source = source,
+                        lastCheckedAt = nowMillis,
+                        diff = diff
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // 自动更新检查失败或无变化时不报错打扰用户
+            }
+        }
+    }
+
+    /**
+     * 优先从教务处直连获取考试数据；失败或结果为空时自动回退 StuDev。
+     */
+    private suspend fun fetchNjuptExamsWithFallback(normalizedCode: String): Pair<List<ExamImportItem>, String> {
+        val jwcExams = try {
+            njuptJwcExamClient.fetchExams(normalizedCode)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+
+        if (jwcExams.isNotEmpty()) {
+            return jwcExams to EXAM_SOURCE_JWC
+        }
+
+        val studevExams = njuptExamSyncClient.fetchExams(normalizedCode)
+        return studevExams to EXAM_SOURCE_STUDEV
     }
 
     /**
@@ -325,7 +442,10 @@ data class NjuptExamSyncUiState(
     val isQuerying: Boolean = false,
     val hasQueried: Boolean = false,
     val exams: List<ExamImportItem> = emptyList(),
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val source: String? = null,
+    val lastCheckedAt: Long? = null,
+    val diff: ExamDiff? = null
 )
 
 data class CourseDisplayModel(

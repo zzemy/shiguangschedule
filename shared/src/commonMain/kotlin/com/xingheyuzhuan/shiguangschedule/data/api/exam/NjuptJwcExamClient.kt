@@ -1,0 +1,274 @@
+package com.xingheyuzhuan.shiguangschedule.data.api.exam
+
+import io.ktor.client.HttpClient
+import io.ktor.client.call.body
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.http.HttpHeaders
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.withContext
+import org.koin.core.annotation.Single
+
+/**
+ * 南邮教务处直连考试安排同步客户端。
+ *
+ * 直接抓取教务处通知公告页中的最新《考试安排表》文章及其 `.xlsx` 附件，
+ * 在本地解压解析后按班级代码过滤，作为优先数据源（失败或无数据时回退 StuDev）。
+ */
+@Single
+class NjuptJwcExamClient(
+    private val httpClient: HttpClient = defaultHttpClient
+) {
+
+    companion object {
+        private const val HOST = "https://jwc.njupt.edu.cn"
+        private const val LIST_URL = "$HOST/1594/list.htm"
+        private const val USER_AGENT = "Mozilla/5.0"
+
+        private val ANCHOR_REGEX =
+            Regex("""<a\b([^>]*)>(.*?)</a>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        private val HREF_REGEX =
+            Regex("""\bhref\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        private val TITLE_ATTR_REGEX =
+            Regex("""\btitle\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+        private val HTML_TAG_REGEX = Regex("""<[^>]+>""")
+        private val DATE_REGEX = Regex("""\d{4}-\d{2}-\d{2}""")
+        private val HREF_DATE_REGEX = Regex("""/(\d{4})/(\d{2})(\d{2})/""")
+        private val XLSX_LINK_REGEX =
+            Regex("""\bhref\s*=\s*["']([^"']*?\.xlsx(?:\?[^"']*)?)["']""", RegexOption.IGNORE_CASE)
+        private val EXAM_TIME_REGEX =
+            Regex("""(\d{4}-\d{2}-\d{2})\s*[(\（]\s*(\d{1,2}:\d{2})\s*[-~—–]\s*(\d{1,2}:\d{2})\s*[)\）]""")
+
+        val defaultHttpClient by lazy {
+            HttpClient {
+                expectSuccess = true
+            }
+        }
+    }
+
+    /**
+     * 按班级代码直连教务处查询考试安排。
+     *
+     * @param classCode 班级代码（如 B241505），匹配时忽略大小写与空白字符。
+     * @throws ExamSyncException 参数为空、网络异常或页面/附件结构异常时抛出。
+     */
+    suspend fun fetchExams(classCode: String): List<ExamImportItem> = withContext(Dispatchers.IO) {
+        val normalizedCode = normalizeCode(classCode)
+        if (normalizedCode.isEmpty()) throw ExamSyncException("请输入班级代码")
+
+        try {
+            val listHtml = fetchText(LIST_URL)
+            val articlePath = findLatestExamArticleHref(listHtml)
+                ?: throw ExamSyncException("未在教务处通知中找到考试安排表")
+            val articleUrl = resolveUrl(LIST_URL, articlePath)
+
+            val articleHtml = fetchText(articleUrl)
+            val xlsxUrls = extractXlsxUrls(articleHtml, articleUrl)
+            if (xlsxUrls.isEmpty()) {
+                throw ExamSyncException("教务处考试通知页面中未找到 Excel 附件")
+            }
+
+            val parsedItems = mutableListOf<ExamImportItem>()
+            for (xlsxUrl in xlsxUrls) {
+                val bytes = fetchBytes(xlsxUrl)
+                val entries = XlsxArchive.readEntries(
+                    bytes = bytes,
+                    names = listOf(JwcExamParser.ENTRY_SHARED_STRINGS, JwcExamParser.ENTRY_SHEET1)
+                )
+                val table = JwcExamParser.parse(entries)
+                parsedItems += parseTableForClass(table, normalizedCode)
+            }
+
+            parsedItems
+                .distinct()
+                .sortedWith(
+                    compareBy<ExamImportItem> { it.date }
+                        .thenBy { it.startTime ?: "99:99" }
+                        .thenBy { it.courseName }
+                )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ExamSyncException) {
+            throw e
+        } catch (e: Exception) {
+            throw ExamSyncException("教务处考试数据获取失败，请检查网络后重试", e)
+        }
+    }
+
+    private suspend fun fetchText(url: String): String =
+        fetchBytes(url).decodeToString()
+
+    private suspend fun fetchBytes(url: String): ByteArray =
+        httpClient.get(url) {
+            header(HttpHeaders.UserAgent, USER_AGENT)
+        }.body()
+
+    /**
+     * 从通知列表页 HTML 中查找标题含「考试安排表」的 `<a>` 链接，并取日期最新的一条。
+     */
+    internal fun findLatestExamArticleHref(listHtml: String): String? {
+        data class ArticleCandidate(val href: String, val date: String)
+
+        val candidates = mutableListOf<ArticleCandidate>()
+        ANCHOR_REGEX.findAll(listHtml).forEach { match ->
+            val attrs = match.groupValues[1]
+            val href = HREF_REGEX.find(attrs)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return@forEach
+            val rawText = JwcExamParser.unescapeXml(
+                match.groupValues[2].replace(HTML_TAG_REGEX, " ")
+            ).trim()
+            val titleAttr = TITLE_ATTR_REGEX.find(attrs)?.groupValues?.get(1)?.let(JwcExamParser::unescapeXml).orEmpty()
+
+            if (!rawText.contains("考试安排表") && !titleAttr.contains("考试安排表")) {
+                return@forEach
+            }
+
+            val dateFromText = DATE_REGEX.findAll(rawText).lastOrNull()?.value
+            val dateFromHref = HREF_DATE_REGEX.find(href)?.let { m ->
+                "${m.groupValues[1]}-${m.groupValues[2]}-${m.groupValues[3]}"
+            }
+            val date = dateFromText ?: dateFromHref ?: ""
+            candidates.add(ArticleCandidate(href = href, date = date))
+        }
+
+        return candidates.maxByOrNull { it.date }?.href
+    }
+
+    /**
+     * 提取文章页中所有 `.xlsx` 附件链接并转为绝对 URL。
+     */
+    internal fun extractXlsxUrls(articleHtml: String, articleUrl: String): List<String> {
+        return XLSX_LINK_REGEX.findAll(articleHtml)
+            .map { match -> resolveUrl(articleUrl, JwcExamParser.unescapeXml(match.groupValues[1].trim())) }
+            .distinct()
+            .toList()
+    }
+
+    /**
+     * 按表头映射提取指定班级的考试条目（兼容学校组织「教室名称」与学院组织「考试教室」）。
+     */
+    internal fun parseTableForClass(
+        rows: List<List<String>>,
+        normalizedClassCode: String
+    ): List<ExamImportItem> {
+        val headerIndex = rows.indexOfFirst { row ->
+            val headers = row.map(::normalizeHeader).toSet()
+            "课程名称" in headers && "班级名称" in headers && "考试时间" in headers
+        }
+        if (headerIndex < 0) return emptyList()
+
+        val headerRow = rows[headerIndex]
+        val colMap = mutableMapOf<String, Int>()
+        headerRow.forEachIndexed { index, raw ->
+            val key = normalizeHeader(raw)
+            if (key.isNotEmpty() && key !in colMap) {
+                colMap[key] = index
+            }
+        }
+
+        val campusCol = colMap["校区"]
+        val courseCol = colMap["课程名称"] ?: return emptyList()
+        val classCol = colMap["班级名称"] ?: return emptyList()
+        val teacherCol = colMap["任课教师"]
+        val timeCol = colMap["考试时间"] ?: return emptyList()
+        val locationCol = colMap["考试教室"] ?: colMap["教室名称"]
+
+        val results = mutableListOf<ExamImportItem>()
+        for (rowIdx in (headerIndex + 1) until rows.size) {
+            val row = rows[rowIdx]
+            val classRaw = row.getOrNull(classCol).orEmpty()
+            val classMatched = classRaw.split(',', '，', '、')
+                .any { token -> matchesClassCode(token, normalizedClassCode) }
+            if (!classMatched) continue
+
+            val courseName = row.getOrNull(courseCol)?.trim().orEmpty()
+            if (courseName.isEmpty()) continue
+
+            val parsedTime = parseExamTime(row.getOrNull(timeCol).orEmpty()) ?: continue
+
+            results.add(
+                ExamImportItem(
+                    courseName = courseName,
+                    date = parsedTime.date,
+                    startTime = parsedTime.startTime,
+                    endTime = parsedTime.endTime,
+                    location = locationCol?.let { row.getOrNull(it)?.trim()?.takeIf(String::isNotEmpty) },
+                    teacher = teacherCol?.let { formatTeacher(row.getOrNull(it)) },
+                    campus = campusCol?.let { row.getOrNull(it)?.trim()?.takeIf(String::isNotEmpty) }
+                )
+            )
+        }
+        return results
+    }
+
+    private fun resolveUrl(baseUrl: String, href: String): String {
+        val trimmed = href.trim()
+        return when {
+            trimmed.startsWith("http://", ignoreCase = true) ||
+                trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+            trimmed.startsWith("//") -> "https:$trimmed"
+            trimmed.startsWith("/") -> "$HOST$trimmed"
+            else -> "${baseUrl.substringBeforeLast('/')}/$trimmed"
+        }
+    }
+
+    private fun normalizeHeader(value: String): String =
+        value.filterNot { it.isWhitespace() }
+
+    private fun normalizeCode(value: String): String =
+        value.filterNot { it.isWhitespace() }.uppercase()
+
+    /**
+     * 匹配精确班级代码或带方向/重修后缀的分组标记（如 `B230603(CW)`）。
+     */
+    private fun matchesClassCode(token: String, normalizedCode: String): Boolean {
+        val normalizedToken = normalizeCode(token)
+        return normalizedToken == normalizedCode || normalizedToken.startsWith("$normalizedCode(")
+    }
+
+    /**
+     * 解析 `2027-01-05(10:25-12:15)` 形式的考试时间。
+     */
+    private fun parseExamTime(raw: String): ParsedExamTime? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+
+        val match = EXAM_TIME_REGEX.find(trimmed)
+        if (match != null) {
+            return ParsedExamTime(
+                date = match.groupValues[1],
+                startTime = padHour(match.groupValues[2]),
+                endTime = padHour(match.groupValues[3])
+            )
+        }
+
+        val dateOnly = DATE_REGEX.find(trimmed)?.value ?: return null
+        return ParsedExamTime(date = dateOnly, startTime = null, endTime = null)
+    }
+
+    private fun padHour(hhmm: String): String {
+        val colon = hhmm.indexOf(':')
+        if (colon == 1) return "0$hhmm"
+        return hhmm
+    }
+
+    /**
+     * 教务处表格教师列格式为 `工号/姓名,工号/姓名`，提取姓名并用 `" / "` 连接。
+     */
+    private fun formatTeacher(raw: String?): String? {
+        val names = raw
+            ?.split(',', '，', '、')
+            ?.map { it.substringAfter('/', it).trim() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+        return names.takeIf { it.isNotEmpty() }?.joinToString(" / ")
+    }
+
+    private data class ParsedExamTime(
+        val date: String,
+        val startTime: String?,
+        val endTime: String?
+    )
+}

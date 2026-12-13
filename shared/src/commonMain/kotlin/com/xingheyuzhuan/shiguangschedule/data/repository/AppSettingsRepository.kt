@@ -3,7 +3,9 @@ package com.xingheyuzhuan.shiguangschedule.data.repository
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamImportItem
 import com.xingheyuzhuan.shiguangschedule.data.db.main.CourseTableConfig
 import com.xingheyuzhuan.shiguangschedule.data.db.main.CourseTableConfigDao
 import com.xingheyuzhuan.shiguangschedule.data.db.main.CourseTableDao
@@ -67,6 +69,10 @@ class AppSettingsRepository(
     )
 
     private val NJUPT_EXAM_CLASS_CODE_KEY = stringPreferencesKey("njupt_exam_class_code")
+    private val NJUPT_EXAM_SNAPSHOTS_JSON_KEY = stringPreferencesKey("njupt_exam_snapshots_json")
+    private val NJUPT_EXAM_LAST_CHECKED_AT_KEY = longPreferencesKey("njupt_exam_last_checked_at")
+    private val NJUPT_EXAM_SOURCE_KEY = stringPreferencesKey("njupt_exam_source")
+    private val examSnapshotJson = Json { ignoreUnknownKeys = true }
 
     // 应用全局设置 (DataStore)
 
@@ -92,6 +98,67 @@ class AppSettingsRepository(
     suspend fun saveNjuptExamClassCode(classCode: String) {
         dataStore.edit { prefs ->
             prefs[NJUPT_EXAM_CLASS_CODE_KEY] = classCode.trim().uppercase()
+        }
+    }
+
+    /**
+     * 获取指定班级的本地南邮考试快照（不存在时返回 null）。
+     */
+    suspend fun getNjuptExamSnapshot(classCode: String): List<ExamImportItem>? {
+        val normalizedCode = classCode.filterNot { it.isWhitespace() }.uppercase()
+        if (normalizedCode.isEmpty()) return null
+        val rawJson = dataStore.data.first()[NJUPT_EXAM_SNAPSHOTS_JSON_KEY] ?: return null
+        val map = runCatching {
+            examSnapshotJson.decodeFromString<Map<String, List<ExamImportItem>>>(rawJson)
+        }.getOrNull() ?: return null
+        return map[normalizedCode]
+    }
+
+    /**
+     * 按班级代码保存南邮考试快照 JSON。
+     */
+    suspend fun saveNjuptExamSnapshot(classCode: String, exams: List<ExamImportItem>) {
+        val normalizedCode = classCode.filterNot { it.isWhitespace() }.uppercase()
+        if (normalizedCode.isEmpty()) return
+        dataStore.edit { prefs ->
+            val currentMap = prefs[NJUPT_EXAM_SNAPSHOTS_JSON_KEY]?.let { raw ->
+                runCatching {
+                    examSnapshotJson.decodeFromString<Map<String, List<ExamImportItem>>>(raw)
+                }.getOrNull()
+            }.orEmpty().toMutableMap()
+            currentMap[normalizedCode] = exams
+            prefs[NJUPT_EXAM_SNAPSHOTS_JSON_KEY] = examSnapshotJson.encodeToString(currentMap)
+        }
+    }
+
+    /**
+     * 获取上次检查南邮考试更新的时间戳（epochMillis）。
+     */
+    fun getNjuptExamLastCheckedAt(): Flow<Long> = dataStore.data.map { prefs ->
+        prefs[NJUPT_EXAM_LAST_CHECKED_AT_KEY] ?: 0L
+    }
+
+    /**
+     * 保存上次检查南邮考试更新的时间戳（epochMillis）。
+     */
+    suspend fun saveNjuptExamLastCheckedAt(epochMillis: Long) {
+        dataStore.edit { prefs ->
+            prefs[NJUPT_EXAM_LAST_CHECKED_AT_KEY] = epochMillis
+        }
+    }
+
+    /**
+     * 获取最近一次南邮考试同步的数据来源（如 `"教务处"` / `"StuDev"`）。
+     */
+    suspend fun getNjuptExamSourceOnce(): String? =
+        dataStore.data.first()[NJUPT_EXAM_SOURCE_KEY]?.takeIf { it.isNotBlank() }
+
+    /**
+     * 保存最近一次南邮考试同步的数据来源。
+     */
+    suspend fun saveNjuptExamSource(source: String) {
+        dataStore.edit { prefs ->
+            prefs[NJUPT_EXAM_SOURCE_KEY] = source
         }
     }
 
