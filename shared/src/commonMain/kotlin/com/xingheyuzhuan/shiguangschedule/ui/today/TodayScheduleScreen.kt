@@ -1410,7 +1410,7 @@ fun AddScheduleEventBottomSheet(
                     QuickImportCard(
                         emoji = "⚡",
                         title = "同步南邮考试",
-                        subtitle = "StuDev 班级在线",
+                        subtitle = "教务处直连 · 自动检测变更",
                         onClick = onOpenNjuptSync,
                         modifier = Modifier.weight(1f)
                     )
