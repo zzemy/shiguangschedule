@@ -21,10 +21,20 @@ class ExamSyncException(message: String, cause: Throwable? = null) : Exception(m
 /**
  * 南邮 StuDev 班级在线考试同步客户端。
  *
+ * 数据域：`https://data.studev.cn`（旧域 `studev.hicancan.top` 已 301 跳转）。
+ *
  * 数据链路：
- * 1. `/pwa-release.json` 获取数据版本与服务端学期；
- * 2. `{base}/exams/{exams}/index.json` 获取班级分组列表；
- * 3. 按班级代码匹配分组后，读取 `classes/{entry}.json` 中的考试明细。
+ * 1. `GET {HOST}/campus-pointer-v5.json` 获取版本指针，返回 `base`（如 `/data/v5-r20261212231203562`）、
+ *    `exams`（服务端学期，如 `2026-2027-1`）、`teaching` 等字段；旧的 `/pwa-release.json`
+ *    已返回 SPA 的 HTML，不再可用；
+ * 2. `GET {base}/exams/{exams}/index.json` 获取班级索引，形如
+ *    `{"classes":[...],"sources":[...],"checked":...,"history":[...]}`；
+ * 3. 按班级代码匹配 `classes` 中的条目后，读取 `GET {base}/exams/{exams}/classes/{entry}.json`，
+ *    形如 `{"exams":[...],"changes":[...]}`，取其中的考试明细。
+ *
+ * 考试字段包括 `kind`、`subtype`、`classes`、`course{code,name}`、`teacher`、`campus`、
+ * `location`、`room`、`date`、`start`、`end`、`students`、`note`、`source`、`id`；
+ * 未使用的字段依赖 `ignoreUnknownKeys` 忽略。
  */
 @Single
 class NjuptExamSyncClient(
@@ -32,7 +42,7 @@ class NjuptExamSyncClient(
 ) {
 
     companion object {
-        private const val HOST = "https://studev.hicancan.top"
+        private const val HOST = "https://data.studev.cn"
 
         val defaultHttpClient by lazy {
             HttpClient {
@@ -58,7 +68,7 @@ class NjuptExamSyncClient(
         if (normalizedCode.isEmpty()) throw ExamSyncException("请输入班级代码")
 
         try {
-            val release = httpClient.get("$HOST/pwa-release.json").body<ReleaseManifest>()
+            val release = httpClient.get("$HOST/campus-pointer-v5.json").body<ReleaseManifest>()
             val base = release.base.trim().trimEnd('/')
             val term = release.exams.trim()
             if (base.isEmpty() || term.isEmpty()) {
@@ -121,11 +131,14 @@ class NjuptExamSyncClient(
     }
 
     /**
-     * 服务端教师字段形如 `工号/姓名,工号/姓名`，展示时仅保留姓名。
+     * 服务端教师字段存在两种格式：
+     * - 新格式用中文顿号分隔姓名，如 `李欣2、王永进`；
+     * - 旧格式用半角逗号分隔 `工号/姓名`，如 `123456/张三,654321/李四`。
+     * 展示时仅保留姓名，并用 ` / ` 连接。
      */
     private fun formatTeacher(raw: String?): String? {
         val names = raw
-            ?.split(',')
+            ?.split('、', ',')
             ?.map { it.substringAfter('/', it).trim() }
             ?.filter { it.isNotEmpty() }
             .orEmpty()
