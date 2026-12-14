@@ -54,6 +54,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -87,6 +89,8 @@ fun ExamCenterScreen(
     var classCode by remember(savedClassCode) {
         mutableStateOf(savedClassCode.ifBlank { ExamCenterViewModel.DEFAULT_NJUPT_CLASS_CODE })
     }
+    var studentId by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
     var selectedIndices by remember(state.exams, state.tableHasClassColumn) {
         mutableStateOf(
             state.exams.mapIndexedNotNull { index, item ->
@@ -104,18 +108,25 @@ fun ExamCenterScreen(
         viewModel.checkUpdates()
     }
 
+    LaunchedEffect(state.jwglxtLoggedIn) {
+        if (state.jwglxtLoggedIn) {
+            password = ""
+        }
+    }
+
     LaunchedEffect(savedClassCode) {
         if (classCode.isBlank()) {
             classCode = savedClassCode.ifBlank { ExamCenterViewModel.DEFAULT_NJUPT_CLASS_CODE }
         }
     }
 
+    val isPersonalMode = state.dataSourceMode == ExamCenterViewModel.DATA_SOURCE_PERSONAL
     val matchedCount = remember(state.exams) {
         state.exams.count { it.matchState == ExamMatchState.Matched }
     }
-    // 新表无班级列且课表已加载时，强制只显示课表匹配的课程
-    val forceOnlyMyCourses = !state.tableHasClassColumn && state.myCoursesLoaded
-    val effectiveOnlyMyCourses = forceOnlyMyCourses || (state.myCoursesLoaded && state.showOnlyMyCourses)
+    // 个人考试数据源下全部为本人考试，不启用课表筛选；公开新表无班级列且课表已加载时强制只看我的课
+    val forceOnlyMyCourses = !isPersonalMode && !state.tableHasClassColumn && state.myCoursesLoaded
+    val effectiveOnlyMyCourses = !isPersonalMode && (forceOnlyMyCourses || (state.myCoursesLoaded && state.showOnlyMyCourses))
     val visibleIndexedExams = remember(state.exams, effectiveOnlyMyCourses) {
         state.exams.mapIndexed { index, item -> index to item }
             .filter { (_, item) ->
@@ -158,18 +169,45 @@ fun ExamCenterScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item(key = "sync_card") {
-                ExamSyncCard(
-                    classCode = classCode,
-                    onClassCodeChange = { newValue ->
-                        classCode = newValue.uppercase().filterNot { it.isWhitespace() }
-                    },
-                    onSync = { viewModel.syncExams(classCode) },
-                    isQuerying = state.isQuerying,
-                    source = state.source,
-                    lastCheckedAt = state.lastCheckedAt,
-                    diff = state.diff
+            item(key = "jwglxt_card") {
+                JwglxtAccountCard(
+                    loggedIn = state.jwglxtLoggedIn,
+                    busy = state.jwglxtBusy,
+                    errorMessage = state.jwglxtError,
+                    studentId = studentId,
+                    onStudentIdChange = { studentId = it.filterNot { ch -> ch.isWhitespace() } },
+                    password = password,
+                    onPasswordChange = { password = it },
+                    onLogin = { viewModel.loginJwglxt(studentId, password) },
+                    onLogout = {
+                        password = ""
+                        viewModel.logoutJwglxt()
+                    }
                 )
+            }
+
+            item(key = "sync_card") {
+                if (state.jwglxtLoggedIn) {
+                    PersonalExamSyncCard(
+                        onSync = { viewModel.refreshPersonalExams() },
+                        isQuerying = state.isQuerying,
+                        lastCheckedAt = state.lastCheckedAt,
+                        diff = state.diff
+                    )
+                } else {
+                    ExamSyncCard(
+                        classCode = classCode,
+                        onClassCodeChange = { newValue ->
+                            classCode = newValue.uppercase().filterNot { it.isWhitespace() }
+                        },
+                        onSync = { viewModel.syncExams(classCode) },
+                        isQuerying = state.isQuerying,
+                        enabled = !state.isQuerying && !state.jwglxtBusy,
+                        source = state.source,
+                        lastCheckedAt = state.lastCheckedAt,
+                        diff = state.diff
+                    )
+                }
             }
 
             if (state.isQuerying) {
@@ -200,55 +238,69 @@ fun ExamCenterScreen(
                 item(key = "error") {
                     ExamSyncErrorCard(
                         message = state.errorMessage!!,
-                        onRetry = { viewModel.syncExams(classCode) }
+                        onRetry = {
+                            if (state.jwglxtLoggedIn) {
+                                viewModel.refreshPersonalExams()
+                            } else {
+                                viewModel.syncExams(classCode)
+                            }
+                        }
                     )
                 }
-            } else if (state.exams.isNotEmpty() && !state.tableHasClassColumn && !state.myCoursesLoaded) {
+            } else if (state.exams.isNotEmpty() && !isPersonalMode && !state.tableHasClassColumn && !state.myCoursesLoaded) {
                 item(key = "empty_new_table_no_courses") {
                     EmptyNewTableNoCoursesCard()
                 }
             } else if (state.exams.isNotEmpty()) {
                 item(key = "filter_row") {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (!state.tableHasClassColumn) {
-                            Text(
-                                text = "新表按你的课表筛选，同一课程可能有多个考场，以教务系统个人考试查询为准",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            FilterChip(
-                                selected = effectiveOnlyMyCourses,
-                                onClick = { viewModel.setShowOnlyMyCourses(true) },
-                                label = { Text("只看我的课") }
-                            )
-                            if (!forceOnlyMyCourses) {
-                                FilterChip(
-                                    selected = !effectiveOnlyMyCourses,
-                                    onClick = { viewModel.setShowOnlyMyCourses(false) },
-                                    label = { Text("全部") }
+                    if (isPersonalMode) {
+                        Text(
+                            text = "数据来源：教务系统 · 个人考试",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (!state.tableHasClassColumn) {
+                                Text(
+                                    text = "新表按你的课表筛选，同一课程可能有多个考场，以教务系统个人考试查询为准",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            Spacer(modifier = Modifier.weight(1f))
-                            Text(
-                                text = "课表匹配 $matchedCount 门",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (!state.myCoursesLoaded) {
-                            Text(
-                                text = "当前课表暂无课程，展示本班全部考试",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.outline
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = effectiveOnlyMyCourses,
+                                    onClick = { viewModel.setShowOnlyMyCourses(true) },
+                                    label = { Text("只看我的课") }
+                                )
+                                if (!forceOnlyMyCourses) {
+                                    FilterChip(
+                                        selected = !effectiveOnlyMyCourses,
+                                        onClick = { viewModel.setShowOnlyMyCourses(false) },
+                                        label = { Text("全部") }
+                                    )
+                                }
+                                Spacer(modifier = Modifier.weight(1f))
+                                Text(
+                                    text = "课表匹配 $matchedCount 门",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (!state.myCoursesLoaded) {
+                                Text(
+                                    text = "当前课表暂无课程，展示本班全部考试",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.outline
+                                )
+                            }
                         }
                     }
                 }
@@ -277,10 +329,10 @@ fun ExamCenterScreen(
                     }
                 } else {
                     item(key = "result_header") {
-                        val sectionTitle = if (effectiveOnlyMyCourses) {
-                            "我的课表考试 ${visibleIndexedExams.size} 门"
-                        } else {
-                            "共找到 ${state.exams.size} 门考试"
+                        val sectionTitle = when {
+                            isPersonalMode -> "我的个人考试 ${visibleIndexedExams.size} 门"
+                            effectiveOnlyMyCourses -> "我的课表考试 ${visibleIndexedExams.size} 门"
+                            else -> "共找到 ${state.exams.size} 门考试"
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -369,10 +421,32 @@ fun ExamCenterScreen(
                 }
             } else if (state.hasQueried) {
                 item(key = "empty_queried") {
-                    if (!state.tableHasClassColumn && !state.myCoursesLoaded) {
-                        EmptyNewTableNoCoursesCard()
-                    } else {
-                        ExamSyncErrorCard(
+                    when {
+                        isPersonalMode -> {
+                            Card(
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                ),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "当前学期暂未查询到个人考试安排",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    OutlinedButton(onClick = { viewModel.refreshPersonalExams() }) {
+                                        Text("重新查询")
+                                    }
+                                }
+                            }
+                        }
+                        !state.tableHasClassColumn && !state.myCoursesLoaded -> EmptyNewTableNoCoursesCard()
+                        else -> ExamSyncErrorCard(
                             message = "未查询到该班级的考试安排",
                             onRetry = { viewModel.syncExams(classCode) }
                         )
@@ -439,11 +513,243 @@ fun ExamCenterScreen(
 }
 
 @Composable
+private fun JwglxtAccountCard(
+    loggedIn: Boolean,
+    busy: Boolean,
+    errorMessage: String?,
+    studentId: String,
+    onStudentIdChange: (String) -> Unit,
+    password: String,
+    onPasswordChange: (String) -> Unit,
+    onLogin: () -> Unit,
+    onLogout: () -> Unit
+) {
+    OutlinedCard(
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        if (loggedIn) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "教务系统",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "已登录 · 个人考试数据源",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                TextButton(onClick = onLogout) {
+                    Text("退出登录")
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "登录教务系统（推荐）",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "用学号登录后直接读取你的个人考试与准确考场",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                OutlinedTextField(
+                    value = studentId,
+                    onValueChange = onStudentIdChange,
+                    label = { Text("学号") },
+                    enabled = !busy,
+                    trailingIcon = {
+                        if (studentId.isNotEmpty() && !busy) {
+                            IconButton(onClick = { onStudentIdChange("") }) {
+                                Icon(
+                                    painter = painterResource(Res.drawable.close_24px),
+                                    contentDescription = "清除学号",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Characters,
+                        keyboardType = KeyboardType.Text,
+                        imeAction = ImeAction.Next
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = onPasswordChange,
+                    label = { Text("密码") },
+                    enabled = !busy,
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (!busy && studentId.isNotBlank() && password.isNotEmpty()) {
+                                onLogin()
+                            }
+                        }
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                errorMessage?.takeIf { it.isNotBlank() }?.let { error ->
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = onLogin,
+                    enabled = !busy && studentId.isNotBlank() && password.isNotEmpty(),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    if (busy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "登录中…",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    } else {
+                        Text(
+                            text = "登录",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PersonalExamSyncCard(
+    onSync: () -> Unit,
+    isQuerying: Boolean,
+    lastCheckedAt: Long?,
+    diff: ExamDiff?
+) {
+    val checkedLabel = lastCheckedAt?.let(::formatExamCheckedTime) ?: "尚未检查"
+
+    OutlinedCard(
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "个人考试同步",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "数据来源：教务系统 · 个人考试 · 上次检查：$checkedLabel",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Button(
+                onClick = onSync,
+                enabled = !isQuerying,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                if (isQuerying) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "同步中…",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                } else {
+                    Text(
+                        text = "同步我的考试",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            diff?.takeIf { it.hasChanges }?.let { validDiff ->
+                ExamDiffSummaryCard(diff = validDiff)
+            }
+        }
+    }
+}
+
+@Composable
 private fun ExamSyncCard(
     classCode: String,
     onClassCodeChange: (String) -> Unit,
     onSync: () -> Unit,
     isQuerying: Boolean,
+    enabled: Boolean,
     source: String,
     lastCheckedAt: Long?,
     diff: ExamDiff?
@@ -463,7 +769,7 @@ private fun ExamSyncCard(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "南邮考试同步",
+                    text = "公开考试安排 · 公开表（不含个人考场）",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -501,7 +807,7 @@ private fun ExamSyncCard(
                 ),
                 keyboardActions = KeyboardActions(
                     onSearch = {
-                        if (!isQuerying) onSync()
+                        if (enabled) onSync()
                     }
                 ),
                 modifier = Modifier.fillMaxWidth()
@@ -509,7 +815,7 @@ private fun ExamSyncCard(
 
             Button(
                 onClick = onSync,
-                enabled = !isQuerying,
+                enabled = enabled,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()

@@ -28,8 +28,8 @@ android {
         applicationId = "com.xingheyuzhuan.shiguangschedule"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 60
-        versionName = "2.1.0-njupt.28"
+        versionCode = 61
+        versionName = "2.1.0-njupt.29"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

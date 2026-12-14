@@ -1,0 +1,534 @@
+package com.xingheyuzhuan.shiguangschedule.data.api.exam
+
+import io.ktor.client.HttpClient
+import io.ktor.client.network.sockets.SocketTimeoutException
+import io.ktor.client.plugins.HttpRequestTimeoutException
+import io.ktor.client.request.forms.FormDataContent
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.HttpHeaders
+import io.ktor.http.Parameters
+import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.number
+import kotlinx.datetime.toLocalDateTime
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import org.koin.core.annotation.Single
+import kotlin.concurrent.Volatile
+import kotlin.time.Clock
+
+/**
+ * 南邮正方教务系统（jwglxt.njupt.edu.cn）直连客户端。
+ *
+ * 负责登录会话维持与个人考试安排查询，可直接获取包含考场与座位号的个人考试数据。
+ */
+@Single
+class JwglxtClient(
+    private val httpClient: HttpClient = defaultHttpClient
+) {
+    /**
+     * 解析后的考试时间结构。
+     */
+    internal data class ParsedExamTime(
+        val date: String,
+        val startTime: String?,
+        val endTime: String?
+    )
+
+    private val sessionMutex = Mutex()
+
+    @Volatile
+    private var cookieStore: Map<String, String> = emptyMap()
+
+    @Volatile
+    private var loggedIn: Boolean = false
+
+    companion object {
+        private const val BASE_URL = "http://jwglxt.njupt.edu.cn"
+        private const val LOGIN_URL = "$BASE_URL/xtgl/login_slogin.html"
+        private const val PUBLIC_KEY_URL = "$BASE_URL/xtgl/login_getPublicKey.html"
+        private const val EXAM_QUERY_URL = "$BASE_URL/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105"
+        private const val EXAM_REFERER_URL = "$BASE_URL/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105&layout=default"
+        private const val USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+        private val json = Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+        }
+
+        private val INPUT_TAG_REGEX = Regex(
+            """<input\b[^>]*>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        private val CSRF_NAME_OR_ID_REGEX = Regex(
+            """\b(?:name|id)\s*=\s*["']csrftoken["']""",
+            RegexOption.IGNORE_CASE
+        )
+        private val VALUE_ATTR_REGEX = Regex(
+            """\bvalue\s*=\s*["']([^"']*)["']""",
+            RegexOption.IGNORE_CASE
+        )
+        private val TIPS_ELEMENT_REGEX = Regex(
+            """<(?:p|span|div)\b[^>]*\bid\s*=\s*["']tips["'][^>]*>(.*?)</(?:p|span|div)>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        private val DANGER_ELEMENT_REGEX = Regex(
+            """<(?:p|span|div)\b[^>]*\bclass\s*=\s*["'][^"']*bg_danger[^"']*["'][^>]*>(.*?)</(?:p|span|div)>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        )
+        private val HTML_TAG_REGEX = Regex("""<[^>]+>""")
+        private val WHITESPACE_REGEX = Regex("""\s+""")
+
+        private val EXAM_TIME_REGEX = Regex(
+            """(\d{4}-\d{2}-\d{2})\s*[(\（]?\s*(\d{1,2}:\d{2})\s*[-~—–]\s*(\d{1,2}:\d{2})\s*[)\）]?"""
+        )
+        private val DATE_REGEX = Regex("""\d{4}-\d{2}-\d{2}""")
+
+        val defaultHttpClient by lazy {
+            HttpClient {
+                expectSuccess = false
+                followRedirects = false
+            }
+        }
+    }
+
+    /**
+     * 判断当前是否已持有有效的教务系统登录态。
+     */
+    fun isLoggedIn(): Boolean =
+        loggedIn && cookieStore.keys.any { it.equals("JSESSIONID", ignoreCase = true) }
+
+    /**
+     * 退出登录并清除本地会话与 Cookie。
+     */
+    suspend fun logout() {
+        sessionMutex.withLock {
+            clearSessionLocked()
+        }
+    }
+
+    /**
+     * 登录正方教务系统。
+     *
+     * @param studentId 学号
+     * @param password 教务系统密码
+     * @throws ExamSyncException 登录失败（账号或密码错误、需要验证码、网络异常等）时抛出
+     */
+    suspend fun login(studentId: String, password: String): Unit = withContext(Dispatchers.IO) {
+        val trimmedId = studentId.trim()
+        if (trimmedId.isEmpty() || password.isEmpty()) {
+            throw ExamSyncException("学号或密码不能为空")
+        }
+
+        sessionMutex.withLock {
+            clearSessionLocked()
+            try {
+                // 1. 请求登录页获取 csrftoken 与初始 JSESSIONID Cookie
+                val loginPageResp = httpClient.get(LOGIN_URL) {
+                    header(HttpHeaders.UserAgent, USER_AGENT)
+                }
+                updateCookiesLocked(loginPageResp)
+                if (!loginPageResp.status.isSuccess()) {
+                    throw ExamSyncException("教务系统暂时无法访问（HTTP ${loginPageResp.status.value}）")
+                }
+                val loginPageHtml = loginPageResp.bodyAsText()
+                val csrfToken = extractCsrfToken(loginPageHtml)
+                    ?: throw ExamSyncException("无法获取登录令牌，请稍后重试")
+
+                // 2. 获取 RSA 公钥并加密密码
+                val timestamp = Clock.System.now().toEpochMilliseconds()
+                val publicKeyResp = httpClient.get("$PUBLIC_KEY_URL?time=$timestamp") {
+                    header(HttpHeaders.UserAgent, USER_AGENT)
+                    header("Referer", LOGIN_URL)
+                    attachCookieHeaderLocked(this)
+                }
+                updateCookiesLocked(publicKeyResp)
+                if (!publicKeyResp.status.isSuccess()) {
+                    throw ExamSyncException("获取登录公钥失败（HTTP ${publicKeyResp.status.value}）")
+                }
+                val keyJson = json.parseToJsonElement(publicKeyResp.bodyAsText()).jsonObject
+                val modulus = firstString(keyJson, "modulus")
+                    ?: throw ExamSyncException("教务系统公钥数据异常")
+                val exponent = firstString(keyJson, "exponent")
+                    ?: throw ExamSyncException("教务系统公钥数据异常")
+
+                val encryptedPassword = rsaEncryptPassword(password, modulus, exponent)
+
+                // 3. 提交表单登录
+                val loginPostResp = httpClient.post(LOGIN_URL) {
+                    header(HttpHeaders.UserAgent, USER_AGENT)
+                    header("Referer", LOGIN_URL)
+                    header(HttpHeaders.Origin, BASE_URL)
+                    attachCookieHeaderLocked(this)
+                    setBody(
+                        FormDataContent(
+                            Parameters.build {
+                                append("csrftoken", csrfToken)
+                                append("yhm", trimmedId)
+                                append("mm", encryptedPassword)
+                                append("language", "zh_CN")
+                            }
+                        )
+                    )
+                }
+                updateCookiesLocked(loginPostResp)
+
+                val statusCode = loginPostResp.status.value
+                if (statusCode in 300..399) {
+                    val location = loginPostResp.headers[HttpHeaders.Location].orEmpty()
+                    if (location.contains("index_initMenu", ignoreCase = true) ||
+                        (location.isNotBlank() && !location.contains("login_slogin", ignoreCase = true))
+                    ) {
+                        if (!cookieStore.keys.any { it.equals("JSESSIONID", ignoreCase = true) }) {
+                            throw ExamSyncException("登录异常：未获取到会话 Cookie")
+                        }
+                        loggedIn = true
+                        return@withLock
+                    }
+                    throw ExamSyncException("账号或密码错误")
+                }
+
+                if (statusCode in 200..299) {
+                    val bodyHtml = loginPostResp.bodyAsText()
+                    throw ExamSyncException(classifyLoginFailure(bodyHtml))
+                }
+
+                throw ExamSyncException("教务系统登录失败（HTTP $statusCode）")
+            } catch (e: TimeoutCancellationException) {
+                clearSessionLocked()
+                throw ExamSyncException("网络失败：连接教务系统超时", e)
+            } catch (e: CancellationException) {
+                clearSessionLocked()
+                throw e
+            } catch (e: ExamSyncException) {
+                clearSessionLocked()
+                throw e
+            } catch (e: Exception) {
+                clearSessionLocked()
+                throw ExamSyncException("网络失败：${classifyNetworkError(e)}", e)
+            }
+        }
+    }
+
+    /**
+     * 查询当前学期的个人考试安排（含考场与座位号）。
+     *
+     * @throws ExamSyncException 未登录、会话失效、网络失败或数据解析异常时抛出
+     */
+    suspend fun fetchPersonalExams(): List<ExamImportItem> = withContext(Dispatchers.IO) {
+        if (!isLoggedIn()) {
+            throw ExamSyncException("请先登录教务系统")
+        }
+
+        sessionMutex.withLock {
+            if (!isLoggedIn()) {
+                throw ExamSyncException("请先登录教务系统")
+            }
+
+            try {
+                val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+                val (xnm, xqm) = calculateSemesterParams(today.year, today.month.number)
+                val timestamp = Clock.System.now().toEpochMilliseconds().toString()
+
+                val response = httpClient.post(EXAM_QUERY_URL) {
+                    header(HttpHeaders.UserAgent, USER_AGENT)
+                    header("X-Requested-With", "XMLHttpRequest")
+                    header("Referer", EXAM_REFERER_URL)
+                    attachCookieHeaderLocked(this)
+                    setBody(
+                        FormDataContent(
+                            Parameters.build {
+                                append("xnm", xnm)
+                                append("xqm", xqm)
+                                append("ksmcdmb_id", "")
+                                append("kch", "")
+                                append("kc", "")
+                                append("ksrq", "")
+                                append("_search", "false")
+                                append("nd", timestamp)
+                                append("queryModel.showCount", "100")
+                                append("queryModel.currentPage", "1")
+                                append("queryModel.sortName", "")
+                                append("queryModel.sortOrder", "asc")
+                            }
+                        )
+                    )
+                }
+                updateCookiesLocked(response)
+
+                val statusCode = response.status.value
+                if (statusCode in 300..399 || statusCode == 401 || statusCode == 403) {
+                    clearSessionLocked()
+                    throw ExamSyncException("登录已失效，请重新登录教务系统")
+                }
+                if (!response.status.isSuccess()) {
+                    throw ExamSyncException("查询个人考试失败（HTTP $statusCode）")
+                }
+
+                val bodyText = response.bodyAsText()
+                if (bodyText.trimStart().startsWith("<")) {
+                    // 会话过期时教务系统常返回 HTML 登录页而非 JSON
+                    clearSessionLocked()
+                    throw ExamSyncException("登录已失效，请重新登录教务系统")
+                }
+
+                parseExamsJson(bodyText)
+            } catch (e: TimeoutCancellationException) {
+                throw ExamSyncException("网络失败：查询个人考试超时", e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ExamSyncException) {
+                throw e
+            } catch (e: Exception) {
+                throw ExamSyncException("网络失败：${classifyNetworkError(e)}", e)
+            }
+        }
+    }
+
+    /**
+     * 根据当前年月计算正方教务系统学年参数 `(xnm, xqm)`。
+     *
+     * 规则：9 月 - 次年 1 月为第一学期（`xqm=3`），2 - 8 月为第二学期（`xqm=12`）。
+     * 其中 9 - 12 月学年取当年，1 - 8 月学年取前一年。
+     */
+    internal fun calculateSemesterParams(year: Int, month: Int): Pair<String, String> {
+        val xnm = if (month >= 9) year else year - 1
+        val xqm = if (month >= 9 || month == 1) "3" else "12"
+        return xnm.toString() to xqm
+    }
+
+    /**
+     * 解析正方教务系统个人考试 JSON 响应并映射为 [ExamImportItem] 列表。
+     */
+    internal fun parseExamsJson(jsonText: String): List<ExamImportItem> {
+        val root = try {
+            json.parseToJsonElement(jsonText).jsonObject
+        } catch (e: Exception) {
+            throw ExamSyncException("教务系统返回数据格式异常", e)
+        }
+
+        val itemsArray = (root["items"] ?: root["rows"] ?: root["data"])?.jsonArray
+            ?: return emptyList()
+
+        val results = ArrayList<ExamImportItem>(itemsArray.size)
+        for (element in itemsArray) {
+            val obj = element as? JsonObject ?: continue
+            val item = mapJsonObjectToExamItem(obj) ?: continue
+            results.add(item)
+        }
+
+        return results
+            .distinct()
+            .sortedWith(
+                compareBy<ExamImportItem> { it.date }
+                    .thenBy { it.startTime ?: "99:99" }
+                    .thenBy { it.courseName }
+            )
+    }
+
+    /**
+     * 将单条考试 JSON 对象映射为 [ExamImportItem]，字段名做多候选容错。
+     */
+    internal fun mapJsonObjectToExamItem(obj: JsonObject): ExamImportItem? {
+        val courseName = firstString(obj, "kcmc", "kc", "kcmc_cx", "courseName") ?: return null
+        val rawTime = firstString(obj, "kssj", "ksrq", "kssjmc", "examTime") ?: return null
+        val parsedTime = parseExamTime(rawTime) ?: return null
+
+        val location = firstString(obj, "cdmc", "kscd", "ksdd", "cdbh", "cd", "location")
+        // 南邮实际字段为 jsxx（工号/姓名），兼容旧候选
+        val teacherRaw = firstString(obj, "jsxx", "jsmc", "rkjs", "jsxm", "teacher")
+        val teacher = teacherRaw
+            ?.split(',', '，')
+            ?.map { it.substringAfter('/').trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.joinToString(" / ")
+        val seat = firstString(obj, "zwh", "kczwh", "zw", "seat")
+        val courseCode = firstString(obj, "kch", "kch_id", "kcdm", "courseCode")
+        val campus = firstString(obj, "cdxqmc", "xqmc", "campus")
+        val college = firstString(obj, "kkxy", "kkbmmc", "college")
+        // 无座位号时用考试名称（南邮实际无 zwh 字段）
+        val examName = firstString(obj, "ksmc", "examName")
+
+        val note = seat?.let {
+            if (it.startsWith("座位")) it else "座位号 $it"
+        } ?: examName
+
+        return ExamImportItem(
+            courseName = courseName,
+            date = parsedTime.date,
+            startTime = parsedTime.startTime,
+            endTime = parsedTime.endTime,
+            location = location,
+            teacher = teacher,
+            note = note,
+            campus = campus,
+            courseCode = courseCode,
+            college = college,
+            sourceKind = "jwglxt",
+            matchState = ExamMatchState.Matched
+        )
+    }
+
+    /**
+     * 解析正方教务系统考试时间字符串，兼容 `"2026-12-16(13:30-15:20)"` 与 `"2026-12-16 13:30-15:20"` 等格式。
+     */
+    internal fun parseExamTime(raw: String): ParsedExamTime? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+
+        val match = EXAM_TIME_REGEX.find(trimmed)
+        if (match != null) {
+            return ParsedExamTime(
+                date = match.groupValues[1],
+                startTime = padHour(match.groupValues[2]),
+                endTime = padHour(match.groupValues[3])
+            )
+        }
+
+        val dateOnly = DATE_REGEX.find(trimmed)?.value ?: return null
+        return ParsedExamTime(date = dateOnly, startTime = null, endTime = null)
+    }
+
+    /**
+     * 从登录页 HTML 中提取 `csrftoken` 隐藏表单值。
+     */
+    internal fun extractCsrfToken(html: String): String? {
+        for (match in INPUT_TAG_REGEX.findAll(html)) {
+            val tag = match.value
+            if (!CSRF_NAME_OR_ID_REGEX.containsMatchIn(tag)) continue
+            val value = VALUE_ATTR_REGEX.find(tag)?.groupValues?.get(1)?.trim()
+            if (!value.isNullOrEmpty()) return value
+        }
+        return null
+    }
+
+    private fun classifyLoginFailure(html: String): String {
+        val tip = extractTipText(html)
+        return when {
+            tip.contains("验证码") -> "需要验证码，请稍后重试"
+            tip.contains("用户名或密码") ||
+                tip.contains("账号或密码") ||
+                tip.contains("密码不正确") ||
+                tip.contains("密码错误") ||
+                tip.contains("不存在") -> "账号或密码错误"
+            tip.isNotEmpty() -> tip
+            html.contains("请输入验证码") || html.contains("验证码错误") -> "需要验证码，请稍后重试"
+            else -> "账号或密码错误"
+        }
+    }
+
+    private fun extractTipText(html: String): String {
+        val raw = TIPS_ELEMENT_REGEX.find(html)?.groupValues?.get(1)
+            ?: DANGER_ELEMENT_REGEX.find(html)?.groupValues?.get(1)
+            ?: return ""
+        return raw
+            .replace(HTML_TAG_REGEX, " ")
+            .replace("&nbsp;", " ")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace(WHITESPACE_REGEX, " ")
+            .trim()
+    }
+
+    private fun clearSessionLocked() {
+        loggedIn = false
+        cookieStore = emptyMap()
+    }
+
+    private fun updateCookiesLocked(response: HttpResponse) {
+        val setCookies = response.headers.getAll(HttpHeaders.SetCookie) ?: return
+        val updated = cookieStore.toMutableMap()
+        for (raw in setCookies) {
+            val pair = raw.substringBefore(';').trim()
+            val eqIdx = pair.indexOf('=')
+            if (eqIdx <= 0) continue
+            val name = pair.substring(0, eqIdx).trim()
+            val value = pair.substring(eqIdx + 1).trim()
+            if (name.isEmpty()) continue
+
+            // 移除同名旧键（忽略大小写），避免重复发送
+            val existingKey = updated.keys.firstOrNull { it.equals(name, ignoreCase = true) }
+            if (existingKey != null && existingKey != name) {
+                updated.remove(existingKey)
+            }
+
+            if (value.isEmpty() || value.equals("deleteMe", ignoreCase = true)) {
+                updated.remove(name)
+            } else {
+                updated[name] = value
+            }
+        }
+        cookieStore = updated
+    }
+
+    private fun attachCookieHeaderLocked(builder: io.ktor.client.request.HttpRequestBuilder) {
+        val current = cookieStore
+        if (current.isEmpty()) return
+        builder.header(
+            HttpHeaders.Cookie,
+            current.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        )
+    }
+
+    private fun firstString(obj: JsonObject, vararg keys: String): String? {
+        for (key in keys) {
+            val primitive = obj[key] as? JsonPrimitive ?: continue
+            val value = primitive.contentOrNull?.trim()
+            if (!value.isNullOrEmpty() && !value.equals("null", ignoreCase = true)) {
+                return value
+            }
+        }
+        return null
+    }
+
+    private fun padHour(hhmm: String): String {
+        val colon = hhmm.indexOf(':')
+        return if (colon == 1) "0$hhmm" else hhmm
+    }
+
+    private fun classifyNetworkError(e: Throwable): String {
+        val chain = buildList {
+            var current: Throwable? = e
+            var depth = 0
+            while (current != null && depth < 10) {
+                add(current)
+                current = current.cause
+                depth++
+            }
+        }
+        for (t in chain) {
+            val name = t::class.simpleName.orEmpty()
+            when {
+                t is HttpRequestTimeoutException ||
+                    t is SocketTimeoutException ||
+                    t is TimeoutCancellationException ||
+                    name == "SocketTimeoutException" ||
+                    name == "ConnectTimeoutException" ||
+                    name == "HttpRequestTimeoutException" -> return "教务系统响应超时"
+                name == "UnknownHostException" -> return "无法连接教务系统，请检查校园网或 VPN"
+                name == "ConnectException" -> return "无法连接教务系统服务器"
+            }
+        }
+        val msg = e.message?.replace(WHITESPACE_REGEX, " ")?.trim().orEmpty()
+        return if (msg.isNotEmpty()) msg.take(80) else (e::class.simpleName ?: "请求异常")
+    }
+}

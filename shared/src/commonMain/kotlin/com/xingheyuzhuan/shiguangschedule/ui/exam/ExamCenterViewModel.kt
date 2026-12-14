@@ -7,6 +7,7 @@ import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamImportItem
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamMatchState
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamMatcher
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamSyncException
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClient
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.NjuptJwcExamClient
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.computeExamDiff
 import com.xingheyuzhuan.shiguangschedule.data.db.main.ScheduleEvent
@@ -45,13 +46,18 @@ class ExamCenterViewModel(
     private val appSettingsRepository: AppSettingsRepository,
     private val courseTableRepository: CourseTableRepository,
     private val scheduleEventRepository: ScheduleEventRepository,
-    private val njuptJwcExamClient: NjuptJwcExamClient
+    private val njuptJwcExamClient: NjuptJwcExamClient,
+    private val jwglxtClient: JwglxtClient
 ) : ViewModel() {
 
     companion object {
         const val DEFAULT_NJUPT_CLASS_CODE = "B000000"
+        const val DATA_SOURCE_PERSONAL = "personal"
+        const val DATA_SOURCE_PUBLIC = "public"
         private const val ALL_EXAMS_SNAPSHOT_KEY = "__ALL__"
+        private const val PERSONAL_EXAMS_SNAPSHOT_KEY = "__JWGLXT_PERSONAL__"
         private const val EXAM_SOURCE_JWC = "教务处"
+        private const val EXAM_SOURCE_JWGLXT = "教务系统"
         private const val EXAM_CHECK_INTERVAL_MILLIS = 6L * 60L * 60L * 1000L
     }
 
@@ -64,7 +70,14 @@ class ExamCenterViewModel(
             DEFAULT_NJUPT_CLASS_CODE
         )
 
-    private val _syncState = MutableStateFlow(ExamCenterSyncUiState())
+    private val _syncState = MutableStateFlow(
+        ExamCenterSyncUiState(
+            jwglxtLoggedIn = jwglxtClient.isLoggedIn(),
+            dataSourceMode = if (jwglxtClient.isLoggedIn()) DATA_SOURCE_PERSONAL else DATA_SOURCE_PUBLIC,
+            source = if (jwglxtClient.isLoggedIn()) EXAM_SOURCE_JWGLXT else EXAM_SOURCE_JWC,
+            tableHasClassColumn = !jwglxtClient.isLoggedIn()
+        )
+    )
     val syncState: StateFlow<ExamCenterSyncUiState> = _syncState.asStateFlow()
 
     /** 当前课表今天及之后已导入的考试列表。 */
@@ -102,7 +115,157 @@ class ExamCenterViewModel(
     }
 
     /**
-     * 查询并从教务处直连同步考试安排。
+     * 登录正方教务系统，成功后自动同步个人考试安排。
+     *
+     * 注意：密码仅在内存参数中用于当次 RSA 加密提交，禁止落盘或输出日志。
+     */
+    fun loginJwglxt(studentId: String, password: String) {
+        syncJob?.cancel()
+        syncJob = viewModelScope.launch {
+            _syncState.value = _syncState.value.copy(
+                jwglxtBusy = true,
+                jwglxtError = null,
+                errorMessage = null,
+                importMessage = null
+            )
+            try {
+                jwglxtClient.login(studentId, password)
+                _syncState.value = _syncState.value.copy(
+                    jwglxtLoggedIn = true,
+                    jwglxtBusy = false,
+                    jwglxtError = null,
+                    dataSourceMode = DATA_SOURCE_PERSONAL
+                )
+                syncPersonalExams()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _syncState.value = _syncState.value.copy(
+                    jwglxtLoggedIn = false,
+                    jwglxtBusy = false,
+                    jwglxtError = (e as? ExamSyncException)?.message
+                        ?: e.message?.takeIf { it.isNotBlank() }
+                        ?: "登录失败，请检查账号密码或网络连接后重试",
+                    dataSourceMode = DATA_SOURCE_PUBLIC
+                )
+            }
+        }
+    }
+
+    /**
+     * 退出教务系统登录，清空当前考试列表与登录状态。
+     */
+    fun logoutJwglxt() {
+        syncJob?.cancel()
+        _syncState.value = _syncState.value.copy(
+            isQuerying = false,
+            hasQueried = false,
+            exams = emptyList(),
+            errorMessage = null,
+            source = EXAM_SOURCE_JWC,
+            lastCheckedAt = null,
+            diff = null,
+            importMessage = null,
+            tableHasClassColumn = true,
+            jwglxtLoggedIn = false,
+            jwglxtBusy = false,
+            jwglxtError = null,
+            dataSourceMode = DATA_SOURCE_PUBLIC
+        )
+        syncJob = viewModelScope.launch {
+            jwglxtClient.logout()
+        }
+    }
+
+    /**
+     * 手动触发同步已登录账号的个人考试安排。
+     */
+    fun refreshPersonalExams() {
+        syncJob?.cancel()
+        syncJob = viewModelScope.launch {
+            syncPersonalExams()
+        }
+    }
+
+    /**
+     * 通过已登录的教务系统会话拉取个人考试安排（含精确考场与座位信息）。
+     */
+    private suspend fun syncPersonalExams(silentErrors: Boolean = false) {
+        _syncState.value = _syncState.value.copy(
+            isQuerying = true,
+            errorMessage = null,
+            importMessage = null,
+            dataSourceMode = DATA_SOURCE_PERSONAL
+        )
+
+        try {
+            val rawExams = jwglxtClient.fetchPersonalExams()
+            val nowMillis = Clock.System.now().toEpochMilliseconds()
+            appSettingsRepository.saveNjuptExamLastCheckedAt(nowMillis)
+
+            // 个人考试每条记录已标记为 Matched，这里仅做同时间段考场合并与排序
+            val mergedExams = withContext(Dispatchers.Default) {
+                mergeSameSlot(rawExams)
+            }
+            val previousSnapshot = appSettingsRepository.getNjuptExamSnapshot(PERSONAL_EXAMS_SNAPSHOT_KEY)
+            val diff = withContext(Dispatchers.Default) {
+                previousSnapshot?.let { computeExamDiff(it, mergedExams) }
+            }
+            appSettingsRepository.saveNjuptExamSnapshot(PERSONAL_EXAMS_SNAPSHOT_KEY, mergedExams)
+            appSettingsRepository.saveNjuptExamSource(EXAM_SOURCE_JWGLXT)
+
+            _syncState.value = _syncState.value.copy(
+                isQuerying = false,
+                hasQueried = true,
+                exams = mergedExams,
+                errorMessage = null,
+                source = EXAM_SOURCE_JWGLXT,
+                lastCheckedAt = nowMillis,
+                diff = diff,
+                importMessage = null,
+                tableHasClassColumn = false,
+                jwglxtLoggedIn = true,
+                jwglxtError = null,
+                dataSourceMode = DATA_SOURCE_PERSONAL
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val stillLoggedIn = jwglxtClient.isLoggedIn()
+            val message = (e as? ExamSyncException)?.message
+                ?: e.message?.takeIf { it.isNotBlank() }
+                ?: "获取个人考试失败，请检查网络连接后重试"
+
+            if (!stillLoggedIn) {
+                _syncState.value = _syncState.value.copy(
+                    isQuerying = false,
+                    jwglxtLoggedIn = false,
+                    jwglxtBusy = false,
+                    jwglxtError = if (silentErrors) null else message,
+                    dataSourceMode = DATA_SOURCE_PUBLIC,
+                    errorMessage = null
+                )
+            } else if (silentErrors) {
+                _syncState.value = _syncState.value.copy(
+                    isQuerying = false,
+                    dataSourceMode = DATA_SOURCE_PERSONAL
+                )
+            } else {
+                _syncState.value = _syncState.value.copy(
+                    isQuerying = false,
+                    hasQueried = true,
+                    exams = emptyList(),
+                    errorMessage = message,
+                    diff = null,
+                    tableHasClassColumn = false,
+                    dataSourceMode = DATA_SOURCE_PERSONAL
+                )
+            }
+        }
+    }
+
+    /**
+     * 查询并从教务处直连同步考试安排（公开表兜底）。
      */
     fun syncExams(classCode: String) {
         val normalizedCode = classCode.filterNot { it.isWhitespace() }.uppercase()
@@ -115,7 +278,8 @@ class ExamCenterViewModel(
             _syncState.value = _syncState.value.copy(
                 isQuerying = true,
                 errorMessage = null,
-                importMessage = null
+                importMessage = null,
+                dataSourceMode = DATA_SOURCE_PUBLIC
             )
 
             try {
@@ -245,11 +409,32 @@ class ExamCenterViewModel(
         if (syncJob?.isActive == true) return
 
         syncJob = viewModelScope.launch {
+            val lastCheckedAt = appSettingsRepository.getNjuptExamLastCheckedAt().first()
+
+            if (jwglxtClient.isLoggedIn()) {
+                val cachedPersonal = appSettingsRepository.getNjuptExamSnapshot(PERSONAL_EXAMS_SNAPSHOT_KEY)
+                _syncState.value = _syncState.value.copy(
+                    jwglxtLoggedIn = true,
+                    jwglxtBusy = false,
+                    dataSourceMode = DATA_SOURCE_PERSONAL,
+                    source = EXAM_SOURCE_JWGLXT,
+                    lastCheckedAt = lastCheckedAt.takeIf { it > 0L },
+                    exams = cachedPersonal ?: _syncState.value.exams,
+                    hasQueried = cachedPersonal != null || _syncState.value.hasQueried,
+                    tableHasClassColumn = false
+                )
+
+                val nowMillis = Clock.System.now().toEpochMilliseconds()
+                if (cachedPersonal == null || nowMillis - lastCheckedAt > EXAM_CHECK_INTERVAL_MILLIS) {
+                    syncPersonalExams(silentErrors = true)
+                }
+                return@launch
+            }
+
             val savedCode = appSettingsRepository.getNjuptExamClassCode()
                 .first()
                 .filterNot { it.isWhitespace() }
                 .uppercase()
-            val lastCheckedAt = appSettingsRepository.getNjuptExamLastCheckedAt().first()
             val hasSyncedBefore = lastCheckedAt > 0L ||
                 (savedCode.isNotEmpty() && savedCode != DEFAULT_NJUPT_CLASS_CODE)
             val snapshotKey = savedCode.ifEmpty { ALL_EXAMS_SNAPSHOT_KEY }
@@ -277,6 +462,8 @@ class ExamCenterViewModel(
             }
 
             _syncState.value = _syncState.value.copy(
+                jwglxtLoggedIn = false,
+                dataSourceMode = DATA_SOURCE_PUBLIC,
                 source = EXAM_SOURCE_JWC,
                 lastCheckedAt = lastCheckedAt.takeIf { it > 0L },
                 exams = matchedCached ?: _syncState.value.exams,
@@ -628,5 +815,9 @@ data class ExamCenterSyncUiState(
     val showOnlyMyCourses: Boolean = true,
     val importMessage: String? = null,
     val myCoursesLoaded: Boolean = false,
-    val tableHasClassColumn: Boolean = true
+    val tableHasClassColumn: Boolean = true,
+    val jwglxtLoggedIn: Boolean = false,
+    val jwglxtBusy: Boolean = false,
+    val jwglxtError: String? = null,
+    val dataSourceMode: String = ExamCenterViewModel.DATA_SOURCE_PUBLIC
 )
