@@ -400,11 +400,7 @@ fun TodayScheduleScreen(
             draft = addDraft ?: DraftState(date = defaultDate),
             onDraftChange = { addDraft = it },
             onDismiss = { showAddSheet = false },
-            onOpenNjuptSync = {
-                showAddSheet = false
-                viewModel.resetNjuptExamSyncState()
-                showNjuptExamSyncSheet = true
-            },
+            onOpenNjuptSync = {},
             onImportIcs = {
                 showAddSheet = false
                 fileManager.importFile(listOf("ics"))
@@ -1400,25 +1396,13 @@ fun AddScheduleEventBottomSheet(
             }
 
             if (!isEditing) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    QuickImportCard(
-                        emoji = "⚡",
-                        title = "同步南邮考试",
-                        subtitle = "教务处直连 · 自动检测变更",
-                        onClick = onOpenNjuptSync,
-                        modifier = Modifier.weight(1f)
-                    )
-                    QuickImportCard(
-                        emoji = "📄",
-                        title = "导入 .ics 文件",
-                        subtitle = "离线日历兜底",
-                        onClick = onImportIcs,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
+                QuickImportCard(
+                    emoji = "📄",
+                    title = "导入 .ics 文件",
+                    subtitle = "离线日历兜底",
+                    onClick = onImportIcs,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             Row(
