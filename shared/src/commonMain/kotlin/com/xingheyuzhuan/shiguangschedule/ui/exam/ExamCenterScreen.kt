@@ -73,12 +73,16 @@ import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamImportItem
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamMatchState
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.GradeItem
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.GradeSemesterResult
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtScheduleEntry
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.semesterSortPair
 import com.xingheyuzhuan.shiguangschedule.data.db.main.ScheduleEvent
 import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSession
+import com.xingheyuzhuan.shiguangschedule.ui.schedule.components.WeekSelectorBottomSheet
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.isoDayNumber
 import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Clock
 import org.jetbrains.compose.resources.painterResource
 import org.koin.compose.viewmodel.koinViewModel
 import shiguangschedule.shared.generated.resources.Res
@@ -138,6 +142,7 @@ fun ExamCenterScreen(
     val state by viewModel.syncState.collectAsState()
     val savedClassCode by viewModel.njuptExamClassCode.collectAsState()
     val importedExams by viewModel.importedExams.collectAsState()
+    val currentTeachingWeek by viewModel.currentTeachingWeek.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(state.syncStatusMessage) {
@@ -150,6 +155,37 @@ fun ExamCenterScreen(
 
     var selectedTabIndex by rememberSaveable { mutableStateOf(0) }
     val selectedTab = JwglxtTab.entries.getOrElse(selectedTabIndex) { JwglxtTab.EXAM }
+
+    var selectedScheduleWeek by rememberSaveable { mutableStateOf(1) }
+    var scheduleWeekInitialized by rememberSaveable { mutableStateOf(false) }
+    var showScheduleWeekPicker by remember { mutableStateOf(false) }
+    var selectedScheduleEntryForDetail by remember { mutableStateOf<JwglxtScheduleEntry?>(null) }
+
+    LaunchedEffect(currentTeachingWeek) {
+        if (!scheduleWeekInitialized && currentTeachingWeek != null) {
+            selectedScheduleWeek = currentTeachingWeek!!
+            scheduleWeekInitialized = true
+        }
+    }
+
+    val totalScheduleWeeks = remember(state.schedule, currentTeachingWeek) {
+        val maxEntryWeek = state.schedule?.entries
+            ?.flatMap { it.weeks }
+            ?.maxOrNull()
+            ?: 0
+        maxOf(20, maxEntryWeek, currentTeachingWeek ?: 1)
+    }
+    val effectiveSelectedWeek = selectedScheduleWeek.coerceIn(1, totalScheduleWeeks)
+    val placedScheduleCourses = remember(state.schedule, effectiveSelectedWeek) {
+        val entries = state.schedule?.entries ?: emptyList()
+        layoutJwglxtScheduleWeek(entries, effectiveSelectedWeek)
+    }
+    val maxScheduleSection = remember(placedScheduleCourses) {
+        placedScheduleCourses.maxOfOrNull { it.entry.endSection } ?: 12
+    }
+    val todayIsoWeekday = remember {
+        Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date.dayOfWeek.isoDayNumber
+    }
 
     var classCode by remember(savedClassCode) {
         mutableStateOf(savedClassCode.ifBlank { ExamCenterViewModel.DEFAULT_NJUPT_CLASS_CODE })
@@ -176,6 +212,9 @@ fun ExamCenterScreen(
     LaunchedEffect(selectedTab, state.jwglxtLoggedIn) {
         if (selectedTab == JwglxtTab.GRADE && state.jwglxtLoggedIn) {
             viewModel.loadGrades()
+        }
+        if (selectedTab == JwglxtTab.SCHEDULE && state.jwglxtLoggedIn) {
+            viewModel.loadSchedule()
         }
     }
 
@@ -706,6 +745,104 @@ fun ExamCenterScreen(
                             }
                         }
                     }
+                } else if (selectedTab == JwglxtTab.SCHEDULE) {
+                    if (!state.jwglxtLoggedIn) {
+                        item(key = "schedule_login_guide") {
+                            ScheduleLoginGuideCard()
+                        }
+                    } else {
+                        item(key = "schedule_overview") {
+                            ScheduleOverviewCard(
+                                schedule = state.schedule,
+                                loading = state.scheduleLoading,
+                                fetchedAt = state.scheduleFetchedAt,
+                                updatedAtText = state.scheduleFetchedAt?.let(::formatExamCheckedTime),
+                                onRefresh = { viewModel.loadSchedule(force = true) }
+                            )
+                        }
+
+                        if (state.scheduleLoading && state.schedule == null) {
+                            item(key = "schedule_loading") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(120.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(36.dp),
+                                            strokeWidth = 3.dp
+                                        )
+                                        Text(
+                                            text = "正在获取本学期课表…",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.outline
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (state.scheduleError != null && state.schedule == null) {
+                            item(key = "schedule_error") {
+                                val error = state.scheduleError!!
+                                ExamSyncErrorCard(
+                                    message = error,
+                                    onRetry = { viewModel.loadSchedule(force = true) },
+                                    onOpenVpnGuide = openVpnGuide.takeIf {
+                                        isVpnRelatedError(error, state.jwglxtLoggedIn)
+                                    }
+                                )
+                            }
+                        } else if (state.schedule != null) {
+                            state.scheduleError?.let { error ->
+                                item(key = "schedule_error_with_cache") {
+                                    ExamSyncErrorCard(
+                                        message = error,
+                                        onRetry = { viewModel.loadSchedule(force = true) },
+                                        onOpenVpnGuide = openVpnGuide.takeIf {
+                                            isVpnRelatedError(error, state.jwglxtLoggedIn)
+                                        }
+                                    )
+                                }
+                            }
+
+                            item(key = "schedule_week_switcher") {
+                                ScheduleWeekSwitcherCard(
+                                    selectedWeek = effectiveSelectedWeek,
+                                    totalWeeks = totalScheduleWeeks,
+                                    currentTeachingWeek = currentTeachingWeek,
+                                    onSelectWeek = { week ->
+                                        scheduleWeekInitialized = true
+                                        selectedScheduleWeek = week.coerceIn(1, totalScheduleWeeks)
+                                    },
+                                    onOpenWeekPicker = { showScheduleWeekPicker = true }
+                                )
+                            }
+
+                            if (placedScheduleCourses.isEmpty()) {
+                                item(key = "schedule_empty_week") {
+                                    ScheduleEmptyWeekCard(selectedWeek = effectiveSelectedWeek)
+                                }
+                            } else {
+                                item(key = "schedule_week_grid") {
+                                    val todayWeekday = if (currentTeachingWeek == effectiveSelectedWeek) {
+                                        todayIsoWeekday
+                                    } else {
+                                        null
+                                    }
+                                    JwglxtScheduleWeekGrid(
+                                        placedCourses = placedScheduleCourses,
+                                        maxSection = maxScheduleSection,
+                                        todayWeekday = todayWeekday,
+                                        onCourseClick = { entry -> selectedScheduleEntryForDetail = entry }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 } else {
                     item(key = "coming_soon_${selectedTab.name}") {
                         JwglxtComingSoonCard(
@@ -716,6 +853,27 @@ fun ExamCenterScreen(
                 }
             }
         }
+    }
+
+    if (showScheduleWeekPicker) {
+        WeekSelectorBottomSheet(
+            totalWeeks = totalScheduleWeeks,
+            currentWeek = currentTeachingWeek,
+            selectedWeek = effectiveSelectedWeek,
+            onWeekSelected = { week ->
+                scheduleWeekInitialized = true
+                selectedScheduleWeek = week.coerceIn(1, totalScheduleWeeks)
+                showScheduleWeekPicker = false
+            },
+            onDismissRequest = { showScheduleWeekPicker = false }
+        )
+    }
+
+    selectedScheduleEntryForDetail?.let { entry ->
+        JwglxtScheduleDetailBottomSheet(
+            entry = entry,
+            onDismissRequest = { selectedScheduleEntryForDetail = null }
+        )
     }
 }
 

@@ -10,6 +10,7 @@ import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamSyncException
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.GradeItem
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.GradeSemesterResult
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClient
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtSchedule
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.NjuptJwcExamClient
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.computeExamDiff
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.computeGradeDiff
@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
 import org.koin.core.annotation.KoinViewModel
 import kotlin.time.Clock
@@ -70,6 +72,7 @@ class ExamCenterViewModel(
         private const val EXAM_SOURCE_JWC = "教务处"
         private const val EXAM_SOURCE_JWGLXT = "教务系统"
         private const val EXAM_CHECK_INTERVAL_MILLIS = 6L * 60L * 60L * 1000L
+        private const val SCHEDULE_CACHE_TTL_MILLIS = 30L * 60L * 1000L
     }
 
     /** 上次使用的南邮考试同步班级代码；未保存过时展示通用示例。 */
@@ -109,8 +112,13 @@ class ExamCenterViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /** 当前本地课表对应的教学周次；无法确定时为 null。 */
+    val currentTeachingWeek: StateFlow<Int?> = appSettingsRepository.calculateCurrentWeekFromDb()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
     private var syncJob: Job? = null
     private var gradeJob: Job? = null
+    private var scheduleJob: Job? = null
 
     // 启动初始化时从持久化存储恢复教务会话，使重启 App 后保持登录态
     private val initialRestoreJob: Job = viewModelScope.launch {
@@ -149,6 +157,7 @@ class ExamCenterViewModel(
         initialRestoreJob.cancel()
         syncJob?.cancel()
         gradeJob?.cancel()
+        scheduleJob?.cancel()
         syncJob = viewModelScope.launch {
             _syncState.value = _syncState.value.copy(
                 jwglxtBusy = true,
@@ -190,6 +199,7 @@ class ExamCenterViewModel(
         initialRestoreJob.cancel()
         syncJob?.cancel()
         gradeJob?.cancel()
+        scheduleJob?.cancel()
         _syncState.value = _syncState.value.copy(
             isQuerying = false,
             hasQueried = false,
@@ -212,6 +222,10 @@ class ExamCenterViewModel(
             gradeSemesterResults = emptyList(),
             missingGradeSemesters = emptyList(),
             newGradeCount = 0,
+            schedule = null,
+            scheduleLoading = false,
+            scheduleError = null,
+            scheduleFetchedAt = null,
             syncStatusMessage = null
         )
         syncJob = viewModelScope.launch {
@@ -242,6 +256,7 @@ class ExamCenterViewModel(
         initialRestoreJob.cancel()
         syncJob?.cancel()
         gradeJob?.cancel()
+        scheduleJob?.cancel()
 
         var sessionInvalid = false
         var examError: String? = null
@@ -536,6 +551,79 @@ class ExamCenterViewModel(
                     _syncState.value = _syncState.value.copy(
                         gradesLoading = false,
                         gradesError = message
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * 加载教务系统本学期个人课表。
+     *
+     * 仅在已登录状态下执行；默认 30 分钟内已拉取过则直接复用内存结果，
+     * 传入 `force = true` 时强制向教务系统重新拉取最新课表。
+     */
+    fun loadSchedule(force: Boolean = false) {
+        if (!force && scheduleJob?.isActive == true) return
+        if (force) {
+            scheduleJob?.cancel()
+        }
+
+        scheduleJob = viewModelScope.launch {
+            initialRestoreJob.join()
+            if (!jwglxtClient.isLoggedIn()) return@launch
+
+            val existing = _syncState.value.schedule
+            val lastFetchedAt = _syncState.value.scheduleFetchedAt
+            val nowMillis = Clock.System.now().toEpochMilliseconds()
+            if (!force &&
+                existing != null &&
+                lastFetchedAt != null &&
+                nowMillis - lastFetchedAt <= SCHEDULE_CACHE_TTL_MILLIS
+            ) {
+                return@launch
+            }
+
+            _syncState.value = _syncState.value.copy(
+                scheduleLoading = true,
+                scheduleError = null
+            )
+
+            try {
+                val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+                val (xnm, xqm) = JwglxtClient.calculateSemesterParams(today.year, today.month.number)
+                val schedule = jwglxtClient.fetchSchedule(xnm = xnm, xqm = xqm)
+                val fetchedAt = Clock.System.now().toEpochMilliseconds()
+
+                _syncState.value = _syncState.value.copy(
+                    schedule = schedule,
+                    scheduleLoading = false,
+                    scheduleError = null,
+                    scheduleFetchedAt = fetchedAt,
+                    jwglxtLoggedIn = true,
+                    jwglxtError = null
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val stillLoggedIn = jwglxtClient.isLoggedIn()
+                val message = (e as? ExamSyncException)?.message
+                    ?: e.message?.takeIf { it.isNotBlank() }
+                    ?: "获取个人课表失败，请检查网络连接后重试"
+
+                if (!stillLoggedIn) {
+                    _syncState.value = _syncState.value.copy(
+                        scheduleLoading = false,
+                        scheduleError = null,
+                        jwglxtLoggedIn = false,
+                        jwglxtBusy = false,
+                        jwglxtError = message,
+                        dataSourceMode = DATA_SOURCE_PUBLIC
+                    )
+                } else {
+                    _syncState.value = _syncState.value.copy(
+                        scheduleLoading = false,
+                        scheduleError = message
                     )
                 }
             }
@@ -1203,6 +1291,10 @@ data class ExamCenterSyncUiState(
     val gradeSemesterResults: List<GradeSemesterResult> = emptyList(),
     val missingGradeSemesters: List<GradeSemesterResult> = emptyList(),
     val newGradeCount: Int = 0,
+    val schedule: JwglxtSchedule? = null,
+    val scheduleLoading: Boolean = false,
+    val scheduleError: String? = null,
+    val scheduleFetchedAt: Long? = null,
     val syncStatusMessage: String? = null
 )
 

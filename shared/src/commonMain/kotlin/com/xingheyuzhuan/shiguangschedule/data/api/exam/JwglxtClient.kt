@@ -85,6 +85,8 @@ class JwglxtClient(
         private const val EXAM_REFERER_URL = "$BASE_URL/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105&layout=default"
         private const val GRADE_QUERY_URL = "$BASE_URL/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005"
         private const val GRADE_REFERER_URL = "$BASE_URL/cjcx/cjcx_cxDgXscj.html?gnmkdm=N305005&layout=default"
+        private const val SCHEDULE_QUERY_URL = "$BASE_URL/kbcx/xskbcx_cxXsgrkb.html?doType=query&gnmkdm=N2151"
+        private const val SCHEDULE_REFERER_URL = "$BASE_URL/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default"
         private const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         private const val SESSION_MAX_AGE_MILLIS = 12L * 60L * 60L * 1000L
@@ -124,6 +126,85 @@ class JwglxtClient(
             """(\d{4}-\d{2}-\d{2})\s*[(\（]?\s*(\d{1,2}:\d{2})\s*[-~—–]\s*(\d{1,2}:\d{2})\s*[)\）]?"""
         )
         private val DATE_REGEX = Regex("""\d{4}-\d{2}-\d{2}""")
+        private val SECTION_RANGE_REGEX = Regex("""(\d+)\s*[-－~—–]\s*(\d+)""")
+        private val SINGLE_NUMBER_REGEX = Regex("""(\d+)""")
+        private val WEEK_SEGMENT_SPLIT_REGEX = Regex("""[,，;；、]+""")
+
+        /**
+         * 解析正方教务系统节次文本 `jc`。
+         *
+         * 示例：`"1-2节"` -> `(1, 2)`、`"3-4节"` -> `(3, 4)`、`"5节"` -> `(5, 5)`。
+         */
+        internal fun parseJcSections(raw: String): Pair<Int, Int>? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null
+
+            val rangeMatch = SECTION_RANGE_REGEX.find(trimmed)
+            if (rangeMatch != null) {
+                val start = rangeMatch.groupValues[1].toIntOrNull() ?: return null
+                val end = rangeMatch.groupValues[2].toIntOrNull() ?: return null
+                if (start <= 0 || end <= 0) return null
+                return minOf(start, end) to maxOf(start, end)
+            }
+
+            val single = SINGLE_NUMBER_REGEX.find(trimmed)?.groupValues?.get(1)?.toIntOrNull()
+                ?: return null
+            if (single <= 0) return null
+            return single to single
+        }
+
+        /**
+         * 解析正方教务系统周次文本 `zcd` 为升序周次集合。
+         *
+         * 支持单段（`"1-18周"`）、单双周（`"1-17周(单)"` / `"(双)"`）、单周（`"5周"`）
+         * 以及逗号/分号分隔的多段合并（如 `"1-8周,10-16周"`、`"1-7周(单);10-16周(双)"`）。
+         */
+        internal fun parseZcdWeeks(raw: String): Set<Int> {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return emptySet()
+
+            val result = LinkedHashSet<Int>()
+            val segments = trimmed.split(WEEK_SEGMENT_SPLIT_REGEX)
+            for (segmentRaw in segments) {
+                val segment = segmentRaw.trim()
+                if (segment.isEmpty()) continue
+
+                val isOddOnly = segment.contains("单")
+                val isEvenOnly = segment.contains("双")
+
+                val rangeMatch = SECTION_RANGE_REGEX.find(segment)
+                if (rangeMatch != null) {
+                    val startRaw = rangeMatch.groupValues[1].toIntOrNull() ?: continue
+                    val endRaw = rangeMatch.groupValues[2].toIntOrNull() ?: continue
+                    if (startRaw <= 0 || endRaw <= 0) continue
+                    val start = minOf(startRaw, endRaw)
+                    val end = maxOf(startRaw, endRaw)
+                    for (week in start..end) {
+                        val matchesParity = when {
+                            isOddOnly && !isEvenOnly -> week % 2 == 1
+                            isEvenOnly && !isOddOnly -> week % 2 == 0
+                            else -> true
+                        }
+                        if (matchesParity) {
+                            result.add(week)
+                        }
+                    }
+                } else {
+                    val single = SINGLE_NUMBER_REGEX.find(segment)?.groupValues?.get(1)?.toIntOrNull()
+                        ?: continue
+                    if (single <= 0) continue
+                    val matchesParity = when {
+                        isOddOnly && !isEvenOnly -> single % 2 == 1
+                        isEvenOnly && !isOddOnly -> single % 2 == 0
+                        else -> true
+                    }
+                    if (matchesParity) {
+                        result.add(single)
+                    }
+                }
+            }
+            return result.sorted().toSet()
+        }
 
         /**
          * 根据当前年月计算正方教务系统学年参数 `(xnm, xqm)`。
@@ -668,6 +749,57 @@ class JwglxtClient(
     }
 
     /**
+     * 查询指定学年的指定学期个人课表。
+     *
+     * @param xnm 学年参数，例如 `"2026"`
+     * @param xqm 学期参数，`"3"` 表示第一学期（秋），`"12"` 表示第二学期（春）
+     * @throws ExamSyncException 未登录、会话失效、网络失败或数据解析异常时抛出
+     */
+    suspend fun fetchSchedule(xnm: String, xqm: String): JwglxtSchedule = withContext(Dispatchers.IO) {
+        if (!isLoggedIn()) {
+            throw ExamSyncException("请先登录教务系统")
+        }
+
+        sessionMutex.withLock {
+            if (!isLoggedIn()) {
+                throw ExamSyncException("请先登录教务系统")
+            }
+
+            try {
+                val response = httpClient.post(currentScheduleQueryUrl()) {
+                    header(HttpHeaders.UserAgent, USER_AGENT)
+                    header("X-Requested-With", "XMLHttpRequest")
+                    header("Referer", currentScheduleRefererUrl())
+                    attachCookieHeaderLocked(this)
+                    setBody(
+                        FormDataContent(
+                            Parameters.build {
+                                append("xnm", xnm)
+                                append("xqm", xqm)
+                                append("kzlx", "ck")
+                            }
+                        )
+                    )
+                }
+                updateCookiesLocked(response)
+
+                val bodyText = readAuthorizedBodyLocked(response, "查询个人课表失败")
+                parseScheduleJson(bodyText, queryXnm = xnm, queryXqm = xqm)
+            } catch (e: TimeoutCancellationException) {
+                throw ExamSyncException("网络失败：查询个人课表超时，请确认已连接校园网或学校 VPN", e)
+            } catch (e: HttpRequestTimeoutException) {
+                throw ExamSyncException("网络失败：${classifyFetchError(e)}", e)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ExamSyncException) {
+                throw e
+            } catch (e: Exception) {
+                throw ExamSyncException("网络失败：${classifyFetchError(e)}", e)
+            }
+        }
+    }
+
+    /**
      * 统一响应状态与会话失效校验。
      *
      * 当 HTTP 状态为重定向/未授权、正文为 HTML 登录页、或正文为 `"901"`（或以 `"901"` 开头）时，
@@ -709,6 +841,90 @@ class JwglxtClient(
 
     internal fun recentSemesters(year: Int, month: Int, count: Int): List<Pair<String, String>> =
         Companion.recentSemesters(year, month, count)
+
+    /**
+     * 解析正方教务系统个人课表 JSON 响应并映射为 [JwglxtSchedule]。
+     */
+    internal fun parseScheduleJson(
+        jsonText: String,
+        queryXnm: String = "",
+        queryXqm: String = ""
+    ): JwglxtSchedule {
+        val root = try {
+            json.parseToJsonElement(jsonText).jsonObject
+        } catch (e: Exception) {
+            throw ExamSyncException("教务系统返回课表数据格式异常", e)
+        }
+
+        val xsxx = root["xsxx"] as? JsonObject
+        val studentName = xsxx?.let { firstString(it, "XM", "xm") }
+        val major = xsxx?.let { firstString(it, "ZYMC", "zymc") }
+        val studentClassName = xsxx?.let { firstString(it, "BJMC", "bjmc") }
+        val kcms = xsxx?.let { firstString(it, "KCMS", "kcms")?.toIntOrNull() }
+        val resolvedXnm = xsxx?.let { firstString(it, "XNM", "xnm") } ?: queryXnm
+        val resolvedXqm = xsxx?.let { firstString(it, "XQM", "xqm") } ?: queryXqm
+
+        val kbArray = (root["kbList"] ?: root["items"] ?: root["rows"])?.jsonArray
+        val entries = if (kbArray == null) {
+            emptyList()
+        } else {
+            val parsed = ArrayList<JwglxtScheduleEntry>(kbArray.size)
+            for (element in kbArray) {
+                val obj = element as? JsonObject ?: continue
+                val entry = mapJsonObjectToScheduleEntry(obj) ?: continue
+                parsed.add(entry)
+            }
+            parsed.sortedWith(
+                compareBy<JwglxtScheduleEntry> { it.weekday }
+                    .thenBy { it.startSection }
+                    .thenBy { it.endSection }
+                    .thenBy { it.courseName }
+            )
+        }
+
+        val courseCount = kcms ?: entries
+            .map { it.courseCode?.takeIf(String::isNotBlank) ?: it.courseName }
+            .distinct()
+            .size
+
+        return JwglxtSchedule(
+            entries = entries,
+            studentName = studentName,
+            major = major,
+            className = studentClassName,
+            courseCount = courseCount,
+            xnm = resolvedXnm,
+            xqm = resolvedXqm
+        )
+    }
+
+    /**
+     * 将单条课表 `kbList` JSON 对象映射为 [JwglxtScheduleEntry]。
+     */
+    internal fun mapJsonObjectToScheduleEntry(obj: JsonObject): JwglxtScheduleEntry? {
+        val courseName = firstString(obj, "kcmc", "kc", "courseName") ?: return null
+        val weekday = firstString(obj, "xqj", "weekday")?.toIntOrNull()?.takeIf { it in 1..7 }
+            ?: return null
+        val jcRaw = firstString(obj, "jc", "jcs", "section") ?: return null
+        val (startSection, endSection) = parseJcSections(jcRaw) ?: return null
+        val weekText = firstString(obj, "zcd", "weekText") ?: ""
+        val weeks = parseZcdWeeks(weekText)
+
+        return JwglxtScheduleEntry(
+            courseName = courseName,
+            teacher = firstString(obj, "xm", "jsxm", "teacher"),
+            classroom = firstString(obj, "cdmc", "cd", "classroom"),
+            campus = firstString(obj, "xqmc", "cdxqmc", "campus"),
+            weekday = weekday,
+            startSection = startSection,
+            endSection = endSection,
+            weeks = weeks,
+            weekText = weekText,
+            courseCode = firstString(obj, "kch", "kch_id", "courseCode"),
+            className = firstString(obj, "jxbmc", "jxb", "className"),
+            credit = firstString(obj, "xf", "credit")
+        )
+    }
 
     /**
      * 解析正方教务系统个人成绩 JSON 响应并映射为 [GradeItem] 列表。
@@ -966,6 +1182,14 @@ class JwglxtClient(
     private fun currentGradeRefererUrl(): String =
         activeWebVpnBaseUrl()?.let { "$it/cjcx/cjcx_cxDgXscj.html?gnmkdm=N305005&layout=default" }
             ?: GRADE_REFERER_URL
+
+    private fun currentScheduleQueryUrl(): String =
+        activeWebVpnBaseUrl()?.let { "$it/kbcx/xskbcx_cxXsgrkb.html?doType=query&gnmkdm=N2151" }
+            ?: SCHEDULE_QUERY_URL
+
+    private fun currentScheduleRefererUrl(): String =
+        activeWebVpnBaseUrl()?.let { "$it/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default" }
+            ?: SCHEDULE_REFERER_URL
 
     private fun activeWebVpnBaseUrl(): String? =
         webVpnBaseUrl?.takeIf { sessionSource == JwglxtSession.SOURCE_WEBVPN && it.isNotBlank() }

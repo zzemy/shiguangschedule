@@ -1,0 +1,919 @@
+package com.xingheyuzhuan.shiguangschedule.ui.exam
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClient
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtSchedule
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtScheduleEntry
+import com.xingheyuzhuan.shiguangschedule.data.model.ScheduleGridStyle
+import com.xingheyuzhuan.shiguangschedule.data.model.schedule_style.CourseTextColorModeProto
+import com.xingheyuzhuan.shiguangschedule.ui.theme.LocalIsDarkTheme
+import com.xingheyuzhuan.shiguangschedule.ui.theme.rememberCourseTextColors
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.vectorResource
+import shiguangschedule.shared.generated.resources.Res
+import shiguangschedule.shared.generated.resources.arrow_drop_down_24px
+import shiguangschedule.shared.generated.resources.award_star_24px
+import shiguangschedule.shared.generated.resources.calendar_today_24px
+import shiguangschedule.shared.generated.resources.chevron_right_24px
+import shiguangschedule.shared.generated.resources.class_24px
+import shiguangschedule.shared.generated.resources.location_on_24px
+import shiguangschedule.shared.generated.resources.people_alt_24px
+import shiguangschedule.shared.generated.resources.person_24px
+import shiguangschedule.shared.generated.resources.refresh_24px
+import shiguangschedule.shared.generated.resources.schedule_24px
+import shiguangschedule.shared.generated.resources.school_24px
+import kotlin.math.roundToInt
+
+private val WEEKDAY_TITLES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
+private val SCHEDULE_TIME_COLUMN_WIDTH = 36.dp
+private val SCHEDULE_DAY_HEADER_HEIGHT = 36.dp
+private val SCHEDULE_SECTION_HEIGHT = 48.dp
+
+/**
+ * 教务课表周视图中完成横向分列排版后的单个课程块定位信息。
+ */
+internal data class PlacedJwglxtCourse(
+    val entry: JwglxtScheduleEntry,
+    val columnIndex: Int,
+    val subColumnIndex: Int,
+    val subColumnCount: Int
+)
+
+/**
+ * 过滤出 [week] 周有课的条目，并为同一天同一时段冲突重叠的课程分配并排子列。
+ */
+internal fun layoutJwglxtScheduleWeek(
+    entries: List<JwglxtScheduleEntry>,
+    week: Int
+): List<PlacedJwglxtCourse> {
+    val activeEntries = entries.filter { week in it.weeks && it.weekday in 1..7 }
+    if (activeEntries.isEmpty()) return emptyList()
+
+    val placed = mutableListOf<PlacedJwglxtCourse>()
+    activeEntries.groupBy { it.weekday }.forEach { (weekday, dailyEntries) ->
+        val sorted = dailyEntries.sortedWith(
+            compareBy<JwglxtScheduleEntry> { it.startSection }
+                .thenByDescending { it.endSection - it.startSection }
+                .thenBy { it.courseName }
+        )
+
+        val clusters = mutableListOf<MutableList<JwglxtScheduleEntry>>()
+        for (entry in sorted) {
+            val targetCluster = clusters.find { cluster ->
+                cluster.any { existing ->
+                    entry.startSection <= existing.endSection &&
+                        entry.endSection >= existing.startSection
+                }
+            }
+            if (targetCluster != null) {
+                targetCluster.add(entry)
+            } else {
+                clusters.add(mutableListOf(entry))
+            }
+        }
+
+        for (cluster in clusters) {
+            val columnEnds = mutableListOf<Int>()
+            val entryToSubCol = LinkedHashMap<JwglxtScheduleEntry, Int>(cluster.size)
+
+            for (entry in cluster) {
+                var assignedIndex = -1
+                for (i in columnEnds.indices) {
+                    if (columnEnds[i] < entry.startSection) {
+                        assignedIndex = i
+                        columnEnds[i] = entry.endSection
+                        break
+                    }
+                }
+                if (assignedIndex == -1) {
+                    columnEnds.add(entry.endSection)
+                    assignedIndex = columnEnds.size - 1
+                }
+                entryToSubCol[entry] = assignedIndex
+            }
+
+            val subColCount = columnEnds.size.coerceAtLeast(1)
+            for (entry in cluster) {
+                placed.add(
+                    PlacedJwglxtCourse(
+                        entry = entry,
+                        columnIndex = weekday - 1,
+                        subColumnIndex = entryToSubCol[entry] ?: 0,
+                        subColumnCount = subColCount
+                    )
+                )
+            }
+        }
+    }
+    return placed
+}
+
+/**
+ * 未登录教务系统时的课表引导卡片。
+ */
+@Composable
+internal fun ScheduleLoginGuideCard() {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        ),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = "登录后查看本学期教务课表",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "请在上方输入学号和密码登录教务系统，登录后将自动同步本学期个人课表并以周视图展示。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+/**
+ * 教务课表顶部概览卡片：展示专业、班级、本学期门数、刷新与预留「导入到本地课表」按钮。
+ */
+@Composable
+internal fun ScheduleOverviewCard(
+    schedule: JwglxtSchedule?,
+    loading: Boolean,
+    fetchedAt: Long?,
+    updatedAtText: String?,
+    onRefresh: () -> Unit
+) {
+    val semesterLabel = remember(schedule?.xnm, schedule?.xqm) {
+        if (schedule != null && (schedule.xnm.isNotBlank() || schedule.xqm.isNotBlank())) {
+            JwglxtClient.formatSemesterLabel(schedule.xnm, schedule.xqm)
+        } else {
+            null
+        }
+    }
+    val statusText = when {
+        loading -> "正在刷新…"
+        fetchedAt != null && updatedAtText != null -> "上次更新：$updatedAtText"
+        else -> "尚未更新"
+    }
+
+    OutlinedCard(
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "本学期课表",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (!semesterLabel.isNullOrBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = semesterLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = onRefresh,
+                    enabled = !loading
+                ) {
+                    if (loading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(Res.drawable.refresh_24px),
+                            contentDescription = "刷新课表",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
+            if (schedule != null) {
+                val majorText = schedule.major?.takeIf { it.isNotBlank() } ?: "--"
+                val classText = schedule.className?.takeIf { it.isNotBlank() } ?: "--"
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "专业：$majorText",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "班级：$classText",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "本学期 ${schedule.courseCount} 门课程",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {},
+                    enabled = false,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("导入到本地课表")
+                }
+                Text(
+                    text = "即将支持",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.outline
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 周切换器：显示「第 N 周」、左右切换箭头、回到本周快捷入口，点击周次可弹出周选择器。
+ */
+@Composable
+internal fun ScheduleWeekSwitcherCard(
+    selectedWeek: Int,
+    totalWeeks: Int,
+    currentTeachingWeek: Int?,
+    onSelectWeek: (Int) -> Unit,
+    onOpenWeekPicker: () -> Unit
+) {
+    OutlinedCard(
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = { if (selectedWeek > 1) onSelectWeek(selectedWeek - 1) },
+                enabled = selectedWeek > 1
+            ) {
+                Icon(
+                    painter = painterResource(Res.drawable.chevron_right_24px),
+                    contentDescription = "上一周",
+                    modifier = Modifier
+                        .size(22.dp)
+                        .rotate(180f)
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onOpenWeekPicker)
+                    .padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "第 $selectedWeek 周",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Icon(
+                        painter = painterResource(Res.drawable.arrow_drop_down_24px),
+                        contentDescription = "选择周次",
+                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (currentTeachingWeek != null) {
+                    if (selectedWeek == currentTeachingWeek) {
+                        Text(
+                            text = "当前教学周",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium
+                        )
+                    } else {
+                        Text(
+                            text = "回到本周（第${currentTeachingWeek}周）",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onSelectWeek(currentTeachingWeek.coerceIn(1, totalWeeks)) }
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+            }
+
+            IconButton(
+                onClick = { if (selectedWeek < totalWeeks) onSelectWeek(selectedWeek + 1) },
+                enabled = selectedWeek < totalWeeks
+            ) {
+                Icon(
+                    painter = painterResource(Res.drawable.chevron_right_24px),
+                    contentDescription = "下一周",
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 本周无课程时的空状态卡片。
+ */
+@Composable
+internal fun ScheduleEmptyWeekCard(selectedWeek: Int) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        ),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = "本周没有课程",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "第 $selectedWeek 周暂无排课，可点击上方切换其他周次查看",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+/**
+ * 教务课表原生周视图网格。
+ *
+ * 左侧节次列按 1-2、3-4、5-6、7-8、9-10、11-12 归纳为大节时间段，
+ * 顶部为周一至周日，同日同时段冲突课程按子列并排渲染。
+ */
+@Composable
+internal fun JwglxtScheduleWeekGrid(
+    placedCourses: List<PlacedJwglxtCourse>,
+    maxSection: Int,
+    todayWeekday: Int? = null,
+    onCourseClick: (JwglxtScheduleEntry) -> Unit
+) {
+    val effectiveMaxSection = remember(maxSection) {
+        val normalized = maxOf(12, maxSection)
+        if (normalized % 2 == 0) normalized else normalized + 1
+    }
+    val pairCount = effectiveMaxSection / 2
+    val totalGridHeight = SCHEDULE_SECTION_HEIGHT * effectiveMaxSection
+    val gridLineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    val density = LocalDensity.current
+    val sectionHeightPx = with(density) { SCHEDULE_SECTION_HEIGHT.toPx() }
+    val strokeWidthPx = 1f
+
+    OutlinedCard(
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // 顶部星期标头：周一至周日
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(SCHEDULE_DAY_HEADER_HEIGHT)
+                    .drawBehind {
+                        drawLine(
+                            color = gridLineColor,
+                            start = Offset(0f, size.height),
+                            end = Offset(size.width, size.height),
+                            strokeWidth = strokeWidthPx
+                        )
+                    }
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(SCHEDULE_TIME_COLUMN_WIDTH)
+                        .fillMaxHeight()
+                        .drawBehind {
+                            drawLine(
+                                color = gridLineColor,
+                                start = Offset(size.width, 0f),
+                                end = Offset(size.width, size.height),
+                                strokeWidth = strokeWidthPx
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "节次",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                WEEKDAY_TITLES.forEachIndexed { index, title ->
+                    val isToday = todayWeekday == index + 1
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(
+                                if (isToday) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                                } else {
+                                    Color.Transparent
+                                }
+                            )
+                            .drawBehind {
+                                if (index < WEEKDAY_TITLES.lastIndex) {
+                                    drawLine(
+                                        color = gridLineColor,
+                                        start = Offset(size.width, 0f),
+                                        end = Offset(size.width, size.height),
+                                        strokeWidth = strokeWidthPx
+                                    )
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = title,
+                            fontSize = 12.sp,
+                            fontWeight = if (isToday) FontWeight.ExtraBold else FontWeight.SemiBold,
+                            color = if (isToday) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // 网格主体：左侧大节时间段 + 右侧课程画布
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(totalGridHeight)
+            ) {
+                // 左侧节次列（1-2, 3-4, 5-6, 7-8, 9-10, 11-12）
+                Column(
+                    modifier = Modifier
+                        .width(SCHEDULE_TIME_COLUMN_WIDTH)
+                        .fillMaxHeight()
+                ) {
+                    for (pairIndex in 0 until pairCount) {
+                        val startSec = pairIndex * 2 + 1
+                        val endSec = startSec + 1
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(SCHEDULE_SECTION_HEIGHT * 2)
+                                .drawBehind {
+                                    drawLine(
+                                        color = gridLineColor,
+                                        start = Offset(size.width, 0f),
+                                        end = Offset(size.width, size.height),
+                                        strokeWidth = strokeWidthPx
+                                    )
+                                    if (pairIndex < pairCount - 1) {
+                                        drawLine(
+                                            color = gridLineColor,
+                                            start = Offset(0f, size.height),
+                                            end = Offset(size.width, size.height),
+                                            strokeWidth = strokeWidthPx
+                                        )
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "$startSec-$endSec",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                // 右侧 7 天课程网格
+                Layout(
+                    content = {
+                        placedCourses.forEach { item ->
+                            JwglxtScheduleCourseBlock(
+                                entry = item.entry,
+                                onClick = { onCourseClick(item.entry) }
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .drawBehind {
+                            val cellWidth = size.width / 7f
+                            for (day in 1..6) {
+                                val x = day * cellWidth
+                                drawLine(
+                                    color = gridLineColor,
+                                    start = Offset(x, 0f),
+                                    end = Offset(x, size.height),
+                                    strokeWidth = strokeWidthPx
+                                )
+                            }
+                            for (pair in 1 until pairCount) {
+                                val y = pair * 2 * sectionHeightPx
+                                drawLine(
+                                    color = gridLineColor,
+                                    start = Offset(0f, y),
+                                    end = Offset(size.width, y),
+                                    strokeWidth = strokeWidthPx
+                                )
+                            }
+                        }
+                ) { measurables, constraints ->
+                    val cellWidth = constraints.maxWidth / 7f
+                    val placeables = measurables.mapIndexed { index, measurable ->
+                        val item = placedCourses[index]
+                        val colStart = (item.columnIndex * cellWidth).roundToInt()
+                        val colWidth = ((item.columnIndex + 1) * cellWidth).roundToInt() - colStart
+                        val subWidth = colWidth.toFloat() / item.subColumnCount
+                        val subStart = (item.subColumnIndex * subWidth).roundToInt()
+                        val subEnd = ((item.subColumnIndex + 1) * subWidth).roundToInt()
+                        val widthPx = (subEnd - subStart).coerceAtLeast(1)
+
+                        val topPx = ((item.entry.startSection - 1) * sectionHeightPx).roundToInt()
+                        val bottomPx = (item.entry.endSection * sectionHeightPx).roundToInt()
+                        val heightPx = (bottomPx - topPx).coerceAtLeast(1)
+
+                        measurable.measure(Constraints.fixed(widthPx, heightPx))
+                    }
+
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        placeables.forEachIndexed { index, placeable ->
+                            val item = placedCourses[index]
+                            val colStart = (item.columnIndex * cellWidth).roundToInt()
+                            val colWidth = ((item.columnIndex + 1) * cellWidth).roundToInt() - colStart
+                            val subWidth = colWidth.toFloat() / item.subColumnCount
+                            val subStart = (item.subColumnIndex * subWidth).roundToInt()
+                            val x = colStart + subStart
+                            val y = ((item.entry.startSection - 1) * sectionHeightPx).roundToInt()
+                            placeable.placeRelative(x, y)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 单个教务课表课程色块：展示课程名、教室与教师，点击查看完整详情。
+ */
+@Composable
+private fun JwglxtScheduleCourseBlock(
+    entry: JwglxtScheduleEntry,
+    onClick: () -> Unit
+) {
+    val isDarkTheme = LocalIsDarkTheme.current
+    val colorMaps = ScheduleGridStyle.DEFAULT_COLOR_MAPS
+    val colorIndex = remember(entry.courseCode, entry.courseName) {
+        val key = entry.courseCode?.takeIf { it.isNotBlank() } ?: entry.courseName
+        (key.hashCode() and 0x7FFFFFFF) % colorMaps.size
+    }
+    val baseDual = colorMaps[colorIndex]
+    val blockColor = if (isDarkTheme) baseDual.dark else baseDual.light
+    val effectiveBackground = blockColor.compositeOver(MaterialTheme.colorScheme.surface)
+    val textColors = rememberCourseTextColors(
+        background = effectiveBackground,
+        mode = CourseTextColorModeProto.COURSE_TEXT_COLOR_TONAL,
+        globalColor = null,
+        tintStrength = 0.8f,
+        contrastTarget = 6.0f,
+        sourceColor = blockColor
+    )
+
+    val shape = RoundedCornerShape(6.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(1.5.dp)
+            .clip(shape)
+            .background(blockColor)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 3.dp, vertical = 4.dp)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = entry.courseName,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = textColors.primary,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(lineHeight = 1.15.em)
+            )
+            entry.classroom?.takeIf { it.isNotBlank() }?.let { room ->
+                Text(
+                    text = room,
+                    fontSize = 9.5.sp,
+                    color = textColors.primary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(lineHeight = 1.1.em)
+                )
+            }
+            entry.teacher?.takeIf { it.isNotBlank() }?.let { teacher ->
+                Text(
+                    text = teacher,
+                    fontSize = 9.sp,
+                    color = textColors.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(lineHeight = 1.1.em)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 点击教务课表课程块后弹出的底部详情面板。
+ *
+ * 展示课程名、教师、教室、校区、周次、学分与教学班。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun JwglxtScheduleDetailBottomSheet(
+    entry: JwglxtScheduleEntry,
+    onDismissRequest: () -> Unit
+) {
+    val classIcon = vectorResource(Res.drawable.class_24px)
+    val personIcon = vectorResource(Res.drawable.person_24px)
+    val locationIcon = vectorResource(Res.drawable.location_on_24px)
+    val campusIcon = vectorResource(Res.drawable.school_24px)
+    val calendarIcon = vectorResource(Res.drawable.calendar_today_24px)
+    val scheduleIcon = vectorResource(Res.drawable.schedule_24px)
+    val creditIcon = vectorResource(Res.drawable.award_star_24px)
+    val classGroupIcon = vectorResource(Res.drawable.people_alt_24px)
+
+    val weekdayName = WEEKDAY_TITLES.getOrNull(entry.weekday - 1) ?: "第${entry.weekday}天"
+    val sectionText = if (entry.startSection == entry.endSection) {
+        "第${entry.startSection}节"
+    } else {
+        "第${entry.startSection}-${entry.endSection}节"
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismissRequest,
+        sheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .padding(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = classIcon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = entry.courseName,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            ScheduleDetailRow(
+                icon = personIcon,
+                label = "教师",
+                value = entry.teacher?.takeIf { it.isNotBlank() } ?: "—"
+            )
+            ScheduleDetailRow(
+                icon = locationIcon,
+                label = "教室",
+                value = entry.classroom?.takeIf { it.isNotBlank() } ?: "—"
+            )
+            ScheduleDetailRow(
+                icon = campusIcon,
+                label = "校区",
+                value = entry.campus?.takeIf { it.isNotBlank() } ?: "—"
+            )
+            ScheduleDetailRow(
+                icon = calendarIcon,
+                label = "周次",
+                value = entry.weekText.takeIf { it.isNotBlank() } ?: "—"
+            )
+            ScheduleDetailRow(
+                icon = scheduleIcon,
+                label = "节次",
+                value = "$weekdayName $sectionText"
+            )
+            ScheduleDetailRow(
+                icon = creditIcon,
+                label = "学分",
+                value = entry.credit?.takeIf { it.isNotBlank() } ?: "—"
+            )
+            ScheduleDetailRow(
+                icon = classGroupIcon,
+                label = "教学班",
+                value = entry.className?.takeIf { it.isNotBlank() } ?: "—"
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScheduleDetailRow(
+    icon: ImageVector,
+    label: String,
+    value: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top
+    ) {
+        Box(
+            modifier = Modifier.size(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(56.dp)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
