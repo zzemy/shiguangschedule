@@ -60,21 +60,28 @@ internal fun isEnlinkSsoLoginUrl(url: String): Boolean =
     url.contains("enlink/sso/login", ignoreCase = true)
 
 /**
- * 判断是否为统一身份认证门户账号密码登录页（user-login/user/login 或 user-login/mob/login）。
+ * 判断是否为统一身份认证门户账号密码登录页（user-login）。
  */
 internal fun isUserLoginUrl(url: String): Boolean =
-    url.contains("user-login/user/login", ignoreCase = true) ||
-        url.contains("user-login/mob/login", ignoreCase = true)
+    url.contains("user-login", ignoreCase = true)
 
 /**
- * 判断是否为智慧校园门户或应用列表页，用于在其中查找「本科教务系统」入口。
+ * 判断是否为 WebVPN enlink 应用列表页（enlink/.../client/app），用于在其中点击「门户」卡片。
+ */
+internal fun isEnlinkAppListUrl(url: String): Boolean =
+    url.contains("enlink", ignoreCase = true) &&
+        url.contains("/client/app", ignoreCase = true)
+
+/**
+ * 判断是否为智慧校园门户页，用于在其中查找「本科教务系统」入口。
  */
 internal fun isPortalUrl(url: String): Boolean {
     if (url.isBlank()) return false
+    if (isEnlinkSsoLoginUrl(url) || isUserLoginUrl(url) || isEnlinkAppListUrl(url)) return false
+    if (isJwglxtWebVpnUrl(url)) return false
     return url.contains("portal", ignoreCase = true) ||
-        url.contains("enlink/#/client/app", ignoreCase = true) ||
-        url.contains("enlink/client/app", ignoreCase = true) ||
-        (url.contains("i.njupt.edu.cn", ignoreCase = true) && !url.contains("user-login", ignoreCase = true))
+        url.contains("/http/webvpn", ignoreCase = true) ||
+        url.contains("i.njupt.edu.cn", ignoreCase = true)
 }
 
 /**
@@ -144,6 +151,45 @@ internal fun buildFillCredentialsScript(studentId: String, password: String): St
         __sgFill(p,$pLiteral);
         setTimeout(function(){loginBtn.click();},120);
         return true;
+    """.trimIndent()
+    return wrapPollingIife(body)
+}
+
+/**
+ * 构建在 enlink 应用列表页点击「门户」卡片进入智慧校园门户的单行 IIFE 脚本。
+ */
+internal fun buildClickPortalEntryScript(): String {
+    val body = """
+        var href=location.href||'';
+        if(/portal|\/http\/webvpn/i.test(href)){return true;}
+        var now=Date.now();
+        if(window.__sgPortalClicked&&now-window.__sgPortalClicked<1500&&window.__sgPortalClickedHref===href){return true;}
+        var docs=__sgDocs();
+        for(var d=0;d<docs.length;d++){
+            var doc=docs[d];
+            var all=doc.querySelectorAll('div.img-name,div.box,li,div[class*=item]');
+            var hits=[];
+            for(var j=0;j<all.length;j++){
+                var el=all[j];
+                if(!__sgVisible(el))continue;
+                var txt=(el.innerText||el.textContent||'').replace(/\s+/g,'');
+                if(txt==='门户'||txt.indexOf('智慧校园')!==-1){hits.push(el);}
+            }
+            for(var k=hits.length-1;k>=0;k--){
+                var cand=hits[k];
+                var hasInner=false;
+                for(var m=0;m<hits.length;m++){
+                    if(hits[m]!==cand&&cand.contains(hits[m])){hasInner=true;break;}
+                }
+                if(!hasInner){
+                    var target=(cand.closest&&cand.closest('div.box'))||cand.parentElement||cand;
+                    window.__sgPortalClicked=Date.now();
+                    window.__sgPortalClickedHref=href;
+                    target.click();
+                    return true;
+                }
+            }
+        }
     """.trimIndent()
     return wrapPollingIife(body)
 }

@@ -181,8 +181,13 @@ fun WebVpnScreen(
                     }
                 }
 
-                isPortalUrl(url) -> {
+                isEnlinkAppListUrl(url) -> {
                     stage = AutoLoginStage.EnteringPortal
+                    controller.evaluate(buildClickPortalEntryScript())
+                }
+
+                isPortalUrl(url) -> {
+                    stage = AutoLoginStage.EnteringJwglxt
                     controller.evaluate(buildClickJwglxtEntryScript())
                 }
 
@@ -214,7 +219,12 @@ fun WebVpnScreen(
         currentUrl = url
         if (!hasEnteredJwglxt && isJwglxtWebVpnUrl(url)) {
             completeJwglxtEntry(url)
-        } else if (stage.isRunning && url.contains("#/") && isPortalUrl(url) && stage != AutoLoginStage.EnteringPortal) {
+        } else if (
+            stage.isRunning &&
+            url.contains("#/") &&
+            ((isEnlinkAppListUrl(url) && stage != AutoLoginStage.EnteringPortal) ||
+                (isPortalUrl(url) && stage != AutoLoginStage.EnteringJwglxt))
+        ) {
             // 兼容 enlink/#/client/app 等单页路由切换（可能不触发 onPageFinished）
             dispatchAutoLoginForUrl(url, false)
         }
@@ -539,8 +549,8 @@ private fun stageBannerText(stage: AutoLoginStage, hasEnteredJwglxt: Boolean): S
         AutoLoginStage.Idle -> "可输入学号密码一键登录，或在下方页面手动完成 SSO 登录"
         AutoLoginStage.SendingSso -> "正在跳转统一身份认证…"
         AutoLoginStage.FillingCredentials -> "正在填写学号与密码并登录…"
-        AutoLoginStage.EnteringPortal -> "正在进入本科教务系统…"
-        AutoLoginStage.EnteringJwglxt -> "正在完成教务系统 SSO 认证…"
+        AutoLoginStage.EnteringPortal -> "正在进入智慧校园门户…"
+        AutoLoginStage.EnteringJwglxt -> "正在进入本科教务系统…"
         AutoLoginStage.Done -> "已进入教务系统"
         is AutoLoginStage.Failed -> stage.message
     }
@@ -559,8 +569,8 @@ private fun stageBadgeText(stage: AutoLoginStage): String? = when (stage) {
 private fun stageProgressButtonText(stage: AutoLoginStage): String = when (stage) {
     AutoLoginStage.SendingSso -> "正在跳转认证…"
     AutoLoginStage.FillingCredentials -> "正在提交登录…"
-    AutoLoginStage.EnteringPortal -> "正在打开教务入口…"
-    AutoLoginStage.EnteringJwglxt -> "正在进入教务系统…"
+    AutoLoginStage.EnteringPortal -> "正在打开智慧校园门户…"
+    AutoLoginStage.EnteringJwglxt -> "正在进入本科教务系统…"
     else -> "自动登录中…"
 }
 

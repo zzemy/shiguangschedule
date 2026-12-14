@@ -19,10 +19,18 @@ class WebVpnAutoLoginTest {
         assertTrue(isUserLoginUrl(mobileUserLoginUrl))
         assertFalse(isPortalUrl(mobileUserLoginUrl))
 
+        assertTrue(isEnlinkAppListUrl("https://vpn.njupt.edu.cn:8443/enlink/#/client/app"))
+        assertTrue(isEnlinkAppListUrl("https://vpn.njupt.edu.cn:8443/enlink/client/app"))
+        assertFalse(isEnlinkAppListUrl("https://vpn.njupt.edu.cn:8443/enlink/sso/login"))
+        assertFalse(isEnlinkAppListUrl("https://i.njupt.edu.cn/portal/index"))
+
         assertTrue(isPortalUrl("https://i.njupt.edu.cn/portal/index"))
         assertTrue(isPortalUrl("https://i.njupt.edu.cn/app/home"))
-        assertTrue(isPortalUrl("https://vpn.njupt.edu.cn:8443/enlink/#/client/app"))
-        assertTrue(isPortalUrl("https://vpn.njupt.edu.cn:8443/enlink/client/app"))
+        assertTrue(isPortalUrl("https://vpn.njupt.edu.cn:8443/http/webvpn1234/portal/index"))
+        assertTrue(isPortalUrl("https://vpn.njupt.edu.cn:8443/http/webvpn1234/index.html"))
+        assertFalse(isPortalUrl("https://vpn.njupt.edu.cn:8443/enlink/#/client/app"))
+        assertFalse(isPortalUrl("https://vpn.njupt.edu.cn:8443/enlink/client/app"))
+        assertFalse(isPortalUrl("https://vpn.njupt.edu.cn:8443/http/webvpn1234/xtgl/index_initMenu.html"))
 
         assertTrue(isJwglxtWebVpnUrl("https://vpn.njupt.edu.cn:8443/http/webvpn1234/xtgl/index_initMenu.html"))
         assertTrue(isJwglxtWebVpnUrl("https://vpn.njupt.edu.cn:8443/http/webvpn1234/kwgl/kscx_cxXsksxxIndex.html"))
@@ -36,6 +44,7 @@ class WebVpnAutoLoginTest {
         val scripts = listOf(
             buildClickEnlinkSsoScript(),
             buildFillCredentialsScript("B22000101", "p@ss\\\"'w\nord\u2028!"),
+            buildClickPortalEntryScript(),
             buildClickJwglxtEntryScript(),
             buildClickGenericSsoScript()
         )
@@ -62,5 +71,14 @@ class WebVpnAutoLoginTest {
         assertTrue(credScript.contains("120"))
         assertTrue(credScript.contains("B22000101"))
         assertFalse(credScript.contains("\u2028"))
+
+        val portalEntryScript = scripts[2]
+        assertTrue(portalEntryScript.contains("门户"))
+        assertTrue(portalEntryScript.contains("智慧校园"))
+        assertTrue(portalEntryScript.contains("img-name"))
+        assertTrue(portalEntryScript.contains("div.box"))
+        assertTrue(portalEntryScript.contains("__sgPortalClicked"))
+        assertTrue(portalEntryScript.contains("closest('div.box')"))
+        assertTrue(portalEntryScript.contains("parentElement"))
     }
 }
