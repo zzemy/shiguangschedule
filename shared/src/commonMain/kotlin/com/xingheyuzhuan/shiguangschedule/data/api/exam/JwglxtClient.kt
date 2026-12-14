@@ -87,12 +87,28 @@ class JwglxtClient(
         private const val GRADE_REFERER_URL = "$BASE_URL/cjcx/cjcx_cxDgXscj.html?gnmkdm=N305005&layout=default"
         private const val SCHEDULE_QUERY_URL = "$BASE_URL/kbcx/xskbcx_cxXsgrkb.html?doType=query&gnmkdm=N2151"
         private const val SCHEDULE_REFERER_URL = "$BASE_URL/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default"
+        private const val CLASSROOM_QUERY_URL = "$BASE_URL/cdjy/cdjy_cxKxcdlb.html?doType=query&gnmkdm=N2155"
+        private const val CLASSROOM_REFERER_URL = "$BASE_URL/cdjy/cdjy_cxKxcdlb.html?gnmkdm=N2155&layout=default"
         private const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         private const val SESSION_MAX_AGE_MILLIS = 12L * 60L * 60L * 1000L
 
         /** 默认向前查询的学期数量（覆盖入学至今）。 */
         const val DEFAULT_GRADE_SEMESTER_COUNT = 12
+
+        /** 校区 ID 常量：本部=1、仙林=2、锁金村=3（默认仙林）。 */
+        const val CAMPUS_BENBU = "1"
+        const val CAMPUS_XIANLIN = "2"
+        const val CAMPUS_SUOJINCUN = "3"
+        const val DEFAULT_CAMPUS_ID = CAMPUS_XIANLIN
+        internal const val CLASSROOM_PAGE_SIZE = 400
+        internal const val CLASSROOM_MAX_PAGES = 20
+
+        internal val CAMPUS_OPTIONS: List<Pair<String, String>> = listOf(
+            CAMPUS_XIANLIN to "仙林",
+            CAMPUS_BENBU to "本部",
+            CAMPUS_SUOJINCUN to "锁金村"
+        )
 
         private val json = Json {
             ignoreUnknownKeys = true
@@ -800,6 +816,110 @@ class JwglxtClient(
     }
 
     /**
+     * 查询指定校区的可借用场地/教室列表，并在本地按 [query] 的筛选条件过滤。
+     *
+     * 默认单页拉取 400 条（仙林校区实测共 323 条，一页即可覆盖）；若 `totalResult > 400` 则自动翻页。
+     *
+     * @throws ExamSyncException 未登录、会话失效、网络失败或数据解析异常时抛出
+     */
+    suspend fun fetchClassrooms(
+        query: JwglxtClassroomQuery = JwglxtClassroomQuery()
+    ): List<JwglxtClassroom> = withContext(Dispatchers.IO) {
+        if (!isLoggedIn()) {
+            throw ExamSyncException("请先登录教务系统")
+        }
+
+        sessionMutex.withLock {
+            if (!isLoggedIn()) {
+                throw ExamSyncException("请先登录教务系统")
+            }
+
+            val campusId = query.campusId.trim().ifEmpty { DEFAULT_CAMPUS_ID }
+            val allCampusItems = fetchClassroomsLocked(campusId)
+            filterClassrooms(allCampusItems, query)
+        }
+    }
+
+    private suspend fun fetchClassroomsLocked(campusId: String): List<JwglxtClassroom> {
+        try {
+            val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+            val (xnm, xqm) = calculateSemesterParams(today.year, today.month.number)
+            val dm = "$xnm-$xqm"
+
+            val collected = ArrayList<JwglxtClassroom>(CLASSROOM_PAGE_SIZE)
+            var currentPage = 1
+            while (currentPage <= CLASSROOM_MAX_PAGES) {
+                val timestamp = Clock.System.now().toEpochMilliseconds().toString()
+                val response = httpClient.post(currentClassroomQueryUrl()) {
+                    header(HttpHeaders.UserAgent, USER_AGENT)
+                    header("X-Requested-With", "XMLHttpRequest")
+                    header("Referer", currentClassroomRefererUrl())
+                    attachCookieHeaderLocked(this)
+                    setBody(
+                        FormDataContent(
+                            Parameters.build {
+                                append("xnm", xnm)
+                                append("xqm", xqm)
+                                append("dm", dm)
+                                append("xqh_id", campusId)
+                                append("lh", "")
+                                append("cdlb_id", "")
+                                append("cdejlb_id", "")
+                                append("qszws", "")
+                                append("jszws", "")
+                                append("cdmc", "")
+                                append("jyfs", "1")
+                                append("qssj", "")
+                                append("jssj", "")
+                                append("sjfw1", "")
+                                append("_search", "false")
+                                append("nd", timestamp)
+                                append("queryModel.showCount", CLASSROOM_PAGE_SIZE.toString())
+                                append("queryModel.currentPage", currentPage.toString())
+                                append("queryModel.sortName", "")
+                                append("queryModel.sortOrder", "asc")
+                            }
+                        )
+                    )
+                }
+                updateCookiesLocked(response)
+
+                val bodyText = readAuthorizedBodyLocked(response, "查询场地教室失败")
+                val pageResult = parseClassroomsPageJson(bodyText)
+                if (pageResult.items.isEmpty()) break
+
+                collected.addAll(pageResult.items)
+                if (pageResult.totalResult <= CLASSROOM_PAGE_SIZE ||
+                    collected.size >= pageResult.totalResult ||
+                    pageResult.items.size < CLASSROOM_PAGE_SIZE
+                ) {
+                    break
+                }
+                currentPage++
+            }
+
+            return collected
+                .distinctBy { item ->
+                    item.id.takeIf { it.isNotBlank() } ?: "${item.campus}|${item.building}|${item.name}"
+                }
+                .sortedWith(
+                    compareBy<JwglxtClassroom> { it.building }
+                        .thenBy { it.name }
+                )
+        } catch (e: TimeoutCancellationException) {
+            throw ExamSyncException("网络失败：查询场地教室超时，请确认已连接校园网或学校 VPN", e)
+        } catch (e: HttpRequestTimeoutException) {
+            throw ExamSyncException("网络失败：${classifyFetchError(e)}", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ExamSyncException) {
+            throw e
+        } catch (e: Exception) {
+            throw ExamSyncException("网络失败：${classifyFetchError(e)}", e)
+        }
+    }
+
+    /**
      * 统一响应状态与会话失效校验。
      *
      * 当 HTTP 状态为重定向/未授权、正文为 HTML 登录页、或正文为 `"901"`（或以 `"901"` 开头）时，
@@ -925,6 +1045,73 @@ class JwglxtClient(
             credit = firstString(obj, "xf", "credit")
         )
     }
+
+    /**
+     * 场地列表单页解析结果（含总数用于判断是否需要翻页）。
+     */
+    internal data class ClassroomPageResult(
+        val totalResult: Int,
+        val items: List<JwglxtClassroom>
+    )
+
+    /**
+     * 解析正方教务系统场地/教室分页 JSON 响应。
+     */
+    internal fun parseClassroomsPageJson(jsonText: String): ClassroomPageResult {
+        val root = try {
+            json.parseToJsonElement(jsonText).jsonObject
+        } catch (e: Exception) {
+            throw ExamSyncException("教务系统返回场地数据格式异常", e)
+        }
+
+        val totalResult = firstString(root, "totalResult", "totalCount")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+        val itemsArray = (root["items"] ?: root["rows"])?.jsonArray
+        val items = if (itemsArray == null) {
+            emptyList()
+        } else {
+            val result = ArrayList<JwglxtClassroom>(itemsArray.size)
+            for (element in itemsArray) {
+                val obj = element as? JsonObject ?: continue
+                val classroom = mapJsonObjectToClassroom(obj) ?: continue
+                result.add(classroom)
+            }
+            result
+        }
+        return ClassroomPageResult(
+            totalResult = maxOf(totalResult, items.size),
+            items = items
+        )
+    }
+
+    /**
+     * 解析正方教务系统场地/教室列表 JSON 响应。
+     */
+    internal fun parseClassroomsJson(jsonText: String): List<JwglxtClassroom> =
+        parseClassroomsPageJson(jsonText).items
+
+    private fun mapJsonObjectToClassroom(obj: JsonObject): JwglxtClassroom? {
+        val name = firstString(obj, "cdmc", "cdbh") ?: return null
+        return JwglxtClassroom(
+            name = name,
+            building = firstString(obj, "jxlmc") ?: "",
+            category = firstString(obj, "cdlbmc") ?: "",
+            seats = parseClassroomSeats(firstString(obj, "zws")),
+            borrowable = parseClassroomFlagYes(firstString(obj, "sfkjy")),
+            schedulable = parseClassroomFlagYes(firstString(obj, "sfkpk")),
+            campus = firstString(obj, "xqmc") ?: "",
+            remark = firstString(obj, "bz") ?: "",
+            id = firstString(obj, "cd_id", "cdbh") ?: "",
+            categoryId = firstString(obj, "cdlb_id") ?: ""
+        )
+    }
+
+    internal fun parseClassroomSeats(raw: String?): Int? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        return trimmed.toIntOrNull()?.takeIf { it >= 0 }
+    }
+
+    internal fun parseClassroomFlagYes(raw: String?): Boolean = raw?.trim() == "是"
 
     /**
      * 解析正方教务系统个人成绩 JSON 响应并映射为 [GradeItem] 列表。
@@ -1190,6 +1377,14 @@ class JwglxtClient(
     private fun currentScheduleRefererUrl(): String =
         activeWebVpnBaseUrl()?.let { "$it/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default" }
             ?: SCHEDULE_REFERER_URL
+
+    private fun currentClassroomQueryUrl(): String =
+        activeWebVpnBaseUrl()?.let { "$it/cdjy/cdjy_cxKxcdlb.html?doType=query&gnmkdm=N2155" }
+            ?: CLASSROOM_QUERY_URL
+
+    private fun currentClassroomRefererUrl(): String =
+        activeWebVpnBaseUrl()?.let { "$it/cdjy/cdjy_cxKxcdlb.html?gnmkdm=N2155&layout=default" }
+            ?: CLASSROOM_REFERER_URL
 
     private fun activeWebVpnBaseUrl(): String? =
         webVpnBaseUrl?.takeIf { sessionSource == JwglxtSession.SOURCE_WEBVPN && it.isNotBlank() }

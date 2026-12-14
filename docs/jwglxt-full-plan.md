@@ -86,15 +86,29 @@
 4. **写操作零自动化**：任何会改变教务系统状态的请求都不封装，最多跳转。
 5. **口径透明**：GPA、学分等指标在界面上标注口径与统计范围，可点开看明细。
 
-## 4. 待实测接口清单
+## 4. 接口实测结果（2026-12-14，教务系统 V9.0 学生端）
 
-| 用途 | 候选路径 | 状态 |
-|---|---|---|
-| 课表 | `/kbcx/xskbcx_cxXsgrkb.html?doType=query&gnmkdm=N2151` | 待抓真实返回 |
-| 空教室 | `/kbcx/kbcx_cxKxjsList.html`、`/cdjy/kbcx_*` | 待探测 |
-| 培养方案 | `/pyfa/pyfa_*` | 待探测 |
-| 学分统计 | `/cjcx/cjcx_cxXsgrcj.html`（成绩总览页含学分统计） | 待探测 |
-| 排名 | 成绩页内 `pm` 字段或独立接口 | 待探测 |
-| 调停课 | `/tkgl/tkgl_*` | 待探测 |
+> 关键前提：所有功能页**必须带 `?gnmkdm=XXX`** 参数才能打开，否则返回「系统升级维护中」。
 
-探测方式：校园网内用 Chrome 已登录会话，通过 CDP 记录真实请求与响应结构，再定解析规则。
+| 功能 | gnmkdm | 路径 | 状态 |
+|---|---|---|---|
+| 个人课表 | N2151 | POST `/kbcx/xskbcx_cxXsgrkb.html?doType=query` | ✅ 21 条，已接入 |
+| 学生成绩 | N305005 | POST `/cjcx/cjcx_cxDgXscj.html?doType=query` | ✅ 59 门，已接入 |
+| 考试信息 | N358105 | POST `/kwgl/kscx_cxXsksxxIndex.html?doType=query` | ✅ 已接入 |
+| 空教室/场地库 | N2155 | POST `/cdjy/cdjy_cxKxcdlb.html?doType=query` | ✅ 仙林 323 个场地，接入中 |
+| 按周次课表 | N2154 | `/kbcx/xskbcxZccx_cxXskbcxIndex.html?gnmkdm=N2154` | 待验 |
+| 班级课表 | N214505 | `/kbdy/bjkbdy_cxBjkbdyIndex.html?gnmkdm=N214505` | 待验 |
+| 教师课表 | N214510 | `/kbdy/jskbdy_cxJskbdyIndex.html?gnmkdm=N214510` | 待验 |
+| 实验课表 | N703510 | `/xssygl/sykbcx_cxSykbcxIndex.html?gnmkdm=N703510` | 待验 |
+| 查询个人信息 | N100801 | POST `/xsxxxggl/xsgrxxwh_cxXsGrxx.html?doType=query` | 待验 |
+| 教材明细 | N759020 | `/jcmxcx/jcmxcx_cxJcmxcxIndex.html?gnmkdm=N759020` | 待验 |
+| 选课名单 | N255010 | `/xkcx/xkmdcx_cxXkmdcxIndex.html?gnmkdm=N255010` | 待验 |
+| 历年成绩排名 | N309110 | POST `/cjpmtj/cjpmtj_cxLnCjpmtjIndex.html?doType=query` | ⚠️ 各种参数组合均 0 条，该校未开放 |
+| 毕业审核核查 | N105508 | POST `/bygl/bysh_cxByshjgHcIndex.html?doType=query` | ⚠️ 返回 null |
+| 个人培养方案 | N1532 | `/xspyfagl/xspyfaxxwh_cxXsPyfaxxwhIndex.html` | ⚠️ 该生「没有个人培养方案」 |
+| 自主学分获得 | N4780 | `/xmfzgl/xshdfzcx_cxXShdfzcxIndex.html` | ⚠️ 空页面 |
+| 自主选课 | N253512 | `/xsxk/zzxkyzb_cxZzxkYzbIndex.html` | 写操作，不代做 |
+| 重修报名 | N1056 | `/cxbm/cxbm_cxXscxbmIndex.html` | 写操作，不代做 |
+| 教材预订 | N253547 | `/jcydgl/xsjcyd_cxJcydIndex.html` | 写操作，不代做 |
+
+**结论**：真正有数据价值且可自动化的核心接口是 课表 / 成绩 / 考试 / 场地库 四个，均已打通；排名、培养方案、毕业审核在该生账号下无数据，不适合作为功能卖点。

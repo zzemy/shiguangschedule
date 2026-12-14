@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -73,6 +74,8 @@ import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamImportItem
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamMatchState
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.GradeItem
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.GradeSemesterResult
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClassroom
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClassroomQuery
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtScheduleEntry
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.semesterSortPair
 import com.xingheyuzhuan.shiguangschedule.data.db.main.ScheduleEvent
@@ -98,30 +101,12 @@ import kotlin.time.Instant
  * 教务聚合页顶部分栏。
  */
 private enum class JwglxtTab(
-    val title: String,
-    val planTitle: String,
-    val planDescription: String
+    val title: String
 ) {
-    EXAM(
-        title = "考试",
-        planTitle = "",
-        planDescription = ""
-    ),
-    GRADE(
-        title = "成绩",
-        planTitle = "",
-        planDescription = ""
-    ),
-    SCHEDULE(
-        title = "课表",
-        planTitle = "课表对比",
-        planDescription = "即将上线：支持拉取教务系统个人课表，并与本地课表差异对比、按需同步。"
-    ),
-    EMPTY_ROOM(
-        title = "空教室",
-        planTitle = "空教室查询",
-        planDescription = "即将上线：支持按校区、日期、节次与教学楼查询当前空闲教室。"
-    )
+    EXAM(title = "考试"),
+    GRADE(title = "成绩"),
+    SCHEDULE(title = "课表"),
+    EMPTY_ROOM(title = "空教室")
 }
 
 private const val NJUPT_VPN_GUIDE_URL = "https://xxb.njupt.edu.cn/9076/list.htm"
@@ -160,6 +145,17 @@ fun ExamCenterScreen(
     var scheduleWeekInitialized by rememberSaveable { mutableStateOf(false) }
     var showScheduleWeekPicker by remember { mutableStateOf(false) }
     var selectedScheduleEntryForDetail by remember { mutableStateOf<JwglxtScheduleEntry?>(null) }
+    var selectedClassroomForDetail by remember { mutableStateOf<JwglxtClassroom?>(null) }
+
+    val classroomBuildingOptions = remember(state.allCampusClassrooms) {
+        aggregateClassroomBuildings(state.allCampusClassrooms)
+    }
+    val classroomCategoryOptions = remember(state.allCampusClassrooms) {
+        aggregateClassroomCategories(state.allCampusClassrooms)
+    }
+    val classroomBorrowableCount = remember(state.classrooms) {
+        state.classrooms.count { it.borrowable }
+    }
 
     LaunchedEffect(currentTeachingWeek) {
         if (!scheduleWeekInitialized && currentTeachingWeek != null) {
@@ -215,6 +211,9 @@ fun ExamCenterScreen(
         }
         if (selectedTab == JwglxtTab.SCHEDULE && state.jwglxtLoggedIn) {
             viewModel.loadSchedule()
+        }
+        if (selectedTab == JwglxtTab.EMPTY_ROOM && state.jwglxtLoggedIn) {
+            viewModel.loadClassrooms()
         }
     }
 
@@ -843,12 +842,131 @@ fun ExamCenterScreen(
                             }
                         }
                     }
-                } else {
-                    item(key = "coming_soon_${selectedTab.name}") {
-                        JwglxtComingSoonCard(
-                            tabTitle = selectedTab.planTitle,
-                            description = selectedTab.planDescription
-                        )
+                } else if (selectedTab == JwglxtTab.EMPTY_ROOM) {
+                    if (!state.jwglxtLoggedIn) {
+                        item(key = "classroom_login_guide") {
+                            ClassroomLoginGuideCard()
+                        }
+                    } else {
+                        item(key = "classroom_source_notice") {
+                            ClassroomSourceNoticeText()
+                        }
+
+                        item(key = "classroom_filter") {
+                            ClassroomFilterCard(
+                                query = state.classroomQuery,
+                                onlyBorrowable = state.classroomOnlyBorrowable,
+                                buildingOptions = classroomBuildingOptions,
+                                categoryOptions = classroomCategoryOptions,
+                                loading = state.classroomsLoading,
+                                fetchedAt = state.classroomsFetchedAt,
+                                updatedAtText = state.classroomsFetchedAt?.let(::formatExamCheckedTime),
+                                onQueryChange = { newQuery ->
+                                    viewModel.loadClassrooms(newQuery, force = false)
+                                },
+                                onOnlyBorrowableChange = { enabled ->
+                                    viewModel.setClassroomOnlyBorrowable(enabled)
+                                },
+                                onRefresh = {
+                                    viewModel.loadClassrooms(state.classroomQuery, force = true)
+                                },
+                                onResetFilters = {
+                                    viewModel.setClassroomOnlyBorrowable(false)
+                                    viewModel.loadClassrooms(
+                                        JwglxtClassroomQuery(campusId = state.classroomQuery.campusId),
+                                        force = false
+                                    )
+                                }
+                            )
+                        }
+
+                        if (state.classroomsLoading && state.allCampusClassrooms.isEmpty()) {
+                            item(key = "classroom_loading") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(120.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(36.dp),
+                                            strokeWidth = 3.dp
+                                        )
+                                        Text(
+                                            text = "正在查询场地列表…",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.outline
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (state.classroomsError != null && state.allCampusClassrooms.isEmpty()) {
+                            item(key = "classroom_error") {
+                                val error = state.classroomsError!!
+                                ExamSyncErrorCard(
+                                    message = error,
+                                    onRetry = {
+                                        viewModel.loadClassrooms(state.classroomQuery, force = true)
+                                    },
+                                    onOpenVpnGuide = openVpnGuide.takeIf {
+                                        isVpnRelatedError(error, state.jwglxtLoggedIn)
+                                    }
+                                )
+                            }
+                        } else if (state.classroomsFetchedAt != null) {
+                            state.classroomsError?.let { error ->
+                                item(key = "classroom_error_with_cache") {
+                                    ExamSyncErrorCard(
+                                        message = error,
+                                        onRetry = {
+                                            viewModel.loadClassrooms(state.classroomQuery, force = true)
+                                        },
+                                        onOpenVpnGuide = openVpnGuide.takeIf {
+                                            isVpnRelatedError(error, state.jwglxtLoggedIn)
+                                        }
+                                    )
+                                }
+                            }
+
+                            item(key = "classroom_result_count") {
+                                ClassroomResultCountBar(
+                                    totalFiltered = state.classrooms.size,
+                                    borrowableCount = classroomBorrowableCount
+                                )
+                            }
+
+                            if (state.classrooms.isEmpty()) {
+                                item(key = "classroom_empty") {
+                                    ClassroomEmptyCard(
+                                        hasCachedData = state.allCampusClassrooms.isNotEmpty(),
+                                        onResetFilters = {
+                                            viewModel.setClassroomOnlyBorrowable(false)
+                                            viewModel.loadClassrooms(
+                                                JwglxtClassroomQuery(campusId = state.classroomQuery.campusId),
+                                                force = false
+                                            )
+                                        }
+                                    )
+                                }
+                            } else {
+                                itemsIndexed(
+                                    items = state.classrooms,
+                                    key = { index, room ->
+                                        room.id.takeIf { it.isNotBlank() }
+                                            ?: "${room.campus}|${room.building}|${room.name}|$index"
+                                    }
+                                ) { _, room ->
+                                    ClassroomItemCard(
+                                        classroom = room,
+                                        onClick = { selectedClassroomForDetail = room }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -875,52 +993,12 @@ fun ExamCenterScreen(
             onDismissRequest = { selectedScheduleEntryForDetail = null }
         )
     }
-}
 
-@Composable
-private fun JwglxtComingSoonCard(
-    tabTitle: String,
-    description: String
-) {
-    OutlinedCard(
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = tabTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.secondaryContainer)
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = "即将上线",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
-                }
-            }
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+    selectedClassroomForDetail?.let { classroom ->
+        JwglxtClassroomDetailBottomSheet(
+            classroom = classroom,
+            onDismissRequest = { selectedClassroomForDetail = null }
+        )
     }
 }
 
