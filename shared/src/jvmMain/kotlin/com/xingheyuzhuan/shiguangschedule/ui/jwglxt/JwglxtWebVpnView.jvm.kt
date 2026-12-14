@@ -16,6 +16,8 @@ actual class WebVpnController actual constructor() {
     actual fun evaluate(js: String) {
         // 桌面端暂不支持 WebVPN 内嵌浏览器
     }
+
+    actual fun readCookies(url: String): String? = null
 }
 
 /**
@@ -27,7 +29,8 @@ actual fun JwglxtWebVpnView(
     controller: WebVpnController,
     modifier: Modifier,
     onUrlChanged: (String) -> Unit,
-    onPageFinished: (String) -> Unit
+    onPageFinished: (String) -> Unit,
+    onMessage: (String) -> Unit
 ) {
     Box(
         modifier = modifier.fillMaxSize(),

@@ -2,7 +2,9 @@ package com.xingheyuzhuan.shiguangschedule.data.api.exam
 
 import com.xingheyuzhuan.shiguangschedule.data.repository.GradeCacheSnapshot
 import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtGradeRepository
+import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSession
 import com.xingheyuzhuan.shiguangschedule.ui.exam.computeGradeOverview
+import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -169,5 +171,37 @@ class JwglxtGradeTest {
         val snapshot = GradeCacheSnapshot(fetchedAt = fetchedAt, grades = emptyList())
         assertTrue(snapshot.isFresh(fetchedAt + JwglxtGradeRepository.CACHE_TTL_MILLIS))
         assertFalse(snapshot.isFresh(fetchedAt + JwglxtGradeRepository.CACHE_TTL_MILLIS + 1L))
+    }
+
+    @Test
+    fun parseCookieHeader_splitsAndDeduplicatesCaseInsensitively() {
+        val parsed = JwglxtClient.parseCookieHeader("twfid=abc123; JSESSIONID=old; jsessionid=new; route=s1")
+        assertEquals("abc123", parsed["twfid"])
+        assertEquals("new", parsed["jsessionid"])
+        assertFalse(parsed.containsKey("JSESSIONID"))
+        assertEquals("s1", parsed["route"])
+    }
+
+    @Test
+    fun jwglxtSession_supportsLegacyDirectAndWebVpnSerialization() {
+        val json = Json { ignoreUnknownKeys = true }
+        val legacyJson = """{"jsessionId":"abc","studentId":"B22000101","savedAt":12345}"""
+        val legacy = json.decodeFromString<JwglxtSession>(legacyJson)
+        assertEquals(JwglxtSession.SOURCE_DIRECT, legacy.source)
+        assertEquals("abc", legacy.jsessionId)
+        assertNull(legacy.webVpnCookies)
+
+        val vpnSession = JwglxtSession(
+            jsessionId = "",
+            studentId = "B22000101",
+            savedAt = 99999L,
+            source = JwglxtSession.SOURCE_WEBVPN,
+            webVpnCookies = "twfid=t1",
+            webVpnBaseUrl = "https://vpn.njupt.edu.cn:8443/https/webvpn1234"
+        )
+        val roundTrip = json.decodeFromString<JwglxtSession>(json.encodeToString(vpnSession))
+        assertEquals(JwglxtSession.SOURCE_WEBVPN, roundTrip.source)
+        assertEquals("twfid=t1", roundTrip.webVpnCookies)
+        assertEquals("https://vpn.njupt.edu.cn:8443/https/webvpn1234", roundTrip.webVpnBaseUrl)
     }
 }

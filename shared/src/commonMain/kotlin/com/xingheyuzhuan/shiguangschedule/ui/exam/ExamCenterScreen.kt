@@ -41,6 +41,8 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -71,6 +73,7 @@ import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamImportItem
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamMatchState
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.GradeItem
 import com.xingheyuzhuan.shiguangschedule.data.db.main.ScheduleEvent
+import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSession
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
@@ -133,6 +136,15 @@ fun ExamCenterScreen(
     val state by viewModel.syncState.collectAsState()
     val savedClassCode by viewModel.njuptExamClassCode.collectAsState()
     val importedExams by viewModel.importedExams.collectAsState()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(state.syncStatusMessage) {
+        val message = state.syncStatusMessage
+        if (!message.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(message)
+            viewModel.clearSyncStatusMessage()
+        }
+    }
 
     var selectedTabIndex by rememberSaveable { mutableStateOf(0) }
     val selectedTab = JwglxtTab.entries.getOrElse(selectedTabIndex) { JwglxtTab.EXAM }
@@ -213,6 +225,14 @@ fun ExamCenterScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors()
             )
+        },
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.padding(
+                    bottom = 88.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                )
+            )
         }
     ) { innerPadding ->
         Column(
@@ -252,6 +272,7 @@ fun ExamCenterScreen(
                         loggedIn = state.jwglxtLoggedIn,
                         busy = state.jwglxtBusy,
                         errorMessage = state.jwglxtError,
+                        sessionSource = state.jwglxtSessionSource,
                         studentId = studentId,
                         onStudentIdChange = { studentId = it.filterNot { ch -> ch.isWhitespace() } },
                         password = password,
@@ -736,6 +757,7 @@ private fun JwglxtAccountCard(
     loggedIn: Boolean,
     busy: Boolean,
     errorMessage: String?,
+    sessionSource: String,
     studentId: String,
     onStudentIdChange: (String) -> Unit,
     password: String,
@@ -767,7 +789,11 @@ private fun JwglxtAccountCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "已登录 · 教务系统直连",
+                        text = if (sessionSource == JwglxtSession.SOURCE_WEBVPN) {
+                            "已登录 · WebVPN 会话"
+                        } else {
+                            "已登录 · 教务系统直连"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary
                     )

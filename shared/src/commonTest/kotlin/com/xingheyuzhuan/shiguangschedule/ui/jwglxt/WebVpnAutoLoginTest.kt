@@ -117,4 +117,63 @@ class WebVpnAutoLoginTest {
         assertTrue(jwglxtEntryScript.contains("parentElement"))
         assertTrue(jwglxtEntryScript.contains("__sgPortalClickAt"))
     }
+
+    @Test
+    fun extractWebVpnBaseUrl_handlesHttpAndHttpsPrefixes() {
+        assertEquals(
+            "https://vpn.njupt.edu.cn:8443/https/webvpn85b2e3dcbef5577474e4a553381b9cce",
+            extractWebVpnBaseUrl("https://vpn.njupt.edu.cn:8443/https/webvpn85b2e3dcbef5577474e4a553381b9cce/xtgl/index_initMenu.html")
+        )
+        assertEquals(
+            "https://vpn.njupt.edu.cn:8443/http/webvpn1234",
+            extractWebVpnBaseUrl("https://vpn.njupt.edu.cn:8443/http/webvpn1234/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105")
+        )
+        assertEquals(null, extractWebVpnBaseUrl("https://vpn.njupt.edu.cn:8443/enlink/#/client/app"))
+        assertEquals(null, extractWebVpnBaseUrl(""))
+    }
+
+    @Test
+    fun buildFetchExamAndGradeScript_generatesSingleLineAsyncBridgeScript() {
+        val script = buildFetchExamAndGradeScript(
+            examXnm = "2026",
+            examXqm = "3",
+            gradeSemesters = listOf("2026" to "3", "2025" to "12", "2025" to "3", "2024" to "12")
+        )
+
+        assertTrue(script.startsWith("(async function(){"))
+        assertTrue(script.endsWith("})();"))
+        assertFalse(script.contains('\n'))
+        assertFalse(script.contains('\r'))
+        assertTrue(script.contains("SGJwglxt.onMessage"))
+        assertTrue(script.contains("/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105"))
+        assertTrue(script.contains("/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005"))
+        assertTrue(script.contains("X-Requested-With"))
+        assertTrue(script.contains("XMLHttpRequest"))
+        assertTrue(script.contains("204800"))
+        assertTrue(script.contains("20000"))
+        assertTrue(script.contains("type:'timeout'"))
+        assertTrue(script.contains("type:'done'"))
+        assertTrue(script.contains("2024"))
+    }
+
+    @Test
+    fun webVpnBridgeMessage_parsesEnvelopesAndIgnoresBlankOrMalformed() {
+        val examMsg = WebVpnBridgeMessage.parseOrNull(
+            """{"type":"exam","xnm":"2026","xqm":"3","ok":true,"body":"{\"items\":[]}"}"""
+        )
+        assertEquals("exam", examMsg?.type)
+        assertEquals("2026", examMsg?.xnm)
+        assertEquals("3", examMsg?.xqm)
+        assertTrue(examMsg?.ok == true)
+        assertEquals("""{"items":[]}""", examMsg.body)
+
+        val doneMsg = WebVpnBridgeMessage.parseOrNull("""{"type":"done"}""")
+        assertEquals("done", doneMsg?.type)
+
+        val timeoutMsg = WebVpnBridgeMessage.parseOrNull("""{"type":"timeout"}""")
+        assertEquals("timeout", timeoutMsg?.type)
+
+        assertEquals(null, WebVpnBridgeMessage.parseOrNull(""))
+        assertEquals(null, WebVpnBridgeMessage.parseOrNull("not-json"))
+    }
 }

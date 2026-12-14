@@ -33,6 +33,7 @@ import com.xingheyuzhuan.shiguangschedule.data.model.StartScreen
 import com.xingheyuzhuan.shiguangschedule.tool.ExternalFileManager
 import com.xingheyuzhuan.shiguangschedule.ui.components.AdaptiveNavigationScaffold
 import com.xingheyuzhuan.shiguangschedule.ui.exam.ExamCenterScreen
+import com.xingheyuzhuan.shiguangschedule.ui.exam.ExamCenterViewModel
 import com.xingheyuzhuan.shiguangschedule.ui.jwglxt.WebVpnScreen
 import com.xingheyuzhuan.shiguangschedule.ui.schedule.WeeklyScheduleScreen
 import com.xingheyuzhuan.shiguangschedule.ui.schoolselection.list.AdapterSelectionScreen
@@ -96,7 +97,7 @@ fun AppNavigation(startDestination: Destination) {
     val currentDestination = backStack.lastOrNull() as? Destination ?: startDestination
 
     var navHideFraction by remember { mutableFloatStateOf(0f) }
-    var pendingWebVpnUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    val examCenterViewModel: ExamCenterViewModel = koinViewModel()
 
     val pendingFile by ExternalFileManager.pendingFile.collectAsState()
 
@@ -198,8 +199,8 @@ fun AppNavigation(startDestination: Destination) {
                         onNavigate = onNavigate,
                         onBack = onBack,
                         onNavHideFractionChanged = { navHideFraction = it },
-                        onWebVpnEntered = { url ->
-                            pendingWebVpnUrl = url
+                        examCenterViewModel = examCenterViewModel,
+                        onWebVpnSyncCompleted = {
                             if (backStack.lastOrNull() == Destination.JwglxtWebVpn) {
                                 onBack()
                             }
@@ -229,7 +230,8 @@ fun ScreenContent(
     onNavigate: (Destination) -> Unit,
     onBack: () -> Unit,
     onNavHideFractionChanged: (Float) -> Unit,
-    onWebVpnEntered: (String) -> Unit = {}
+    examCenterViewModel: ExamCenterViewModel,
+    onWebVpnSyncCompleted: () -> Unit = {}
 ) {
     when (targetDest) {
         Destination.CourseSchedule -> WeeklyScheduleScreen(
@@ -241,7 +243,8 @@ fun ScreenContent(
         Destination.TodaySchedule -> TodayScheduleScreen(onNavigate, onBack)
         Destination.ExamCenter -> ExamCenterScreen(
             onNavigate = onNavigate,
-            onBack = onBack
+            onBack = onBack,
+            viewModel = examCenterViewModel
         )
         Destination.ManageCourseTables -> ManageCourseTablesScreen(onBack)
         Destination.SchoolSelectionListScreen -> SchoolSelectionListScreen(onNavigate, onBack)
@@ -263,7 +266,16 @@ fun ScreenContent(
         Destination.HolidayManagement -> HolidayManagementScreen(onBack = onBack)
         Destination.JwglxtWebVpn -> WebVpnScreen(
             onBack = onBack,
-            onEnteredJwglxt = onWebVpnEntered
+            onSyncCompleted = onWebVpnSyncCompleted,
+            onApplyWebVpnSync = { examMsg, gradeMsgs, url, cookies, studentId ->
+                examCenterViewModel.applyWebVpnSync(
+                    examMessage = examMsg,
+                    gradeMessages = gradeMsgs,
+                    currentUrl = url,
+                    cookies = cookies,
+                    studentId = studentId
+                )
+            }
         )
 
         Destination.TimeScheduleManagement -> TimeScheduleManagementScreen(

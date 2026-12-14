@@ -55,12 +55,18 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClient
 import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSessionRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.WebVpnCredentialRepository
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.number
+import kotlinx.datetime.toLocalDateTime
+import kotlin.time.Clock
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
@@ -74,25 +80,43 @@ private const val NJUPT_WEBVPN_ENTRY_URL = "https://vpn.njupt.edu.cn:8443/"
 private const val AUTO_LOGIN_STAGE_TIMEOUT_MILLIS = 20_000L
 private val JWGLXT_PATH_MARKERS = listOf("kscx", "cjcx", "xtgl", "kbcx")
 
+private sealed interface WebVpnBridgeEvent {
+    data object ResetBuffer : WebVpnBridgeEvent
+    data class JsPayload(val raw: String) : WebVpnBridgeEvent
+}
+
 /**
  * 校外通过 WebVPN 登录教务系统的浏览页。
  *
  * 顶部提供可折叠的「自动登录」卡片，用户输入学号密码后自动驱动 WebView 完成
- * WebVPN SSO、统一身份认证与教务系统入口跳转；同时保留下方 WebView 的随时手动操作能力。
+ * WebVPN SSO、统一身份认证与教务系统入口跳转；进入教务系统后直接在页面会话中
+ * 抓取考试与最近 4 个学期成绩回传原生解析展示，同时保留下方 WebView 的随时手动操作能力。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WebVpnScreen(
     onBack: () -> Unit,
-    onEnteredJwglxt: (String) -> Unit,
+    onSyncCompleted: () -> Unit,
+    onApplyWebVpnSync: suspend (
+        examMessage: WebVpnBridgeMessage?,
+        gradeMessages: List<WebVpnBridgeMessage>,
+        currentUrl: String,
+        cookies: String?,
+        studentId: String
+    ) -> Result<Unit>,
     sessionRepository: JwglxtSessionRepository = koinInject(),
     credentialRepository: WebVpnCredentialRepository = koinInject()
 ) {
     val controller = remember { WebVpnController() }
     val scope = rememberCoroutineScope()
+    val bridgeEvents = remember { Channel<WebVpnBridgeEvent>(Channel.UNLIMITED) }
 
     var currentUrl by remember { mutableStateOf(NJUPT_WEBVPN_ENTRY_URL) }
     var hasEnteredJwglxt by remember { mutableStateOf(false) }
+    var isPageFinishedOnJwglxt by remember { mutableStateOf(false) }
+    var hasDispatchedSyncScript by remember { mutableStateOf(false) }
+    var syncStatus by remember { mutableStateOf<WebVpnSyncStatus>(WebVpnSyncStatus.Idle) }
+    var syncAttemptId by remember { mutableIntStateOf(0) }
 
     var studentId by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
@@ -132,16 +156,105 @@ fun WebVpnScreen(
         }
     }
 
+    // 若进入教务系统后长时间未收到页面完成或 JS 回传，兜底超时提示手动操作
+    LaunchedEffect(syncStatus, syncAttemptId) {
+        if (syncStatus == WebVpnSyncStatus.Syncing) {
+            delay(WEBVPN_DATA_FETCH_TIMEOUT_MILLIS + 3_000L)
+            if (syncStatus == WebVpnSyncStatus.Syncing) {
+                syncStatus = WebVpnSyncStatus.Failed("读取考试与成绩超时，请在下方页面确认后重试或手动操作")
+            }
+        }
+    }
+
+    // 串行消费来自 SGJwglxt.onMessage 的桥接消息，避免竞态
+    LaunchedEffect(Unit) {
+        var pendingExam: WebVpnBridgeMessage? = null
+        val pendingGrades = mutableListOf<WebVpnBridgeMessage>()
+
+        for (event in bridgeEvents) {
+            when (event) {
+                WebVpnBridgeEvent.ResetBuffer -> {
+                    pendingExam = null
+                    pendingGrades.clear()
+                }
+                is WebVpnBridgeEvent.JsPayload -> {
+                    val msg = WebVpnBridgeMessage.parseOrNull(event.raw) ?: continue
+                    when (msg.type) {
+                        "exam" -> if (syncStatus == WebVpnSyncStatus.Syncing) {
+                            pendingExam = msg
+                        }
+                        "grade" -> if (syncStatus == WebVpnSyncStatus.Syncing) {
+                            pendingGrades += msg
+                        }
+                        "timeout" -> if (syncStatus == WebVpnSyncStatus.Syncing) {
+                            pendingExam = null
+                            pendingGrades.clear()
+                            syncStatus = WebVpnSyncStatus.Failed("读取考试与成绩超时（20 秒未响应），请检查网络或重试")
+                        }
+                        "done" -> if (syncStatus == WebVpnSyncStatus.Syncing) {
+                            val examSnapshot = pendingExam
+                            val gradesSnapshot = pendingGrades.toList()
+                            pendingExam = null
+                            pendingGrades.clear()
+
+                            val cookies = controller.readCookies(currentUrl)
+                            val result = onApplyWebVpnSync(
+                                examSnapshot,
+                                gradesSnapshot,
+                                currentUrl,
+                                cookies,
+                                studentId.trim()
+                            )
+                            if (result.isSuccess) {
+                                syncStatus = WebVpnSyncStatus.Idle
+                                onSyncCompleted()
+                            } else {
+                                val reason = result.exceptionOrNull()?.message
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?: "同步考试与成绩失败，请在下方页面确认后重试"
+                                syncStatus = WebVpnSyncStatus.Failed(reason)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val dispatchDataFetchScript: () -> Unit = remember(controller) {
+        {
+            val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+            val (examXnm, examXqm) = JwglxtClient.calculateSemesterParams(today.year, today.month.number)
+            val gradeSemesters = JwglxtClient.recentSemesters(today.year, today.month.number, 4)
+            bridgeEvents.trySend(WebVpnBridgeEvent.ResetBuffer)
+            controller.evaluate(
+                buildFetchExamAndGradeScript(
+                    examXnm = examXnm,
+                    examXqm = examXqm,
+                    gradeSemesters = gradeSemesters
+                )
+            )
+        }
+    }
+
+    val retryDataSync: () -> Unit = {
+        syncStatus = WebVpnSyncStatus.Syncing
+        syncAttemptId += 1
+        hasDispatchedSyncScript = true
+        dispatchDataFetchScript()
+    }
+
     val completeJwglxtEntry: (String) -> Unit = remember(
-        onEnteredJwglxt,
         sessionRepository,
         credentialRepository
     ) {
-        { url ->
+        { _ ->
             if (!hasEnteredJwglxt) {
                 hasEnteredJwglxt = true
                 stage = AutoLoginStage.Done
                 cardExpanded = false
+                syncStatus = WebVpnSyncStatus.Syncing
+                syncAttemptId += 1
                 val trimmedId = studentId.trim()
                 val currentPassword = password
                 val shouldRemember = rememberPassword
@@ -156,7 +269,6 @@ fun WebVpnScreen(
                             runCatching { credentialRepository.clear() }
                         }
                     }
-                    onEnteredJwglxt(url)
                 }
             }
         }
@@ -217,13 +329,15 @@ fun WebVpnScreen(
 
     val handleUrlChanged: (String) -> Unit = { url ->
         currentUrl = url
-        if (!hasEnteredJwglxt &&
-            !isEnlinkSsoLoginUrl(url) &&
+        if (!isEnlinkSsoLoginUrl(url) &&
             !isUserLoginUrl(url) &&
             !isEnlinkAppListUrl(url) &&
             isJwglxtWebVpnUrl(url)
         ) {
-            completeJwglxtEntry(url)
+            isPageFinishedOnJwglxt = false
+            if (!hasEnteredJwglxt) {
+                completeJwglxtEntry(url)
+            }
         } else if (
             stage.isRunning &&
             url.contains("#/") &&
@@ -237,19 +351,34 @@ fun WebVpnScreen(
 
     val handlePageFinished: (String) -> Unit = { url ->
         currentUrl = url
-        dispatchAutoLoginForUrl(url, true)
+        if (isJwglxtWebVpnUrl(url)) {
+            isPageFinishedOnJwglxt = true
+            if (!hasEnteredJwglxt) {
+                completeJwglxtEntry(url)
+            }
+            if (!hasDispatchedSyncScript) {
+                hasDispatchedSyncScript = true
+                if (syncStatus != WebVpnSyncStatus.Syncing) {
+                    syncStatus = WebVpnSyncStatus.Syncing
+                    syncAttemptId += 1
+                }
+                dispatchDataFetchScript()
+            }
+        } else {
+            dispatchAutoLoginForUrl(url, true)
+        }
     }
 
     val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val bannerContainerColor = if (hasEnteredJwglxt) {
-        if (isDarkTheme) Color(0xFF1E3A2A) else Color(0xFFE6F4EA)
-    } else {
-        MaterialTheme.colorScheme.secondaryContainer
+    val bannerContainerColor = when {
+        syncStatus is WebVpnSyncStatus.Failed -> MaterialTheme.colorScheme.errorContainer
+        hasEnteredJwglxt -> if (isDarkTheme) Color(0xFF1E3A2A) else Color(0xFFE6F4EA)
+        else -> MaterialTheme.colorScheme.secondaryContainer
     }
-    val bannerContentColor = if (hasEnteredJwglxt) {
-        if (isDarkTheme) Color(0xFF81C995) else Color(0xFF137333)
-    } else {
-        MaterialTheme.colorScheme.onSecondaryContainer
+    val bannerContentColor = when {
+        syncStatus is WebVpnSyncStatus.Failed -> MaterialTheme.colorScheme.onErrorContainer
+        hasEnteredJwglxt -> if (isDarkTheme) Color(0xFF81C995) else Color(0xFF137333)
+        else -> MaterialTheme.colorScheme.onSecondaryContainer
     }
 
     Scaffold(
@@ -284,26 +413,44 @@ fun WebVpnScreen(
                 .padding(innerPadding)
                 .imePadding()
         ) {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(bannerContainerColor)
                     .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = stageBannerText(stage, hasEnteredJwglxt),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = if (hasEnteredJwglxt) FontWeight.SemiBold else FontWeight.Medium,
-                    color = bannerContentColor
-                )
-                Text(
-                    text = formatShortWebVpnPath(currentUrl),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = bannerContentColor.copy(alpha = 0.85f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (syncStatus == WebVpnSyncStatus.Syncing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = bannerContentColor
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = stageBannerText(stage, hasEnteredJwglxt, syncStatus),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = if (hasEnteredJwglxt) FontWeight.SemiBold else FontWeight.Medium,
+                        color = bannerContentColor
+                    )
+                    Text(
+                        text = formatShortWebVpnPath(currentUrl),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = bannerContentColor.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (syncStatus is WebVpnSyncStatus.Failed && isPageFinishedOnJwglxt) {
+                    OutlinedButton(onClick = retryDataSync) {
+                        Text("重新读取")
+                    }
+                }
             }
 
             AutoLoginCard(
@@ -333,7 +480,10 @@ fun WebVpnScreen(
                     .fillMaxWidth()
                     .weight(1f),
                 onUrlChanged = handleUrlChanged,
-                onPageFinished = handlePageFinished
+                onPageFinished = handlePageFinished,
+                onMessage = { payload ->
+                    bridgeEvents.trySend(WebVpnBridgeEvent.JsPayload(payload))
+                }
             )
         }
     }
@@ -546,7 +696,16 @@ private fun AutoLoginCard(
     }
 }
 
-private fun stageBannerText(stage: AutoLoginStage, hasEnteredJwglxt: Boolean): String {
+private fun stageBannerText(
+    stage: AutoLoginStage,
+    hasEnteredJwglxt: Boolean,
+    syncStatus: WebVpnSyncStatus
+): String {
+    when (syncStatus) {
+        WebVpnSyncStatus.Syncing -> return "正在读取考试与成绩…"
+        is WebVpnSyncStatus.Failed -> return syncStatus.message
+        WebVpnSyncStatus.Idle -> Unit
+    }
     if (hasEnteredJwglxt || stage == AutoLoginStage.Done) {
         return "已进入教务系统"
     }

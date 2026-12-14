@@ -2,6 +2,7 @@ package com.xingheyuzhuan.shiguangschedule.ui.jwglxt
 
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -52,6 +53,55 @@ internal sealed interface AutoLoginStage {
 }
 
 internal const val DEFAULT_AUTO_LOGIN_FAILURE_MESSAGE = "自动登录未完成，请在下方页面手动操作"
+internal const val WEBVPN_DATA_FETCH_TIMEOUT_MILLIS = 20_000L
+
+/**
+ * WebVPN 页面抓取完成后的数据同步状态。
+ */
+internal sealed interface WebVpnSyncStatus {
+    data object Idle : WebVpnSyncStatus
+    data object Syncing : WebVpnSyncStatus
+    data class Failed(val message: String) : WebVpnSyncStatus
+}
+
+/**
+ * WebView 通过 `SGJwglxt.onMessage` 回传给原生的结构化消息。
+ */
+@Serializable
+data class WebVpnBridgeMessage(
+    val type: String = "",
+    val xnm: String = "",
+    val xqm: String = "",
+    val ok: Boolean = false,
+    val body: String = ""
+) {
+    companion object {
+        private val json = Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+        }
+
+        fun parseOrNull(payload: String): WebVpnBridgeMessage? {
+            if (payload.isBlank()) return null
+            return runCatching {
+                json.decodeFromString<WebVpnBridgeMessage>(payload)
+            }.getOrNull()
+        }
+    }
+}
+
+private val WEBVPN_BASE_URL_REGEX = Regex(
+    """^(https?://[^/]+/(?:https?)/webvpn[^/?#]+)""",
+    RegexOption.IGNORE_CASE
+)
+
+/**
+ * 从完整的 WebVPN 代理 URL 中提取前缀（例如 `https://vpn.njupt.edu.cn:8443/https/webvpn85b2...`）。
+ */
+internal fun extractWebVpnBaseUrl(url: String): String? {
+    if (url.isBlank()) return null
+    return WEBVPN_BASE_URL_REGEX.find(url.trim())?.groupValues?.getOrNull(1)
+}
 
 /**
  * 判断是否为 WebVPN 统一入口登录页（enlink/sso/login）。
@@ -263,6 +313,130 @@ internal fun buildClickGenericSsoScript(): String {
         }
     """.trimIndent()
     return wrapPollingIife(body)
+}
+
+/**
+ * 构建进入教务系统后在当前 WebView 会话中串行抓取考试与最近 4 个学期成绩的单行异步脚本。
+ *
+ * 每步结果与完成/超时状态均通过 `SGJwglxt.onMessage` 回传给原生。
+ */
+internal fun buildFetchExamAndGradeScript(
+    examXnm: String,
+    examXqm: String,
+    gradeSemesters: List<Pair<String, String>>,
+    timeoutMillis: Long = WEBVPN_DATA_FETCH_TIMEOUT_MILLIS
+): String {
+    val examXnmLit = encodeJsStringLiteral(examXnm)
+    val examXqmLit = encodeJsStringLiteral(examXqm)
+    val semestersLit = gradeSemesters.joinToString(",", prefix = "[", postfix = "]") { (xnm, xqm) ->
+        "[${encodeJsStringLiteral(xnm)},${encodeJsStringLiteral(xqm)}]"
+    }
+    val body = """
+        if(window.__sgFetchRunning)return;
+        window.__sgFetchRunning=true;
+        function send(obj){
+            try{
+                if(window.SGJwglxt&&typeof window.SGJwglxt.onMessage==='function'){
+                    window.SGJwglxt.onMessage(JSON.stringify(obj));
+                }
+            }catch(e){}
+        }
+        var m=(location.pathname||'').match(/^(\/(?:https?)\/webvpn[^\/]+)/i);
+        var base=m?m[1]:'';
+        if(!base){
+            window.__sgFetchRunning=false;
+            send({type:'exam',xnm:$examXnmLit,xqm:$examXqmLit,ok:false,body:'无法识别 WebVPN 教务路径'});
+            send({type:'done'});
+            return;
+        }
+        var finished=false;
+        var ctrl=typeof AbortController!=='undefined'?new AbortController():null;
+        var timer=setTimeout(function(){
+            if(finished)return;
+            finished=true;
+            window.__sgFetchRunning=false;
+            if(ctrl){try{ctrl.abort();}catch(e){}}
+            send({type:'timeout'});
+        },$timeoutMillis);
+        async function postForm(path,pairs){
+            var parts=[];
+            for(var i=0;i<pairs.length;i++){
+                parts.push(encodeURIComponent(pairs[i][0])+'='+encodeURIComponent(pairs[i][1]));
+            }
+            var opts={
+                method:'POST',
+                credentials:'include',
+                headers:{
+                    'X-Requested-With':'XMLHttpRequest',
+                    'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'
+                },
+                body:parts.join('&')
+            };
+            if(ctrl)opts.signal=ctrl.signal;
+            try{
+                var resp=await fetch(base+path,opts);
+                var text=await resp.text();
+                var maxLen=204800;
+                if(text.length>maxLen)text=text.slice(0,maxLen);
+                return {ok:!!resp.ok,body:text};
+            }catch(e){
+                return {ok:false,body:String((e&&e.message)||e||'请求失败')};
+            }
+        }
+        try{
+            var exRes=await postForm('/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105',[
+                ['xnm',$examXnmLit],
+                ['xqm',$examXqmLit],
+                ['ksmcdmb_id',''],
+                ['kch',''],
+                ['kc',''],
+                ['ksrq',''],
+                ['_search','false'],
+                ['nd',String(Date.now())],
+                ['queryModel.showCount','100'],
+                ['queryModel.currentPage','1'],
+                ['queryModel.sortName',''],
+                ['queryModel.sortOrder','asc']
+            ]);
+            if(finished)return;
+            send({type:'exam',xnm:$examXnmLit,xqm:$examXqmLit,ok:exRes.ok,body:exRes.body});
+            var sems=$semestersLit;
+            for(var j=0;j<sems.length;j++){
+                if(finished)return;
+                var sxnm=sems[j][0];
+                var sxqm=sems[j][1];
+                var grRes=await postForm('/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005',[
+                    ['xnm',sxnm],
+                    ['xqm',sxqm],
+                    ['kksj',''],
+                    ['kcxz',''],
+                    ['kcmc',''],
+                    ['xsfs','all'],
+                    ['_search','false'],
+                    ['nd',String(Date.now())],
+                    ['queryModel.showCount','100'],
+                    ['queryModel.currentPage','1'],
+                    ['queryModel.sortName',''],
+                    ['queryModel.sortOrder','asc']
+                ]);
+                if(finished)return;
+                send({type:'grade',xnm:sxnm,xqm:sxqm,ok:grRes.ok,body:grRes.body});
+            }
+            if(!finished){
+                finished=true;
+                clearTimeout(timer);
+                send({type:'done'});
+            }
+        }finally{
+            window.__sgFetchRunning=false;
+        }
+    """.trimIndent()
+    val singleLineBody = body
+        .lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .joinToString("")
+    return "(async function(){$singleLineBody})();"
 }
 
 /**

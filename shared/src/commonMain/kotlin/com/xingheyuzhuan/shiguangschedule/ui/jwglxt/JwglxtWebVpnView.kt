@@ -11,6 +11,11 @@ expect class WebVpnController() {
      * 在当前页面上下文中执行指定的 JavaScript 脚本。
      */
     fun evaluate(js: String)
+
+    /**
+     * 读取当前 WebView Cookie 存储中与指定地址（及 WebVPN 主域名）关联的 Cookie 头字符串。
+     */
+    fun readCookies(url: String): String?
 }
 
 /**
@@ -21,6 +26,7 @@ expect class WebVpnController() {
  * @param modifier 布局修饰符
  * @param onUrlChanged 页面开始加载或地址变化时的回调
  * @param onPageFinished 页面加载完成时的回调
+ * @param onMessage 页面通过 `SGJwglxt.onMessage` 回传消息时的回调
  */
 @Composable
 expect fun JwglxtWebVpnView(
@@ -28,5 +34,6 @@ expect fun JwglxtWebVpnView(
     controller: WebVpnController,
     modifier: Modifier,
     onUrlChanged: (String) -> Unit,
-    onPageFinished: (String) -> Unit
+    onPageFinished: (String) -> Unit,
+    onMessage: (String) -> Unit = {}
 )

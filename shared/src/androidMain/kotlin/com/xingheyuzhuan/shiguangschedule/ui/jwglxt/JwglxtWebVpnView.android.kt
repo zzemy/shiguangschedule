@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -24,7 +25,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClient
 import java.lang.ref.WeakReference
+
+private const val WEBVPN_ROOT_URL = "https://vpn.njupt.edu.cn:8443/"
+private const val JS_BRIDGE_NAME = "SGJwglxt"
 
 private const val MOBILE_CHROME_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
@@ -57,22 +62,51 @@ actual class WebVpnController actual constructor() {
             mainHandler.post { execute() }
         }
     }
+
+    actual fun readCookies(url: String): String? {
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.flush()
+        val merged = linkedMapOf<String, String>()
+        cookieManager.getCookie(WEBVPN_ROOT_URL)?.let { raw ->
+            merged.putAll(JwglxtClient.parseCookieHeader(raw))
+        }
+        if (url.isNotBlank()) {
+            cookieManager.getCookie(url)?.let { raw ->
+                merged.putAll(JwglxtClient.parseCookieHeader(raw))
+            }
+        }
+        if (merged.isEmpty()) return null
+        return merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+}
+
+private class JwglxtJsBridge(
+    private val onMessageCallback: (String) -> Unit
+) {
+    @JavascriptInterface
+    @Suppress("Unused")
+    fun onMessage(payload: String) {
+        onMessageCallback(payload)
+    }
 }
 
 /**
  * Android 端教务系统 WebVPN 内嵌浏览器实现，基于原生 android.webkit.WebView。
  */
-@SuppressLint("SetJavaScriptEnabled")
+@SuppressLint("JavascriptInterface", "SetJavaScriptEnabled")
 @Composable
 actual fun JwglxtWebVpnView(
     url: String,
     controller: WebVpnController,
     modifier: Modifier,
     onUrlChanged: (String) -> Unit,
-    onPageFinished: (String) -> Unit
+    onPageFinished: (String) -> Unit,
+    onMessage: (String) -> Unit
 ) {
     val currentOnUrlChanged by rememberUpdatedState(onUrlChanged)
     val currentOnPageFinished by rememberUpdatedState(onPageFinished)
+    val currentOnMessage by rememberUpdatedState(onMessage)
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var loadedInitialUrl by remember { mutableStateOf("") }
@@ -117,6 +151,13 @@ actual fun JwglxtWebVpnView(
                         setAcceptCookie(true)
                         setAcceptThirdPartyCookies(webView, true)
                     }
+
+                    addJavascriptInterface(
+                        JwglxtJsBridge { payload ->
+                            mainHandler.post { currentOnMessage(payload) }
+                        },
+                        JS_BRIDGE_NAME
+                    )
 
                     webChromeClient = WebChromeClient()
                     webViewClient = object : WebViewClient() {

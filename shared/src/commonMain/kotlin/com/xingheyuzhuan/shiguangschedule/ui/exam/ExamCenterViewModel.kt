@@ -16,11 +16,15 @@ import com.xingheyuzhuan.shiguangschedule.data.db.main.ScheduleEvent
 import com.xingheyuzhuan.shiguangschedule.data.repository.AppSettingsRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.CourseTableRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtGradeRepository
+import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSession
 import com.xingheyuzhuan.shiguangschedule.data.repository.ScheduleEventRepository
+import com.xingheyuzhuan.shiguangschedule.ui.jwglxt.WebVpnBridgeMessage
+import com.xingheyuzhuan.shiguangschedule.ui.jwglxt.extractWebVpnBaseUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -77,6 +81,7 @@ class ExamCenterViewModel(
     private val _syncState = MutableStateFlow(
         ExamCenterSyncUiState(
             jwglxtLoggedIn = jwglxtClient.isLoggedIn(),
+            jwglxtSessionSource = jwglxtClient.getSessionSource(),
             dataSourceMode = if (jwglxtClient.isLoggedIn()) DATA_SOURCE_PERSONAL else DATA_SOURCE_PUBLIC,
             source = if (jwglxtClient.isLoggedIn()) EXAM_SOURCE_JWGLXT else EXAM_SOURCE_JWC,
             tableHasClassColumn = !jwglxtClient.isLoggedIn()
@@ -109,6 +114,7 @@ class ExamCenterViewModel(
         if (jwglxtClient.restoreSession()) {
             _syncState.value = _syncState.value.copy(
                 jwglxtLoggedIn = true,
+                jwglxtSessionSource = jwglxtClient.getSessionSource(),
                 dataSourceMode = DATA_SOURCE_PERSONAL,
                 source = EXAM_SOURCE_JWGLXT,
                 tableHasClassColumn = false
@@ -145,7 +151,8 @@ class ExamCenterViewModel(
                 jwglxtBusy = true,
                 jwglxtError = null,
                 errorMessage = null,
-                importMessage = null
+                importMessage = null,
+                syncStatusMessage = null
             )
             try {
                 jwglxtClient.login(studentId, password)
@@ -153,6 +160,7 @@ class ExamCenterViewModel(
                     jwglxtLoggedIn = true,
                     jwglxtBusy = false,
                     jwglxtError = null,
+                    jwglxtSessionSource = JwglxtSession.SOURCE_DIRECT,
                     dataSourceMode = DATA_SOURCE_PERSONAL
                 )
                 syncPersonalExams()
@@ -165,6 +173,7 @@ class ExamCenterViewModel(
                     jwglxtError = (e as? ExamSyncException)?.message
                         ?: e.message?.takeIf { it.isNotBlank() }
                         ?: "登录失败，请检查账号密码或网络连接后重试",
+                    jwglxtSessionSource = JwglxtSession.SOURCE_DIRECT,
                     dataSourceMode = DATA_SOURCE_PUBLIC
                 )
             }
@@ -191,17 +200,187 @@ class ExamCenterViewModel(
             jwglxtLoggedIn = false,
             jwglxtBusy = false,
             jwglxtError = null,
+            jwglxtSessionSource = JwglxtSession.SOURCE_DIRECT,
             dataSourceMode = DATA_SOURCE_PUBLIC,
             grades = emptyList(),
             gradesLoading = false,
             gradesError = null,
             gradesFetchedAt = null,
-            newGradeCount = 0
+            newGradeCount = 0,
+            syncStatusMessage = null
         )
         syncJob = viewModelScope.launch {
             jwglxtClient.logout()
             jwglxtGradeRepository.clear()
         }
+    }
+
+    /**
+     * 清除一次性同步状态提示（如 Snackbar 消费后）。
+     */
+    fun clearSyncStatusMessage() {
+        if (_syncState.value.syncStatusMessage != null) {
+            _syncState.value = _syncState.value.copy(syncStatusMessage = null)
+        }
+    }
+
+    /**
+     * 解析并应用从 WebVPN 内嵌 WebView 会话抓取回传的个人考试与成绩数据，同时保存 WebVPN 会话 Cookie。
+     */
+    suspend fun applyWebVpnSync(
+        examMessage: WebVpnBridgeMessage?,
+        gradeMessages: List<WebVpnBridgeMessage>,
+        currentUrl: String,
+        cookies: String?,
+        studentId: String
+    ): Result<Unit> {
+        initialRestoreJob.cancel()
+        syncJob?.cancel()
+        gradeJob?.cancel()
+
+        var sessionInvalid = false
+        var examError: String? = null
+        var examParsed: List<ExamImportItem>? = null
+
+        if (examMessage == null) {
+            examError = "未收到考试数据响应"
+        } else if (!examMessage.ok) {
+            examError = examMessage.body
+                .takeIf { it.isNotBlank() && !it.trimStart().startsWith("<") }
+                ?: "读取个人考试失败，请确认已在页面登录教务系统"
+        } else if (jwglxtClient.isSessionInvalidBody(examMessage.body)) {
+            sessionInvalid = true
+            examError = "教务系统会话已失效或尚未登录，请在页面确认后重试"
+        } else {
+            try {
+                examParsed = withContext(Dispatchers.Default) {
+                    jwglxtClient.parseExamsJson(examMessage.body)
+                }
+            } catch (e: ExamSyncException) {
+                examError = e.message ?: "考试数据格式异常"
+            }
+        }
+
+        val parsedGrades = mutableListOf<GradeItem>()
+        val gradeErrors = mutableListOf<String>()
+        var gradeSuccessCount = 0
+
+        for (msg in gradeMessages) {
+            if (!msg.ok) {
+                val err = msg.body
+                    .takeIf { it.isNotBlank() && !it.trimStart().startsWith("<") }
+                    ?: "读取成绩失败（${msg.xnm}-${msg.xqm}）"
+                gradeErrors += err
+            } else if (jwglxtClient.isSessionInvalidBody(msg.body)) {
+                sessionInvalid = true
+                gradeErrors += "教务系统会话已失效或尚未登录"
+            } else {
+                try {
+                    val items = withContext(Dispatchers.Default) {
+                        jwglxtClient.parseGradesJson(msg.body, queryXnm = msg.xnm, queryXqm = msg.xqm)
+                    }
+                    parsedGrades += items
+                    gradeSuccessCount++
+                } catch (e: ExamSyncException) {
+                    gradeErrors += (e.message ?: "成绩数据格式异常")
+                }
+            }
+        }
+
+        if (sessionInvalid && (examParsed == null || gradeSuccessCount == 0)) {
+            return Result.failure(
+                ExamSyncException(examError ?: gradeErrors.firstOrNull() ?: "教务系统会话无效，请在页面确认后重试")
+            )
+        }
+        if (examParsed == null) {
+            return Result.failure(
+                ExamSyncException(examError ?: "未能读取到个人考试安排")
+            )
+        }
+        if (gradeMessages.isNotEmpty() && gradeSuccessCount == 0) {
+            return Result.failure(
+                ExamSyncException(gradeErrors.firstOrNull() ?: "未能读取到个人成绩")
+            )
+        }
+
+        val nowMillis = Clock.System.now().toEpochMilliseconds()
+        val mergedExams = withContext(Dispatchers.Default) {
+            mergeSameSlot(examParsed)
+        }
+        val mergedGrades = if (gradeSuccessCount > 0) {
+            withContext(Dispatchers.Default) {
+                parsedGrades
+                    .distinctBy { item ->
+                        val code = item.courseCode?.trim()?.takeIf { it.isNotEmpty() } ?: item.courseName.trim()
+                        "${item.semesterKey}|$code|${item.score.orEmpty()}"
+                    }
+                    .sortedWith(
+                        compareByDescending<GradeItem> { it.semesterKey }
+                            .thenBy { it.courseName }
+                    )
+            }
+        } else {
+            null
+        }
+
+        val (examDiff, gradeDiff) = withContext(NonCancellable) {
+            val webVpnBaseUrl = extractWebVpnBaseUrl(currentUrl).orEmpty()
+            if (!cookies.isNullOrBlank() && webVpnBaseUrl.isNotBlank()) {
+                runCatching {
+                    jwglxtClient.applyWebVpnSession(
+                        rawCookies = cookies,
+                        webVpnBaseUrl = webVpnBaseUrl,
+                        studentId = studentId
+                    )
+                }
+            }
+
+            val previousExamSnapshot = appSettingsRepository.getNjuptExamSnapshot(PERSONAL_EXAMS_SNAPSHOT_KEY)
+            val computedExamDiff = withContext(Dispatchers.Default) {
+                previousExamSnapshot?.let { computeExamDiff(it, mergedExams) }
+            }
+            appSettingsRepository.saveNjuptExamSnapshot(PERSONAL_EXAMS_SNAPSHOT_KEY, mergedExams)
+            appSettingsRepository.saveNjuptExamLastCheckedAt(nowMillis)
+            appSettingsRepository.saveNjuptExamSource(EXAM_SOURCE_JWGLXT)
+
+            val computedGradeDiff = if (mergedGrades != null) {
+                val previousGradeCache = jwglxtGradeRepository.load()
+                val diff = previousGradeCache?.let {
+                    withContext(Dispatchers.Default) {
+                        computeGradeDiff(it.grades, mergedGrades)
+                    }
+                }
+                jwglxtGradeRepository.save(mergedGrades, nowMillis)
+                diff
+            } else {
+                null
+            }
+            computedExamDiff to computedGradeDiff
+        }
+
+        _syncState.value = _syncState.value.copy(
+            isQuerying = false,
+            hasQueried = true,
+            exams = mergedExams,
+            errorMessage = null,
+            source = EXAM_SOURCE_JWGLXT,
+            lastCheckedAt = nowMillis,
+            diff = examDiff,
+            importMessage = null,
+            tableHasClassColumn = false,
+            jwglxtLoggedIn = true,
+            jwglxtBusy = false,
+            jwglxtError = null,
+            jwglxtSessionSource = JwglxtSession.SOURCE_WEBVPN,
+            dataSourceMode = DATA_SOURCE_PERSONAL,
+            grades = mergedGrades ?: _syncState.value.grades,
+            gradesLoading = false,
+            gradesError = null,
+            gradesFetchedAt = if (mergedGrades != null) nowMillis else _syncState.value.gradesFetchedAt,
+            newGradeCount = gradeDiff?.added?.size ?: _syncState.value.newGradeCount,
+            syncStatusMessage = "已通过 WebVPN 同步"
+        )
+        return Result.success(Unit)
     }
 
     /**
@@ -329,37 +508,39 @@ class ExamCenterViewModel(
             appSettingsRepository.saveNjuptExamSnapshot(PERSONAL_EXAMS_SNAPSHOT_KEY, mergedExams)
             appSettingsRepository.saveNjuptExamSource(EXAM_SOURCE_JWGLXT)
 
-            _syncState.value = _syncState.value.copy(
-                isQuerying = false,
-                hasQueried = true,
-                exams = mergedExams,
-                errorMessage = null,
-                source = EXAM_SOURCE_JWGLXT,
-                lastCheckedAt = nowMillis,
-                diff = diff,
-                importMessage = null,
-                tableHasClassColumn = false,
-                jwglxtLoggedIn = true,
-                jwglxtError = null,
-                dataSourceMode = DATA_SOURCE_PERSONAL
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            val stillLoggedIn = jwglxtClient.isLoggedIn()
-            val message = (e as? ExamSyncException)?.message
-                ?: e.message?.takeIf { it.isNotBlank() }
-                ?: "获取个人考试失败，请检查网络连接后重试"
-
-            if (!stillLoggedIn) {
                 _syncState.value = _syncState.value.copy(
                     isQuerying = false,
-                    jwglxtLoggedIn = false,
-                    jwglxtBusy = false,
-                    jwglxtError = if (silentErrors) null else message,
-                    dataSourceMode = DATA_SOURCE_PUBLIC,
-                    errorMessage = null
+                    hasQueried = true,
+                    exams = mergedExams,
+                    errorMessage = null,
+                    source = EXAM_SOURCE_JWGLXT,
+                    lastCheckedAt = nowMillis,
+                    diff = diff,
+                    importMessage = null,
+                    tableHasClassColumn = false,
+                    jwglxtLoggedIn = true,
+                    jwglxtError = null,
+                    jwglxtSessionSource = jwglxtClient.getSessionSource(),
+                    dataSourceMode = DATA_SOURCE_PERSONAL
                 )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val stillLoggedIn = jwglxtClient.isLoggedIn()
+                val message = (e as? ExamSyncException)?.message
+                    ?: e.message?.takeIf { it.isNotBlank() }
+                    ?: "获取个人考试失败，请检查网络连接后重试"
+
+                if (!stillLoggedIn) {
+                    _syncState.value = _syncState.value.copy(
+                        isQuerying = false,
+                        jwglxtLoggedIn = false,
+                        jwglxtBusy = false,
+                        jwglxtError = if (silentErrors) null else message,
+                        jwglxtSessionSource = JwglxtSession.SOURCE_DIRECT,
+                        dataSourceMode = DATA_SOURCE_PUBLIC,
+                        errorMessage = null
+                    )
             } else if (silentErrors) {
                 _syncState.value = _syncState.value.copy(
                     isQuerying = false,
@@ -532,6 +713,7 @@ class ExamCenterViewModel(
                 _syncState.value = _syncState.value.copy(
                     jwglxtLoggedIn = true,
                     jwglxtBusy = false,
+                    jwglxtSessionSource = jwglxtClient.getSessionSource(),
                     dataSourceMode = DATA_SOURCE_PERSONAL,
                     source = EXAM_SOURCE_JWGLXT,
                     lastCheckedAt = lastCheckedAt.takeIf { it > 0L },
@@ -544,6 +726,11 @@ class ExamCenterViewModel(
                 if (cachedPersonal == null || nowMillis - lastCheckedAt > EXAM_CHECK_INTERVAL_MILLIS) {
                     syncPersonalExams(silentErrors = true)
                 }
+                return@launch
+            }
+            if (_syncState.value.jwglxtLoggedIn &&
+                _syncState.value.jwglxtSessionSource == JwglxtSession.SOURCE_WEBVPN
+            ) {
                 return@launch
             }
 
@@ -935,12 +1122,14 @@ data class ExamCenterSyncUiState(
     val jwglxtLoggedIn: Boolean = false,
     val jwglxtBusy: Boolean = false,
     val jwglxtError: String? = null,
+    val jwglxtSessionSource: String = JwglxtSession.SOURCE_DIRECT,
     val dataSourceMode: String = ExamCenterViewModel.DATA_SOURCE_PUBLIC,
     val grades: List<GradeItem> = emptyList(),
     val gradesLoading: Boolean = false,
     val gradesError: String? = null,
     val gradesFetchedAt: Long? = null,
-    val newGradeCount: Int = 0
+    val newGradeCount: Int = 0,
+    val syncStatusMessage: String? = null
 )
 
 /**

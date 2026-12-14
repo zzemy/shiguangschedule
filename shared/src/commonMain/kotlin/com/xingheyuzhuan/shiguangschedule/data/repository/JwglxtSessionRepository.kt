@@ -18,10 +18,18 @@ import org.koin.core.annotation.Single
  */
 @Serializable
 data class JwglxtSession(
-    val jsessionId: String,
-    val studentId: String,
-    val savedAt: Long
-)
+    val jsessionId: String = "",
+    val studentId: String = "",
+    val savedAt: Long = 0L,
+    val source: String = SOURCE_DIRECT,
+    val webVpnCookies: String? = null,
+    val webVpnBaseUrl: String? = null
+) {
+    companion object {
+        const val SOURCE_DIRECT = "direct"
+        const val SOURCE_WEBVPN = "webvpn"
+    }
+}
 
 /**
  * 教务系统会话持久化仓库。
@@ -90,7 +98,12 @@ class JwglxtSessionRepository(
 
         return try {
             json.decodeFromString<JwglxtSession>(decrypted)
-                .takeIf { it.jsessionId.isNotBlank() }
+                .takeIf {
+                    it.jsessionId.isNotBlank() ||
+                        (it.source == JwglxtSession.SOURCE_WEBVPN &&
+                            !it.webVpnCookies.isNullOrBlank() &&
+                            !it.webVpnBaseUrl.isNullOrBlank())
+                }
         } catch (_: Exception) {
             null
         }

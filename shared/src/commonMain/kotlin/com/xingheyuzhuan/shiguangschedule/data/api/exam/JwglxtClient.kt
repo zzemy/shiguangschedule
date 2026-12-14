@@ -71,6 +71,12 @@ class JwglxtClient(
     @Volatile
     private var loggedIn: Boolean = false
 
+    @Volatile
+    private var sessionSource: String = JwglxtSession.SOURCE_DIRECT
+
+    @Volatile
+    private var webVpnBaseUrl: String? = null
+
     companion object {
         private const val BASE_URL = "http://jwglxt.njupt.edu.cn"
         private const val LOGIN_URL = "$BASE_URL/xtgl/login_slogin.html"
@@ -116,6 +122,68 @@ class JwglxtClient(
         )
         private val DATE_REGEX = Regex("""\d{4}-\d{2}-\d{2}""")
 
+        /**
+         * 根据当前年月计算正方教务系统学年参数 `(xnm, xqm)`。
+         *
+         * 规则：9 月 - 次年 1 月为第一学期（`xqm=3`），2 - 8 月为第二学期（`xqm=12`）。
+         * 其中 9 - 12 月学年取当年，1 - 8 月学年取前一年。
+         */
+        internal fun calculateSemesterParams(year: Int, month: Int): Pair<String, String> {
+            val xnm = if (month >= 9) year else year - 1
+            val xqm = if (month >= 9 || month == 1) "3" else "12"
+            return xnm.toString() to xqm
+        }
+
+        /**
+         * 计算指定 `(xnm, xqm)` 的上一学期。
+         *
+         * 规则：`xqm=3`（秋）→ 上一年 `xqm=12`（春）；`xqm=12`（春）→ 同年 `xqm=3`（秋）。
+         */
+        internal fun previousSemester(xnm: String, xqm: String): Pair<String, String> {
+            return if (xqm == "3") {
+                val prevYear = xnm.toIntOrNull()?.minus(1)?.toString() ?: xnm
+                prevYear to "12"
+            } else {
+                xnm to "3"
+            }
+        }
+
+        /**
+         * 从指定年月所在学期起，按时间倒序生成连续 [count] 个 `(xnm, xqm)` 参数对。
+         */
+        internal fun recentSemesters(year: Int, month: Int, count: Int): List<Pair<String, String>> {
+            if (count <= 0) return emptyList()
+            val result = ArrayList<Pair<String, String>>(count)
+            var current = calculateSemesterParams(year, month)
+            repeat(count) {
+                result.add(current)
+                current = previousSemester(current.first, current.second)
+            }
+            return result
+        }
+
+        /**
+         * 解析 HTTP Cookie 请求头字符串为键值对映射（不写入任何日志）。
+         */
+        internal fun parseCookieHeader(rawCookieHeader: String): Map<String, String> {
+            if (rawCookieHeader.isBlank()) return emptyMap()
+            val result = linkedMapOf<String, String>()
+            for (part in rawCookieHeader.split(';')) {
+                val trimmed = part.trim()
+                val eqIdx = trimmed.indexOf('=')
+                if (eqIdx <= 0) continue
+                val name = trimmed.substring(0, eqIdx).trim()
+                val value = trimmed.substring(eqIdx + 1).trim()
+                if (name.isEmpty()) continue
+                val existingKey = result.keys.firstOrNull { it.equals(name, ignoreCase = true) }
+                if (existingKey != null && existingKey != name) {
+                    result.remove(existingKey)
+                }
+                result[name] = value
+            }
+            return result
+        }
+
         val defaultHttpClient by lazy {
             HttpClient {
                 expectSuccess = false
@@ -133,7 +201,56 @@ class JwglxtClient(
      * 判断当前是否已持有有效的教务系统登录态。
      */
     fun isLoggedIn(): Boolean =
-        loggedIn && cookieStore.keys.any { it.equals("JSESSIONID", ignoreCase = true) }
+        loggedIn && when (sessionSource) {
+            JwglxtSession.SOURCE_WEBVPN ->
+                cookieStore.isNotEmpty() && !webVpnBaseUrl.isNullOrBlank()
+            else ->
+                cookieStore.keys.any { it.equals("JSESSIONID", ignoreCase = true) }
+        }
+
+    /**
+     * 返回当前会话来源（`direct` 或 `webvpn`）。
+     */
+    fun getSessionSource(): String = sessionSource
+
+    /**
+     * 注入并持久化通过 WebVPN 页面登录后提取的会话 Cookie，以便后续复用。
+     */
+    suspend fun applyWebVpnSession(
+        rawCookies: String,
+        webVpnBaseUrl: String,
+        studentId: String = ""
+    ): Boolean = withContext(Dispatchers.IO) {
+        val normalizedBaseUrl = webVpnBaseUrl.trim().trimEnd('/')
+        val parsedCookies = parseCookieHeader(rawCookies)
+        if (normalizedBaseUrl.isBlank() || parsedCookies.isEmpty()) {
+            return@withContext false
+        }
+
+        sessionMutex.withLock {
+            cookieStore = parsedCookies
+            sessionSource = JwglxtSession.SOURCE_WEBVPN
+            this@JwglxtClient.webVpnBaseUrl = normalizedBaseUrl
+            loggedIn = true
+
+            val jsessionId = parsedCookies.entries
+                .firstOrNull { it.key.equals("JSESSIONID", ignoreCase = true) }
+                ?.value
+                .orEmpty()
+            val now = Clock.System.now().toEpochMilliseconds()
+            savePersistedSessionSafely(
+                JwglxtSession(
+                    jsessionId = jsessionId,
+                    studentId = studentId.trim(),
+                    savedAt = now,
+                    source = JwglxtSession.SOURCE_WEBVPN,
+                    webVpnCookies = rawCookies.trim(),
+                    webVpnBaseUrl = normalizedBaseUrl
+                )
+            )
+            true
+        }
+    }
 
     /**
      * 退出登录并清除本地会话与 Cookie。
@@ -158,14 +275,36 @@ class JwglxtClient(
             val repo = sessionRepository ?: return@withLock false
             val session = repo.load() ?: return@withLock false
             val now = Clock.System.now().toEpochMilliseconds()
-            if (session.jsessionId.isBlank() || now - session.savedAt > SESSION_MAX_AGE_MILLIS) {
+            if (now - session.savedAt > SESSION_MAX_AGE_MILLIS) {
                 repo.clear()
                 clearSessionLocked()
                 return@withLock false
             }
-            cookieStore = mapOf("JSESSIONID" to session.jsessionId)
-            loggedIn = true
-            true
+            if (session.source == JwglxtSession.SOURCE_WEBVPN) {
+                val parsedCookies = parseCookieHeader(session.webVpnCookies.orEmpty())
+                val baseUrl = session.webVpnBaseUrl?.trim()?.trimEnd('/')
+                if (parsedCookies.isEmpty() || baseUrl.isNullOrBlank()) {
+                    repo.clear()
+                    clearSessionLocked()
+                    return@withLock false
+                }
+                cookieStore = parsedCookies
+                sessionSource = JwglxtSession.SOURCE_WEBVPN
+                webVpnBaseUrl = baseUrl
+                loggedIn = true
+                true
+            } else {
+                if (session.jsessionId.isBlank()) {
+                    repo.clear()
+                    clearSessionLocked()
+                    return@withLock false
+                }
+                cookieStore = mapOf("JSESSIONID" to session.jsessionId)
+                sessionSource = JwglxtSession.SOURCE_DIRECT
+                webVpnBaseUrl = null
+                loggedIn = true
+                true
+            }
         }
     }
 
@@ -305,10 +444,10 @@ class JwglxtClient(
                 val (xnm, xqm) = calculateSemesterParams(today.year, today.month.number)
                 val timestamp = Clock.System.now().toEpochMilliseconds().toString()
 
-                val response = httpClient.post(EXAM_QUERY_URL) {
+                val response = httpClient.post(currentExamQueryUrl()) {
                     header(HttpHeaders.UserAgent, USER_AGENT)
                     header("X-Requested-With", "XMLHttpRequest")
-                    header("Referer", EXAM_REFERER_URL)
+                    header("Referer", currentExamRefererUrl())
                     attachCookieHeaderLocked(this)
                     setBody(
                         FormDataContent(
@@ -408,10 +547,10 @@ class JwglxtClient(
     private suspend fun fetchGradesLocked(xnm: String, xqm: String): List<GradeItem> {
         try {
             val timestamp = Clock.System.now().toEpochMilliseconds().toString()
-            val response = httpClient.post(GRADE_QUERY_URL) {
+            val response = httpClient.post(currentGradeQueryUrl()) {
                 header(HttpHeaders.UserAgent, USER_AGENT)
                 header("X-Requested-With", "XMLHttpRequest")
-                header("Referer", GRADE_REFERER_URL)
+                header("Referer", currentGradeRefererUrl())
                 attachCookieHeaderLocked(this)
                 setBody(
                     FormDataContent(
@@ -483,45 +622,14 @@ class JwglxtClient(
         return trimmed == "901" || trimmed.startsWith("901") || trimmed.startsWith("<")
     }
 
-    /**
-     * 根据当前年月计算正方教务系统学年参数 `(xnm, xqm)`。
-     *
-     * 规则：9 月 - 次年 1 月为第一学期（`xqm=3`），2 - 8 月为第二学期（`xqm=12`）。
-     * 其中 9 - 12 月学年取当年，1 - 8 月学年取前一年。
-     */
-    internal fun calculateSemesterParams(year: Int, month: Int): Pair<String, String> {
-        val xnm = if (month >= 9) year else year - 1
-        val xqm = if (month >= 9 || month == 1) "3" else "12"
-        return xnm.toString() to xqm
-    }
+    internal fun calculateSemesterParams(year: Int, month: Int): Pair<String, String> =
+        Companion.calculateSemesterParams(year, month)
 
-    /**
-     * 计算指定 `(xnm, xqm)` 的上一学期。
-     *
-     * 规则：`xqm=3`（秋）→ 上一年 `xqm=12`（春）；`xqm=12`（春）→ 同年 `xqm=3`（秋）。
-     */
-    internal fun previousSemester(xnm: String, xqm: String): Pair<String, String> {
-        return if (xqm == "3") {
-            val prevYear = xnm.toIntOrNull()?.minus(1)?.toString() ?: xnm
-            prevYear to "12"
-        } else {
-            xnm to "3"
-        }
-    }
+    internal fun previousSemester(xnm: String, xqm: String): Pair<String, String> =
+        Companion.previousSemester(xnm, xqm)
 
-    /**
-     * 从指定年月所在学期起，按时间倒序生成连续 [count] 个 `(xnm, xqm)` 参数对。
-     */
-    internal fun recentSemesters(year: Int, month: Int, count: Int): List<Pair<String, String>> {
-        if (count <= 0) return emptyList()
-        val result = ArrayList<Pair<String, String>>(count)
-        var current = calculateSemesterParams(year, month)
-        repeat(count) {
-            result.add(current)
-            current = previousSemester(current.first, current.second)
-        }
-        return result
-    }
+    internal fun recentSemesters(year: Int, month: Int, count: Int): List<Pair<String, String>> =
+        Companion.recentSemesters(year, month, count)
 
     /**
      * 解析正方教务系统个人成绩 JSON 响应并映射为 [GradeItem] 列表。
@@ -759,9 +867,30 @@ class JwglxtClient(
             .trim()
     }
 
+    private fun currentExamQueryUrl(): String =
+        activeWebVpnBaseUrl()?.let { "$it/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105" }
+            ?: EXAM_QUERY_URL
+
+    private fun currentExamRefererUrl(): String =
+        activeWebVpnBaseUrl()?.let { "$it/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105&layout=default" }
+            ?: EXAM_REFERER_URL
+
+    private fun currentGradeQueryUrl(): String =
+        activeWebVpnBaseUrl()?.let { "$it/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005" }
+            ?: GRADE_QUERY_URL
+
+    private fun currentGradeRefererUrl(): String =
+        activeWebVpnBaseUrl()?.let { "$it/cjcx/cjcx_cxDgXscj.html?gnmkdm=N305005&layout=default" }
+            ?: GRADE_REFERER_URL
+
+    private fun activeWebVpnBaseUrl(): String? =
+        webVpnBaseUrl?.takeIf { sessionSource == JwglxtSession.SOURCE_WEBVPN && it.isNotBlank() }
+
     private fun clearSessionLocked() {
         loggedIn = false
         cookieStore = emptyMap()
+        sessionSource = JwglxtSession.SOURCE_DIRECT
+        webVpnBaseUrl = null
     }
 
     private suspend fun savePersistedSessionSafely(session: JwglxtSession) {
