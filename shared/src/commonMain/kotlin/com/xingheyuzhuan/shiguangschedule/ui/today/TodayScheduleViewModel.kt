@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamDiff
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamImportItem
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamMatcher
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamSyncException
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.NjuptExamSyncClient
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.NjuptJwcExamClient
@@ -203,6 +204,104 @@ class TodayScheduleViewModel(
     }
 
     /**
+     * 切换南邮考试列表是否只显示当前课表匹配到的课程。
+     */
+    fun setShowOnlyMyCourses(enabled: Boolean) {
+        _njuptExamSyncState.value = _njuptExamSyncState.value.copy(showOnlyMyCourses = enabled)
+    }
+
+    /**
+     * 导入选中的南邮考试安排到当前课表，按「归一化课程名 + 日期 + 开始时间」去重或增量更新。
+     */
+    fun importExamEvents(items: List<ExamImportItem>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            val settings = appSettingsRepository.getAppSettings().first()
+            val tableId = settings.currentCourseTableId
+            val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date.toString()
+            val existingExams = scheduleEventRepository.getUpcomingExamsFlow(tableId, today).first()
+            val existingByKey = existingExams.associateBy { event ->
+                ExamDedupKey(
+                    normalizedCourseName = ExamMatcher.normalizeCourseName(event.title),
+                    date = event.date.trim(),
+                    startTime = event.startTime?.trim().orEmpty()
+                )
+            }.toMutableMap()
+
+            val toInsert = mutableListOf<ScheduleEvent>()
+            var updatedCount = 0
+            var skippedCount = 0
+
+            for (item in items) {
+                val key = ExamDedupKey(
+                    normalizedCourseName = ExamMatcher.normalizeCourseName(item.courseName),
+                    date = item.date.trim(),
+                    startTime = item.startTime?.trim().orEmpty()
+                )
+                val newLocation = listOfNotNull(item.campus, item.location)
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .joinToString(" ")
+                    .ifBlank { null }
+                val newStartTime = item.startTime?.trim()?.takeIf { it.isNotEmpty() }
+                val newEndTime = item.endTime?.trim()?.takeIf { it.isNotEmpty() }
+                val newTeacher = item.teacher?.trim()?.takeIf { it.isNotEmpty() }
+                val newDetail = listOfNotNull(
+                    item.students?.let { "人数 $it" },
+                    item.college?.trim()?.takeIf { it.isNotEmpty() },
+                    item.courseCode?.trim()?.takeIf { it.isNotEmpty() },
+                    item.note?.trim()?.takeIf { it.isNotEmpty() }
+                ).joinToString(" · ").ifBlank { null }
+
+                val existing = existingByKey[key]
+                if (existing != null) {
+                    val existingLocation = existing.location?.trim()?.takeIf { it.isNotEmpty() }
+                    val existingEndTime = existing.endTime?.trim()?.takeIf { it.isNotEmpty() }
+                    if (existingLocation == newLocation && existingEndTime == newEndTime) {
+                        skippedCount++
+                    } else {
+                        val updatedEvent = existing.copy(
+                            title = item.courseName.trim(),
+                            date = item.date.trim(),
+                            startTime = newStartTime,
+                            endTime = newEndTime,
+                            location = newLocation,
+                            detail = newDetail ?: existing.detail,
+                            teacher = newTeacher ?: existing.teacher
+                        )
+                        scheduleEventRepository.updateEvent(updatedEvent)
+                        existingByKey[key] = updatedEvent
+                        updatedCount++
+                    }
+                } else {
+                    val insertedEvent = ScheduleEvent(
+                        id = Uuid.random().toString(),
+                        courseTableId = tableId,
+                        title = item.courseName.trim(),
+                        type = "EXAM",
+                        date = item.date.trim(),
+                        startTime = newStartTime,
+                        endTime = newEndTime,
+                        location = newLocation,
+                        detail = newDetail,
+                        teacher = newTeacher
+                    )
+                    toInsert += insertedEvent
+                    existingByKey[key] = insertedEvent
+                }
+            }
+
+            if (toInsert.isNotEmpty()) {
+                scheduleEventRepository.insertEvents(toInsert)
+            }
+
+            _njuptExamSyncState.value = _njuptExamSyncState.value.copy(
+                importMessage = "导入 ${toInsert.size} 场，更新 $updatedCount 场，跳过 $skippedCount 场已存在"
+            )
+        }
+    }
+
+    /**
      * 查询并同步南邮考试安排（优先直连教务处，失败或结果为空时回退 StuDev）。
      */
     fun syncNjuptExams(classCode: String) {
@@ -221,7 +320,8 @@ class TodayScheduleViewModel(
             appSettingsRepository.saveNjuptExamClassCode(normalizedCode)
             _njuptExamSyncState.value = _njuptExamSyncState.value.copy(
                 isQuerying = true,
-                errorMessage = null
+                errorMessage = null,
+                importMessage = null
             )
 
             try {
@@ -237,7 +337,9 @@ class TodayScheduleViewModel(
                         errorMessage = "未查询到该班级的考试安排",
                         source = source,
                         lastCheckedAt = nowMillis,
-                        diff = null
+                        diff = null,
+                        importMessage = null,
+                        myCoursesLoaded = false
                     )
                 } else {
                     val previousSnapshot = appSettingsRepository.getNjuptExamSnapshot(normalizedCode)
@@ -245,14 +347,17 @@ class TodayScheduleViewModel(
                     appSettingsRepository.saveNjuptExamSnapshot(normalizedCode, exams)
                     appSettingsRepository.saveNjuptExamSource(source)
 
-                    _njuptExamSyncState.value = NjuptExamSyncUiState(
+                    val (matchedExams, myCoursesLoaded) = matchExamsWithCurrentCourses(exams)
+                    _njuptExamSyncState.value = _njuptExamSyncState.value.copy(
                         isQuerying = false,
                         hasQueried = true,
-                        exams = exams,
+                        exams = matchedExams,
                         errorMessage = null,
                         source = source,
                         lastCheckedAt = nowMillis,
-                        diff = diff
+                        diff = diff,
+                        importMessage = null,
+                        myCoursesLoaded = myCoursesLoaded
                     )
                 }
             } catch (e: CancellationException) {
@@ -289,12 +394,14 @@ class TodayScheduleViewModel(
             } else {
                 null
             }
+            val matchedCached = cachedSnapshot?.let { matchExamsWithCurrentCourses(it) }
 
             _njuptExamSyncState.value = _njuptExamSyncState.value.copy(
                 source = savedSource ?: _njuptExamSyncState.value.source,
                 lastCheckedAt = lastCheckedAt.takeIf { it > 0L },
-                exams = cachedSnapshot ?: _njuptExamSyncState.value.exams,
-                hasQueried = cachedSnapshot != null || _njuptExamSyncState.value.hasQueried
+                exams = matchedCached?.first ?: _njuptExamSyncState.value.exams,
+                hasQueried = cachedSnapshot != null || _njuptExamSyncState.value.hasQueried,
+                myCoursesLoaded = matchedCached?.second ?: _njuptExamSyncState.value.myCoursesLoaded
             )
 
             if (savedCode.isEmpty() || savedCode == DEFAULT_NJUPT_CLASS_CODE) return@launch
@@ -317,14 +424,16 @@ class TodayScheduleViewModel(
                     val diff = cachedSnapshot?.let { computeExamDiff(it, exams) }
                     appSettingsRepository.saveNjuptExamSnapshot(savedCode, exams)
                     appSettingsRepository.saveNjuptExamSource(source)
+                    val (matchedExams, myCoursesLoaded) = matchExamsWithCurrentCourses(exams)
 
                     _njuptExamSyncState.value = _njuptExamSyncState.value.copy(
                         hasQueried = true,
-                        exams = exams,
+                        exams = matchedExams,
                         errorMessage = null,
                         source = source,
                         lastCheckedAt = nowMillis,
-                        diff = diff
+                        diff = diff,
+                        myCoursesLoaded = myCoursesLoaded
                     )
                 }
             } catch (e: CancellationException) {
@@ -333,6 +442,25 @@ class TodayScheduleViewModel(
                 // 自动更新检查失败或无变化时不报错打扰用户
             }
         }
+    }
+
+    /**
+     * 读取当前课表课程并与考试列表进行匹配，同时返回匹配的考试列表与是否已加载到课表课程。
+     */
+    private suspend fun matchExamsWithCurrentCourses(
+        exams: List<ExamImportItem>
+    ): Pair<List<ExamImportItem>, Boolean> {
+        if (exams.isEmpty()) return emptyList<ExamImportItem>() to false
+        val tableId = appSettingsRepository.getAppSettings().first().currentCourseTableId
+        val myCourses = if (tableId.isNotBlank()) {
+            courseTableRepository.getCoursesWithWeeksByTableId(tableId)
+                .first()
+                .map { ExamMatcher.MyCourse(name = it.course.name, teacher = it.course.teacher) }
+                .distinct()
+        } else {
+            emptyList()
+        }
+        return ExamMatcher.match(exams, myCourses) to myCourses.isNotEmpty()
     }
 
     /**
@@ -381,6 +509,12 @@ class TodayScheduleViewModel(
             scheduleEventRepository.deleteEvent(event)
         }
     }
+
+    private data class ExamDedupKey(
+        val normalizedCourseName: String,
+        val date: String,
+        val startTime: String
+    )
 
     /**
      * 内部辅助快照类
@@ -445,7 +579,10 @@ data class NjuptExamSyncUiState(
     val errorMessage: String? = null,
     val source: String? = null,
     val lastCheckedAt: Long? = null,
-    val diff: ExamDiff? = null
+    val diff: ExamDiff? = null,
+    val showOnlyMyCourses: Boolean = true,
+    val importMessage: String? = null,
+    val myCoursesLoaded: Boolean = false
 )
 
 data class CourseDisplayModel(

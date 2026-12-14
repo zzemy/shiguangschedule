@@ -174,18 +174,29 @@ class NjuptJwcExamClient(
         }
 
         val campusCol = colMap["校区"]
+        val courseCodeCol = colMap["课程代码"]
         val courseCol = colMap["课程名称"] ?: return emptyList()
+        val collegeCol = colMap["开课学院"]
         val classCol = colMap["班级名称"] ?: colMap["教学班组成"] ?: return emptyList()
+        val studentsCol = colMap["人数"]
+        val studentCollegesCol = colMap["学生学院"] ?: colMap["学生所在学院"]
         val teacherCol = colMap["任课教师"]
         val timeCol = colMap["考试时间"] ?: return emptyList()
         val locationCol = colMap["考试教室"] ?: colMap["教室名称"]
+        val sourceKind = when {
+            "教学班组成" in colMap -> "teaching"
+            "学生所在学院" in colMap -> "school"
+            else -> "college"
+        }
 
         val results = mutableListOf<ExamImportItem>()
         for (rowIdx in (headerIndex + 1) until rows.size) {
             val row = rows[rowIdx]
             val classRaw = row.getOrNull(classCol).orEmpty()
-            val classMatched = classRaw.split(',', '，', '、')
-                .any { token -> matchesClassCode(token, normalizedClassCode) }
+            val classTokens = classRaw.split(',', '，', '、')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+            val classMatched = classTokens.any { token -> matchesClassCode(token, normalizedClassCode) }
             if (!classMatched) continue
 
             val courseName = row.getOrNull(courseCol)?.trim().orEmpty()
@@ -201,7 +212,13 @@ class NjuptJwcExamClient(
                     endTime = parsedTime.endTime,
                     location = locationCol?.let { row.getOrNull(it)?.trim()?.takeIf(String::isNotEmpty) },
                     teacher = teacherCol?.let { formatTeacher(row.getOrNull(it)) },
-                    campus = campusCol?.let { row.getOrNull(it)?.trim()?.takeIf(String::isNotEmpty) }
+                    campus = campusCol?.let { row.getOrNull(it)?.trim()?.takeIf(String::isNotEmpty) },
+                    courseCode = courseCodeCol?.let { row.getOrNull(it)?.trim()?.takeIf(String::isNotEmpty) },
+                    college = collegeCol?.let { row.getOrNull(it)?.trim()?.takeIf(String::isNotEmpty) },
+                    students = studentsCol?.let { row.getOrNull(it)?.trim()?.toIntOrNull() },
+                    studentColleges = studentCollegesCol?.let { row.getOrNull(it)?.trim()?.takeIf(String::isNotEmpty) },
+                    classCodes = classTokens,
+                    sourceKind = sourceKind
                 )
             )
         }

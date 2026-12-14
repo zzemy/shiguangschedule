@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.sp
 import com.xingheyuzhuan.shiguangschedule.Destination
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamDiff
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamImportItem
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamMatchState
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.IcsExamParser
 import com.xingheyuzhuan.shiguangschedule.data.db.main.ScheduleEvent
 import com.xingheyuzhuan.shiguangschedule.data.model.ScheduleGridStyle
@@ -445,12 +446,8 @@ fun TodayScheduleScreen(
             savedClassCode = savedClassCode,
             onCheckUpdates = viewModel::checkNjuptExamUpdates,
             onQuery = viewModel::syncNjuptExams,
-            onImport = { exams ->
-                viewModel.batchAddEvents(exams.map { it.toScheduleEvent() })
-                ToastManager.show("成功导入 ${exams.size} 门考试")
-                viewModel.resetNjuptExamSyncState()
-                showNjuptExamSyncSheet = false
-            },
+            onToggleOnlyMyCourses = viewModel::setShowOnlyMyCourses,
+            onImport = viewModel::importExamEvents,
             onFallbackToIcs = {
                 viewModel.resetNjuptExamSyncState()
                 showNjuptExamSyncSheet = false
@@ -1937,6 +1934,7 @@ fun NjuptExamSyncBottomSheet(
     savedClassCode: String,
     onCheckUpdates: () -> Unit = {},
     onQuery: (String) -> Unit,
+    onToggleOnlyMyCourses: (Boolean) -> Unit = {},
     onImport: (List<ExamImportItem>) -> Unit,
     onFallbackToIcs: () -> Unit,
     onDismiss: () -> Unit
@@ -1945,7 +1943,14 @@ fun NjuptExamSyncBottomSheet(
         mutableStateOf(savedClassCode.ifBlank { TodayScheduleViewModel.DEFAULT_NJUPT_CLASS_CODE })
     }
     var selectedIndices by remember(state.exams) {
-        mutableStateOf(state.exams.indices.toSet())
+        mutableStateOf(
+            state.exams.mapIndexedNotNull { index, item ->
+                when (item.matchState) {
+                    ExamMatchState.Matched, ExamMatchState.Unknown -> index
+                    ExamMatchState.Unmatched -> null
+                }
+            }.toSet()
+        )
     }
 
     LaunchedEffect(Unit) {
@@ -2083,29 +2088,105 @@ fun NjuptExamSyncBottomSheet(
                 }
 
                 state.exams.isNotEmpty() -> {
-                    ExamSelectionSection(
-                        exams = state.exams,
-                        selectedIndices = selectedIndices,
-                        onSelectionChange = { selectedIndices = it },
-                        title = "找到 ${state.exams.size} 门考试"
-                    )
+                    val matchedCount = remember(state.exams) {
+                        state.exams.count { it.matchState == ExamMatchState.Matched }
+                    }
+                    val effectiveOnlyMyCourses = state.myCoursesLoaded && state.showOnlyMyCourses
+                    val visibleIndexedExams = remember(state.exams, effectiveOnlyMyCourses) {
+                        state.exams.mapIndexed { index, item -> index to item }
+                            .filter { (_, item) ->
+                                !effectiveOnlyMyCourses || item.matchState == ExamMatchState.Matched
+                            }
+                    }
+                    val selectedVisibleIndices = remember(visibleIndexedExams, selectedIndices) {
+                        visibleIndexedExams.mapNotNull { (index, _) ->
+                            index.takeIf { it in selectedIndices }
+                        }
+                    }
+
+                    if (state.myCoursesLoaded) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = state.showOnlyMyCourses,
+                                onClick = { onToggleOnlyMyCourses(true) },
+                                label = { Text("只看我的课") }
+                            )
+                            FilterChip(
+                                selected = !state.showOnlyMyCourses,
+                                onClick = { onToggleOnlyMyCourses(false) },
+                                label = { Text("全部") }
+                            )
+                            Spacer(modifier = Modifier.weight(1f))
+                            Text(
+                                text = "你的课表匹配 $matchedCount 门",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (visibleIndexedExams.isEmpty()) {
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "当前课表中没有匹配的考试，可切换「全部」查看本班所有 ${state.exams.size} 门考试",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(14.dp)
+                            )
+                        }
+                    } else {
+                        val sectionTitle = if (effectiveOnlyMyCourses) {
+                            "我的课表考试 ${visibleIndexedExams.size} 门"
+                        } else {
+                            "找到 ${state.exams.size} 门考试"
+                        }
+                        IndexedExamSelectionSection(
+                            indexedExams = visibleIndexedExams,
+                            selectedIndices = selectedIndices,
+                            onSelectionChange = { selectedIndices = it },
+                            title = sectionTitle
+                        )
+                    }
 
                     Button(
                         onClick = {
                             onImport(
-                                state.exams.filterIndexed { index, _ -> index in selectedIndices }
+                                selectedVisibleIndices.map { state.exams[it] }
                             )
                         },
-                        enabled = selectedIndices.isNotEmpty(),
+                        enabled = selectedVisibleIndices.isNotEmpty(),
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
                     ) {
                         Text(
-                            text = "导入选中的 ${selectedIndices.size} 门考试",
+                            text = "导入选中的 ${selectedVisibleIndices.size} 门考试",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    state.importMessage?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
@@ -2198,7 +2279,26 @@ private fun ExamSelectionSection(
     title: String,
     modifier: Modifier = Modifier
 ) {
-    val allSelected = exams.isNotEmpty() && selectedIndices.size == exams.size
+    IndexedExamSelectionSection(
+        indexedExams = exams.mapIndexed { index, exam -> index to exam },
+        selectedIndices = selectedIndices,
+        onSelectionChange = onSelectionChange,
+        title = title,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun IndexedExamSelectionSection(
+    indexedExams: List<Pair<Int, ExamImportItem>>,
+    selectedIndices: Set<Int>,
+    onSelectionChange: (Set<Int>) -> Unit,
+    title: String,
+    modifier: Modifier = Modifier
+) {
+    val visibleIndices = remember(indexedExams) { indexedExams.map { it.first } }
+    val visibleSelectedCount = visibleIndices.count { it in selectedIndices }
+    val allSelected = indexedExams.isNotEmpty() && visibleSelectedCount == indexedExams.size
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -2215,21 +2315,24 @@ private fun ExamSelectionSection(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "已选择 ${selectedIndices.size} 项",
+                    text = "已选择 $visibleSelectedCount 项",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.outline
                 )
             }
             TextButton(
                 onClick = {
-                    onSelectionChange(if (allSelected) emptySet() else exams.indices.toSet())
+                    val targetSet = visibleIndices.toSet()
+                    onSelectionChange(
+                        if (allSelected) selectedIndices - targetSet else selectedIndices + targetSet
+                    )
                 }
             ) {
                 Text(if (allSelected) "取消全选" else "全选")
             }
         }
 
-        exams.forEachIndexed { index, exam ->
+        indexedExams.forEach { (index, exam) ->
             ExamImportCard(
                 exam = exam,
                 selected = index in selectedIndices,
@@ -2274,11 +2377,32 @@ private fun ExamImportCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                Text(
-                    text = exam.courseName,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = exam.courseName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (exam.matchState == ExamMatchState.Unmatched) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "未在课表",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = exam.scheduleLine(),
                     style = MaterialTheme.typography.bodySmall,
@@ -2299,6 +2423,15 @@ private fun ExamImportCard(
                         text = "教师：$teacher",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.outline
+                    )
+                }
+                exam.metaLine()?.let { metaText ->
+                    Text(
+                        text = metaText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 exam.note?.takeIf { it.isNotBlank() }?.let { note ->
@@ -2362,6 +2495,15 @@ private fun ExamImportItem.locationLine(): String? =
     listOfNotNull(campus, location)
         .filter { it.isNotBlank() }
         .joinToString(" ")
+        .ifBlank { null }
+
+private fun ExamImportItem.metaLine(): String? =
+    listOfNotNull(
+        students?.let { "人数 $it" },
+        college?.trim()?.takeIf { it.isNotEmpty() },
+        courseCode?.trim()?.takeIf { it.isNotEmpty() }
+    )
+        .joinToString(" · ")
         .ifBlank { null }
 
 @Composable
