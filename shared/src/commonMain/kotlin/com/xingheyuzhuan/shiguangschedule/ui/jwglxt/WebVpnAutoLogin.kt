@@ -60,10 +60,11 @@ internal fun isEnlinkSsoLoginUrl(url: String): Boolean =
     url.contains("enlink/sso/login", ignoreCase = true)
 
 /**
- * 判断是否为统一身份认证门户账号密码登录页（user-login/user/login）。
+ * 判断是否为统一身份认证门户账号密码登录页（user-login/user/login 或 user-login/mob/login）。
  */
 internal fun isUserLoginUrl(url: String): Boolean =
-    url.contains("user-login/user/login", ignoreCase = true)
+    url.contains("user-login/user/login", ignoreCase = true) ||
+        url.contains("user-login/mob/login", ignoreCase = true)
 
 /**
  * 判断是否为智慧校园门户或应用列表页，用于在其中查找「本科教务系统」入口。
@@ -110,10 +111,19 @@ internal fun buildFillCredentialsScript(studentId: String, password: String): St
     val uLiteral = encodeJsStringLiteral(studentId)
     val pLiteral = encodeJsStringLiteral(password)
     val body = """
-        var u=document.querySelector('input[name="username"]');
-        var p=document.querySelector('input[name="password"]');
-        if(!u||!p||!__sgVisible(u)||!__sgVisible(p))return false;
-        var btns=document.querySelectorAll('button,input[type="submit"],input[type="button"],a[role="button"]');
+        function __sgPick(selectors){
+            for(var i=0;i<selectors.length;i++){
+                var list=document.querySelectorAll(selectors[i]);
+                for(var j=0;j<list.length;j++){
+                    if(__sgVisible(list[j]))return list[j];
+                }
+            }
+            return null;
+        }
+        var u=__sgPick(['input[name="username"]','input.van-field__control[type="text"]','input[placeholder*="学工号"]','input[type="text"]']);
+        var p=__sgPick(['input[name="password"]','input.van-field__control[type="password"]','input[placeholder*="密码"]','input[type="password"]']);
+        if(!u||!p)return false;
+        var btns=document.querySelectorAll('button,input[type="submit"],input[type="button"],a[role="button"],div.van-button,div[class*="van-button"],div[class*="btn"]');
         var loginBtn=null;
         for(var i=0;i<btns.length;i++){
             var b=btns[i];
@@ -124,13 +134,15 @@ internal fun buildFillCredentialsScript(studentId: String, password: String): St
         if(!loginBtn)return false;
         var desc=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');
         var setter=desc&&desc.set;
-        if(setter){setter.call(u,$uLiteral);}else{u.value=$uLiteral;}
-        u.dispatchEvent(new Event('input',{bubbles:true}));
-        u.dispatchEvent(new Event('change',{bubbles:true}));
-        if(setter){setter.call(p,$pLiteral);}else{p.value=$pLiteral;}
-        p.dispatchEvent(new Event('input',{bubbles:true}));
-        p.dispatchEvent(new Event('change',{bubbles:true}));
-        setTimeout(function(){loginBtn.click();},50);
+        function __sgFill(el,val){
+            if(setter){setter.call(el,val);}else{el.value=val;}
+            el.dispatchEvent(new Event('input',{bubbles:true}));
+            el.dispatchEvent(new Event('change',{bubbles:true}));
+            el.dispatchEvent(new Event('blur',{bubbles:true}));
+        }
+        __sgFill(u,$uLiteral);
+        __sgFill(p,$pLiteral);
+        setTimeout(function(){loginBtn.click();},120);
         return true;
     """.trimIndent()
     return wrapPollingIife(body)
