@@ -163,38 +163,38 @@ fun WebVpnScreen(
     }
 
     val dispatchAutoLoginForUrl: (String, Boolean) -> Unit = { url, fromPageFinished ->
-        if (isJwglxtWebVpnUrl(url)) {
-            completeJwglxtEntry(url)
-        } else if (stage.isRunning) {
-            when {
-                isEnlinkSsoLoginUrl(url) -> {
-                    stage = AutoLoginStage.SendingSso
-                    controller.evaluate(buildClickEnlinkSsoScript())
-                }
+        when {
+            isEnlinkSsoLoginUrl(url) -> if (stage.isRunning) {
+                stage = AutoLoginStage.SendingSso
+                controller.evaluate(buildClickEnlinkSsoScript())
+            }
 
-                isUserLoginUrl(url) -> {
-                    // 同一轮尝试已在登录页提交过一次表单且页面再次完成加载，说明可能账号密码有误或需人工确认，避免死循环重复提交
-                    if (!(stage == AutoLoginStage.FillingCredentials && hasSubmittedCredentialsInAttempt && fromPageFinished)) {
-                        stage = AutoLoginStage.FillingCredentials
-                        hasSubmittedCredentialsInAttempt = true
-                        controller.evaluate(buildFillCredentialsScript(studentId.trim(), password))
-                    }
+            isUserLoginUrl(url) -> if (stage.isRunning) {
+                // 同一轮尝试已在登录页提交过一次表单且页面再次完成加载，说明可能账号密码有误或需人工确认，避免死循环重复提交
+                if (!(stage == AutoLoginStage.FillingCredentials && hasSubmittedCredentialsInAttempt && fromPageFinished)) {
+                    stage = AutoLoginStage.FillingCredentials
+                    hasSubmittedCredentialsInAttempt = true
+                    controller.evaluate(buildFillCredentialsScript(studentId.trim(), password))
                 }
+            }
 
-                isEnlinkAppListUrl(url) -> {
-                    stage = AutoLoginStage.EnteringPortal
-                    controller.evaluate(buildClickPortalEntryScript())
-                }
+            isEnlinkAppListUrl(url) -> if (stage.isRunning) {
+                stage = AutoLoginStage.EnteringPortal
+                controller.evaluate(buildClickPortalEntryScript())
+            }
 
-                isPortalUrl(url) -> {
-                    stage = AutoLoginStage.EnteringJwglxt
-                    controller.evaluate(buildClickJwglxtEntryScript())
-                }
+            isPortalUrl(url) -> if (stage.isRunning) {
+                stage = AutoLoginStage.EnteringJwglxt
+                controller.evaluate(buildClickJwglxtEntryScript())
+            }
 
-                fromPageFinished -> {
-                    stage = AutoLoginStage.EnteringJwglxt
-                    controller.evaluate(buildClickGenericSsoScript())
-                }
+            isJwglxtWebVpnUrl(url) -> {
+                completeJwglxtEntry(url)
+            }
+
+            stage.isRunning && fromPageFinished -> {
+                stage = AutoLoginStage.EnteringJwglxt
+                controller.evaluate(buildClickGenericSsoScript())
             }
         }
     }
@@ -217,7 +217,12 @@ fun WebVpnScreen(
 
     val handleUrlChanged: (String) -> Unit = { url ->
         currentUrl = url
-        if (!hasEnteredJwglxt && isJwglxtWebVpnUrl(url)) {
+        if (!hasEnteredJwglxt &&
+            !isEnlinkSsoLoginUrl(url) &&
+            !isUserLoginUrl(url) &&
+            !isEnlinkAppListUrl(url) &&
+            isJwglxtWebVpnUrl(url)
+        ) {
             completeJwglxtEntry(url)
         } else if (
             stage.isRunning &&
@@ -575,10 +580,18 @@ private fun stageProgressButtonText(stage: AutoLoginStage): String = when (stage
 }
 
 /**
+ * 判断 URL 是否为经过 WebVPN 反向代理的校内地址（支持 /http/webvpn 与 /https/webvpn）。
+ */
+internal fun isWebVpnProxiedUrl(url: String): Boolean =
+    url.contains("webvpn", ignoreCase = true) &&
+        (url.contains("/http/webvpn", ignoreCase = true) ||
+            url.contains("/https/webvpn", ignoreCase = true))
+
+/**
  * 判断 URL 是否已经通过 WebVPN 进入教务系统核心路径。
  */
 internal fun isJwglxtWebVpnUrl(url: String): Boolean {
-    if (!url.contains("/http/webvpn", ignoreCase = true)) return false
+    if (!isWebVpnProxiedUrl(url)) return false
     val pathWithoutQuery = url
         .substringAfter("://", url)
         .substringAfter("/", "")
@@ -601,12 +614,15 @@ internal fun formatShortWebVpnPath(url: String): String {
     } else {
         "/"
     }
-    val webVpnIdx = rawPath.indexOf("/http/webvpn", ignoreCase = true)
-    if (webVpnIdx >= 0) {
-        val afterPrefix = rawPath.substring(webVpnIdx + "/http/webvpn".length)
+    val prefix = listOf("/https/webvpn", "/http/webvpn").firstOrNull {
+        rawPath.contains(it, ignoreCase = true)
+    }
+    if (prefix != null) {
+        val webVpnIdx = rawPath.indexOf(prefix, ignoreCase = true)
+        val afterPrefix = rawPath.substring(webVpnIdx + prefix.length)
         val nextSlash = afterPrefix.indexOf('/')
         if (nextSlash >= 0) {
-            return "/http/webvpn…" + afterPrefix.substring(nextSlash)
+            return rawPath.substring(webVpnIdx, webVpnIdx + prefix.length) + "…" + afterPrefix.substring(nextSlash)
         }
     }
     return rawPath.ifBlank { "/" }

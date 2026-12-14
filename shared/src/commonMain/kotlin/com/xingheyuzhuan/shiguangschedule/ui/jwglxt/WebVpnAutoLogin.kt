@@ -79,8 +79,8 @@ internal fun isPortalUrl(url: String): Boolean {
     if (url.isBlank()) return false
     if (isEnlinkSsoLoginUrl(url) || isUserLoginUrl(url) || isEnlinkAppListUrl(url)) return false
     if (isJwglxtWebVpnUrl(url)) return false
-    return url.contains("portal", ignoreCase = true) ||
-        url.contains("/http/webvpn", ignoreCase = true) ||
+    return isWebVpnProxiedUrl(url) ||
+        url.contains("portal", ignoreCase = true) ||
         url.contains("i.njupt.edu.cn", ignoreCase = true)
 }
 
@@ -161,7 +161,7 @@ internal fun buildFillCredentialsScript(studentId: String, password: String): St
 internal fun buildClickPortalEntryScript(): String {
     val body = """
         var href=location.href||'';
-        if(/portal|\/http\/webvpn/i.test(href)){return true;}
+        if(/portal|\/https?\/webvpn/i.test(href)){return true;}
         var now=Date.now();
         if(window.__sgPortalClicked&&now-window.__sgPortalClicked<1500&&window.__sgPortalClickedHref===href){return true;}
         var docs=__sgDocs();
@@ -195,7 +195,7 @@ internal fun buildClickPortalEntryScript(): String {
 }
 
 /**
- * 构建在智慧校园门户（含同源 iframe）中查找并点击「本科教务系统」入口的单行 IIFE 脚本。
+ * 构建在智慧校园门户（含同源 iframe 与移动版门户）中查找并点击「本科教务系统」入口的单行 IIFE 脚本。
  */
 internal fun buildClickJwglxtEntryScript(): String {
     val body = """
@@ -213,12 +213,12 @@ internal fun buildClickJwglxtEntryScript(): String {
                     return true;
                 }
             }
-            var all=doc.querySelectorAll('a,button,[role="button"],li,div,span,p');
+            var all=doc.querySelectorAll('a,button,[role="button"],div.img-name,div.box,li,div[class*=item],div[class*=app],div[class*=icon],div,span,p');
             var hits=[];
             for(var j=0;j<all.length;j++){
                 var el=all[j];
                 if(!__sgVisible(el))continue;
-                var txt=(el.innerText||el.textContent||'').trim();
+                var txt=((el.innerText||el.textContent||'')+' '+(el.getAttribute('title')||'')+' '+(el.getAttribute('aria-label')||'')+' '+(el.getAttribute('data-name')||'')).replace(/\s+/g,'');
                 if(txt.indexOf('本科教务')!==-1||txt.indexOf('教务系统')!==-1){hits.push(el);}
             }
             for(var k=hits.length-1;k>=0;k--){
@@ -228,7 +228,7 @@ internal fun buildClickJwglxtEntryScript(): String {
                     if(hits[m]!==cand&&cand.contains(hits[m])){hasInner=true;break;}
                 }
                 if(!hasInner){
-                    var target=(cand.closest&&cand.closest('a,button,[role="button"]'))||cand;
+                    var target=(cand.closest&&cand.closest('a,button,[role="button"],div.box,li'))||((cand.matches&&cand.matches('div[class*=item],div[class*=app],div[class*=icon]'))?cand:(cand.parentElement||cand));
                     window.__sgPortalClickAt=Date.now();
                     window.__sgPortalClickHref=location.href;
                     target.click();
