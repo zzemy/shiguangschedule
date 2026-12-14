@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -32,6 +34,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -58,11 +61,15 @@ import androidx.compose.ui.unit.sp
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClient
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtSchedule
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtScheduleEntry
+import com.xingheyuzhuan.shiguangschedule.data.db.main.Course
+import com.xingheyuzhuan.shiguangschedule.data.db.main.CourseWeek
+import com.xingheyuzhuan.shiguangschedule.data.db.main.CourseWithWeeks
 import com.xingheyuzhuan.shiguangschedule.data.model.ScheduleGridStyle
 import com.xingheyuzhuan.shiguangschedule.data.model.schedule_style.CourseTextColorModeProto
 import com.xingheyuzhuan.shiguangschedule.data.nlp.SmartScheduleParser
 import com.xingheyuzhuan.shiguangschedule.ui.theme.LocalIsDarkTheme
 import com.xingheyuzhuan.shiguangschedule.ui.theme.rememberCourseTextColors
+import kotlin.uuid.Uuid
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.vectorResource
 import shiguangschedule.shared.generated.resources.Res
@@ -121,6 +128,193 @@ internal data class NextJwglxtCourseInfo(
     val startTimeText: String,
     val minutesUntilStart: Int
 )
+
+/**
+ * 教务课表导入确认弹窗展示用的汇总信息。
+ */
+internal data class ScheduleImportSummary(
+    val courseCount: Int,
+    val slotCount: Int
+)
+
+/**
+ * 规划写入本地课表的单条课程及其周次列表。
+ */
+internal data class PlannedCourseUpsert(
+    val course: Course,
+    val weeks: List<Int>
+)
+
+/**
+ * 教务课表导入本地课表的差异规划结果。
+ */
+internal data class ScheduleImportPlan(
+    val toInsert: List<PlannedCourseUpsert>,
+    val toUpdate: List<PlannedCourseUpsert>,
+    val skippedCount: Int
+) {
+    val insertedCount: Int get() = toInsert.size
+    val updatedCount: Int get() = toUpdate.size
+}
+
+private data class ScheduleImportDedupKey(
+    val courseName: String,
+    val day: Int,
+    val startSection: Int
+)
+
+/**
+ * 汇总待导入教务课表的课程门数（按课程名去重）与排课时段总数。
+ */
+internal fun summarizeScheduleForImport(schedule: JwglxtSchedule): ScheduleImportSummary {
+    val distinctCourseCount = schedule.entries
+        .map { it.courseName.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .size
+    return ScheduleImportSummary(
+        courseCount = distinctCourseCount,
+        slotCount = schedule.entries.size
+    )
+}
+
+/**
+ * 将教务课表条目与本地现有课程对比，生成新增 / 更新 / 跳过计划。
+ *
+ * - 判重键：`课程名 + 星期 + 起始节次`。
+ * - 节次映射：本地 [Course.startSection] / [Course.endSection] 与教务一样以小节编号（对应 TimeSlot.number 1..13）存储，直接对齐映射。
+ * - 周次映射：教务 `weeks` 集合逐周映射为本地 `course_weeks` 关联表所需的周次整数列表。
+ * - 已存在且教室、教师、周次、结束节次一致时跳过；任一变化时更新原记录（保留颜色索引）。
+ */
+internal fun planJwglxtScheduleImport(
+    entries: List<JwglxtScheduleEntry>,
+    existingCourses: List<CourseWithWeeks>,
+    courseTableId: String,
+    colorPoolSize: Int = ScheduleGridStyle.DEFAULT_COLOR_MAPS.size,
+    idGenerator: () -> String = { Uuid.random().toString() }
+): ScheduleImportPlan {
+    val safeColorSize = colorPoolSize.coerceAtLeast(1)
+    val nameToColorMap = HashMap<String, Int>()
+    for (item in existingCourses) {
+        val trimmedName = item.course.name.trim()
+        if (trimmedName.isNotEmpty() && trimmedName !in nameToColorMap) {
+            nameToColorMap[trimmedName] = item.course.colorInt.coerceIn(0, safeColorSize - 1)
+        }
+    }
+
+    val existingByKey = LinkedHashMap<ScheduleImportDedupKey, CourseWithWeeks>(existingCourses.size)
+    for (item in existingCourses) {
+        val startSec = item.course.startSection ?: continue
+        val key = ScheduleImportDedupKey(
+            courseName = item.course.name.trim(),
+            day = item.course.day,
+            startSection = startSec
+        )
+        if (key !in existingByKey) {
+            existingByKey[key] = item
+        }
+    }
+
+    val toInsertMap = LinkedHashMap<ScheduleImportDedupKey, PlannedCourseUpsert>()
+    val toUpdateMap = LinkedHashMap<String, PlannedCourseUpsert>()
+    var skippedCount = 0
+
+    for (entry in entries) {
+        val courseName = entry.courseName.trim()
+        if (courseName.isEmpty() || entry.weekday !in 1..7) continue
+
+        val startSec = minOf(entry.startSection, entry.endSection)
+        val endSec = maxOf(entry.startSection, entry.endSection)
+        if (startSec <= 0) continue
+
+        val key = ScheduleImportDedupKey(
+            courseName = courseName,
+            day = entry.weekday,
+            startSection = startSec
+        )
+        val newPosition = entry.classroom?.trim().orEmpty()
+        val newTeacher = entry.teacher?.trim().orEmpty()
+        val newWeeks = entry.weeks.filter { it > 0 }.distinct().sorted()
+        val newWeeksSet = newWeeks.toSet()
+        val newCredit = entry.credit?.trim()?.toFloatOrNull()
+        val newRemark = listOfNotNull(
+            entry.campus?.trim()?.takeIf { it.isNotEmpty() },
+            entry.className?.trim()?.takeIf { it.isNotEmpty() }
+        ).joinToString(" · ").take(300).ifBlank { null }
+
+        val existing = existingByKey[key]
+        if (existing != null) {
+            val existingWeeksSet = existing.weeks.map { it.weekNumber }.filter { it > 0 }.toSet()
+            val samePosition = existing.course.position.trim() == newPosition
+            val sameTeacher = existing.course.teacher.trim() == newTeacher
+            val sameWeeks = existingWeeksSet == newWeeksSet
+            val sameSections = !existing.course.isCustomTime &&
+                existing.course.startSection == startSec &&
+                existing.course.endSection == endSec
+
+            if (samePosition && sameTeacher && sameWeeks && sameSections) {
+                skippedCount++
+            } else {
+                val updatedCourse = existing.course.copy(
+                    courseTableId = courseTableId,
+                    name = courseName,
+                    teacher = newTeacher,
+                    position = newPosition,
+                    day = entry.weekday,
+                    startSection = startSec,
+                    endSection = endSec,
+                    isCustomTime = false,
+                    customStartTime = null,
+                    customEndTime = null,
+                    credit = newCredit ?: existing.course.credit,
+                    remark = newRemark ?: existing.course.remark
+                )
+                val updatedPlan = PlannedCourseUpsert(course = updatedCourse, weeks = newWeeks)
+                if (key in toInsertMap) {
+                    toInsertMap[key] = updatedPlan
+                } else {
+                    toUpdateMap[updatedCourse.id] = updatedPlan
+                }
+                existingByKey[key] = CourseWithWeeks(
+                    course = updatedCourse,
+                    weeks = newWeeks.map { CourseWeek(courseId = updatedCourse.id, weekNumber = it) }
+                )
+            }
+        } else {
+            val assignedColor = nameToColorMap.getOrPut(courseName) {
+                (courseName.hashCode() and 0x7FFFFFFF) % safeColorSize
+            }
+            val newCourse = Course(
+                id = idGenerator(),
+                courseTableId = courseTableId,
+                name = courseName,
+                teacher = newTeacher,
+                position = newPosition,
+                day = entry.weekday,
+                startSection = startSec,
+                endSection = endSec,
+                isCustomTime = false,
+                customStartTime = null,
+                customEndTime = null,
+                colorInt = assignedColor,
+                remark = newRemark,
+                credit = newCredit
+            )
+            val insertPlan = PlannedCourseUpsert(course = newCourse, weeks = newWeeks)
+            toInsertMap[key] = insertPlan
+            existingByKey[key] = CourseWithWeeks(
+                course = newCourse,
+                weeks = newWeeks.map { CourseWeek(courseId = newCourse.id, weekNumber = it) }
+            )
+        }
+    }
+
+    return ScheduleImportPlan(
+        toInsert = toInsertMap.values.toList(),
+        toUpdate = toUpdateMap.values.toList(),
+        skippedCount = skippedCount
+    )
+}
 
 /**
  * 统计指定教学周且指定星期有课的条目数。
@@ -300,7 +494,7 @@ internal fun ScheduleLoginGuideCard() {
 }
 
 /**
- * 教务课表顶部概览卡片：展示专业、班级、本学期门数、刷新与预留「导入到本地课表」按钮。
+ * 教务课表顶部概览卡片：展示专业、班级、本学期门数、刷新与「导入到本地课表」入口。
  */
 @Composable
 internal fun ScheduleOverviewCard(
@@ -309,7 +503,11 @@ internal fun ScheduleOverviewCard(
     fetchedAt: Long?,
     updatedAtText: String?,
     todayCourseCount: Int? = null,
-    onRefresh: () -> Unit
+    importing: Boolean = false,
+    imported: Boolean = false,
+    importMessage: String? = null,
+    onRefresh: () -> Unit,
+    onImportClick: () -> Unit
 ) {
     val semesterLabel = remember(schedule?.xnm, schedule?.xqm) {
         if (schedule != null && (schedule.xnm.isNotBlank() || schedule.xqm.isNotBlank())) {
@@ -449,26 +647,81 @@ internal fun ScheduleOverviewCard(
                 }
             }
 
-            Row(
+            val canImport = schedule != null && schedule.entries.isNotEmpty() && !loading && !importing
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                OutlinedButton(
-                    onClick = {},
-                    enabled = false,
-                    shape = RoundedCornerShape(12.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("导入到本地课表")
+                    OutlinedButton(
+                        onClick = onImportClick,
+                        enabled = canImport,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        if (importing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("正在导入…")
+                        } else {
+                            Text(if (imported) "重新导入" else "导入到本地课表")
+                        }
+                    }
                 }
-                Text(
-                    text = "即将支持",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.outline
-                )
+                if (!importMessage.isNullOrBlank()) {
+                    Text(
+                        text = importMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
     }
+}
+
+/**
+ * 点击「导入到本地课表」后的确认弹窗。
+ */
+@Composable
+internal fun ScheduleImportConfirmDialog(
+    summary: ScheduleImportSummary,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "导入到本地课表",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Text(
+                text = "将把本学期 ${summary.courseCount} 门课程（共 ${summary.slotCount} 个时段）导入本地课表；已存在的课程会跳过，时间/教室变化的会更新。",
+                style = MaterialTheme.typography.bodyMedium
+            )
+        },
+        confirmButton = {
+            Button(onClick = onConfirm) {
+                Text("导入")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        }
+    )
 }
 
 /**

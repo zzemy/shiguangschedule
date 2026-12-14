@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamImportItem
 import com.xingheyuzhuan.shiguangschedule.data.db.main.CourseTableConfig
 import com.xingheyuzhuan.shiguangschedule.data.db.main.CourseTableConfigDao
@@ -72,6 +73,7 @@ class AppSettingsRepository(
     private val NJUPT_EXAM_SNAPSHOTS_JSON_KEY = stringPreferencesKey("njupt_exam_snapshots_json")
     private val NJUPT_EXAM_LAST_CHECKED_AT_KEY = longPreferencesKey("njupt_exam_last_checked_at")
     private val NJUPT_EXAM_SOURCE_KEY = stringPreferencesKey("njupt_exam_source")
+    private val FAVORITE_CLASSROOM_IDS_KEY = stringSetPreferencesKey("favorite_classroom_ids")
     private val examSnapshotJson = Json { ignoreUnknownKeys = true }
 
     // 应用全局设置 (DataStore)
@@ -160,6 +162,34 @@ class AppSettingsRepository(
         dataStore.edit { prefs ->
             prefs[NJUPT_EXAM_SOURCE_KEY] = source
         }
+    }
+
+    /**
+     * 获取已收藏的空教室/场地 ID 集合流。
+     */
+    fun getFavoriteClassroomIds(): Flow<Set<String>> = dataStore.data.map { prefs ->
+        prefs[FAVORITE_CLASSROOM_IDS_KEY].orEmpty()
+    }
+
+    /**
+     * 切换指定场地 ID 的收藏状态，返回切换后是否处于已收藏状态。
+     */
+    suspend fun toggleFavoriteClassroomId(classroomId: String): Boolean {
+        val normalizedId = classroomId.trim()
+        if (normalizedId.isEmpty()) return false
+        var nowFavorite = false
+        dataStore.edit { prefs ->
+            val current = prefs[FAVORITE_CLASSROOM_IDS_KEY].orEmpty().toMutableSet()
+            nowFavorite = if (normalizedId in current) {
+                current.remove(normalizedId)
+                false
+            } else {
+                current.add(normalizedId)
+                true
+            }
+            prefs[FAVORITE_CLASSROOM_IDS_KEY] = current
+        }
+        return nowFavorite
     }
 
     /**

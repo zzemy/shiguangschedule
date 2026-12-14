@@ -57,6 +57,8 @@ import androidx.compose.ui.unit.dp
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClassroom
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClassroomQuery
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClient
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtSchedule
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtScheduleEntry
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.vectorResource
 import shiguangschedule.shared.generated.resources.Res
@@ -71,9 +73,96 @@ import shiguangschedule.shared.generated.resources.people_alt_24px
 import shiguangschedule.shared.generated.resources.refresh_24px
 import shiguangschedule.shared.generated.resources.school_24px
 import shiguangschedule.shared.generated.resources.search_24px
+import shiguangschedule.shared.generated.resources.star_24px
+import shiguangschedule.shared.generated.resources.star_outline_24px
 import shiguangschedule.shared.generated.resources.sticky_note_2_24px
 
 private const val OPTION_ALL = "全部"
+
+/**
+ * 当前大节时段定义。
+ */
+internal data class CurrentMajorPeriod(
+    val periodNumber: Int,
+    val startSection: Int,
+    val endSection: Int,
+    val startTimeText: String,
+    val startMinutes: Int,
+    val endMinutes: Int
+)
+
+/**
+ * 空教室页面「现在」小卡的展示状态。
+ */
+internal data class ClassroomNowStatus(
+    val period: CurrentMajorPeriod?,
+    val currentCourse: JwglxtScheduleEntry?,
+    val hasScheduleData: Boolean
+) {
+    val periodTitle: String
+        get() = if (period != null) {
+            "第 ${period.periodNumber} 大节（${period.startSection}-${period.endSection} 节 · ${period.startTimeText}）"
+        } else {
+            "当前非上课时段"
+        }
+
+    val courseMessage: String?
+        get() = when {
+            period == null || !hasScheduleData -> null
+            currentCourse != null -> {
+                val room = currentCourse.classroom?.trim()?.takeIf { it.isNotEmpty() }
+                if (room != null) {
+                    "你正在上：${currentCourse.courseName}（$room）"
+                } else {
+                    "你正在上：${currentCourse.courseName}"
+                }
+            }
+            else -> "你现在没课，可以找教室自习"
+        }
+}
+
+private val MAJOR_PERIOD_SLOTS = listOf(
+    CurrentMajorPeriod(1, 1, 2, "08:00", 8 * 60, 9 * 60 + 45),
+    CurrentMajorPeriod(2, 3, 4, "10:00", 10 * 60, 11 * 60 + 45),
+    CurrentMajorPeriod(3, 5, 6, "13:30", 13 * 60 + 30, 15 * 60 + 15),
+    CurrentMajorPeriod(4, 7, 8, "15:30", 15 * 60 + 30, 17 * 60 + 15),
+    CurrentMajorPeriod(5, 9, 10, "18:30", 18 * 60 + 30, 20 * 60 + 10),
+    CurrentMajorPeriod(6, 11, 12, "20:20", 20 * 60 + 20, 21 * 60 + 55)
+)
+
+/**
+ * 根据当天 0 点起算分钟数判断当前所处大节；非上课时段返回 null。
+ */
+internal fun resolveCurrentMajorPeriod(nowMinutes: Int): CurrentMajorPeriod? =
+    MAJOR_PERIOD_SLOTS.firstOrNull { nowMinutes in it.startMinutes..it.endMinutes }
+
+/**
+ * 结合个人课表状态生成空教室「现在」小卡的状态。
+ */
+internal fun resolveClassroomNowStatus(
+    nowMinutes: Int,
+    todayWeekday: Int,
+    currentTeachingWeek: Int?,
+    schedule: JwglxtSchedule?
+): ClassroomNowStatus {
+    val period = resolveCurrentMajorPeriod(nowMinutes)
+    val hasScheduleData = schedule != null && currentTeachingWeek != null
+    val currentCourse = if (period != null && schedule != null && currentTeachingWeek != null) {
+        schedule.entries.firstOrNull { entry ->
+            currentTeachingWeek in entry.weeks &&
+                entry.weekday == todayWeekday &&
+                entry.startSection <= period.endSection &&
+                entry.endSection >= period.startSection
+        }
+    } else {
+        null
+    }
+    return ClassroomNowStatus(
+        period = period,
+        currentCourse = currentCourse,
+        hasScheduleData = hasScheduleData
+    )
+}
 
 /**
  * 从全量校区场地中聚合教学楼选项（按场地数降序、名称升序）。
@@ -132,6 +221,81 @@ internal fun ClassroomLoginGuideCard() {
 }
 
 /**
+ * 空教室顶部「现在」状态小卡：展示当前第几大节及本人当前是否有课。
+ */
+@Composable
+internal fun ClassroomNowCard(status: ClassroomNowStatus) {
+    val containerColor = if (status.period != null) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+    }
+    val badgeBg = if (status.period != null) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.outline
+    }
+    val badgeTextColor = if (status.period != null) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(badgeBg)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "现在",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = badgeTextColor
+                    )
+                }
+                Text(
+                    text = status.periodTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            status.courseMessage?.let { msg ->
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = if (status.currentCourse != null) FontWeight.Medium else FontWeight.Normal,
+                    color = if (status.currentCourse != null) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
+        }
+    }
+}
+
+/**
  * 空教室顶部小字提示。
  */
 @Composable
@@ -151,6 +315,7 @@ internal fun ClassroomSourceNoticeText() {
 internal fun ClassroomFilterCard(
     query: JwglxtClassroomQuery,
     onlyBorrowable: Boolean,
+    onlyFavorites: Boolean,
     buildingOptions: List<String>,
     categoryOptions: List<String>,
     loading: Boolean,
@@ -158,6 +323,7 @@ internal fun ClassroomFilterCard(
     updatedAtText: String?,
     onQueryChange: (JwglxtClassroomQuery) -> Unit,
     onOnlyBorrowableChange: (Boolean) -> Unit,
+    onOnlyFavoritesChange: (Boolean) -> Unit,
     onRefresh: () -> Unit,
     onResetFilters: () -> Unit
 ) {
@@ -184,7 +350,8 @@ internal fun ClassroomFilterCard(
         !query.categoryId.isNullOrBlank() ||
         (query.minSeats != null && query.minSeats > 0) ||
         !query.keyword.isNullOrBlank() ||
-        onlyBorrowable
+        onlyBorrowable ||
+        onlyFavorites
 
     OutlinedCard(
         shape = RoundedCornerShape(16.dp),
@@ -356,37 +523,38 @@ internal fun ClassroomFilterCard(
                         modifier = Modifier.fillMaxWidth()
                     )
 
+                    OutlinedTextField(
+                        value = minSeatsText,
+                        onValueChange = { raw ->
+                            val digits = raw.filter(Char::isDigit).take(4)
+                            minSeatsText = digits
+                            onQueryChange(query.copy(minSeats = digits.toIntOrNull()))
+                        },
+                        label = { Text("最少座位数") },
+                        placeholder = { Text("不限") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        OutlinedTextField(
-                            value = minSeatsText,
-                            onValueChange = { raw ->
-                                val digits = raw.filter(Char::isDigit).take(4)
-                                minSeatsText = digits
-                                onQueryChange(query.copy(minSeats = digits.toIntOrNull()))
-                            },
-                            label = { Text("最少座位数") },
-                            placeholder = { Text("不限") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Number,
-                                imeAction = ImeAction.Done
-                            ),
-                            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
-                        )
-
                         Row(
                             modifier = Modifier
+                                .weight(1f)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable { onOnlyBorrowableChange(!onlyBorrowable) }
-                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
                                 text = "只看可借用",
@@ -396,6 +564,26 @@ internal fun ClassroomFilterCard(
                             Switch(
                                 checked = onlyBorrowable,
                                 onCheckedChange = onOnlyBorrowableChange
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onOnlyFavoritesChange(!onlyFavorites) }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "只看收藏",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Switch(
+                                checked = onlyFavorites,
+                                onCheckedChange = onOnlyFavoritesChange
                             )
                         }
                     }
@@ -502,6 +690,8 @@ internal fun ClassroomResultCountBar(
 @Composable
 internal fun ClassroomItemCard(
     classroom: JwglxtClassroom,
+    isFavorite: Boolean = false,
+    onToggleFavorite: () -> Unit = {},
     onClick: () -> Unit
 ) {
     val subtitle = listOfNotNull(
@@ -519,9 +709,9 @@ internal fun ClassroomItemCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Column(
                 modifier = Modifier.weight(1f),
@@ -554,6 +744,21 @@ internal fun ClassroomItemCard(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 ClassroomBorrowableBadge(borrowable = classroom.borrowable)
+            }
+
+            IconButton(onClick = onToggleFavorite) {
+                Icon(
+                    painter = painterResource(
+                        if (isFavorite) Res.drawable.star_24px else Res.drawable.star_outline_24px
+                    ),
+                    contentDescription = if (isFavorite) "取消收藏" else "收藏教室",
+                    tint = if (isFavorite) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(22.dp)
+                )
             }
         }
     }

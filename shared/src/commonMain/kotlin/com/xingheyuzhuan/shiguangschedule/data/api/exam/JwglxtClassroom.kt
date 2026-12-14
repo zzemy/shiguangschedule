@@ -34,12 +34,32 @@ data class JwglxtClassroomQuery(
 )
 
 /**
- * 对全量校区场地列表执行本地筛选，避免频繁请求教务接口。
+ * 生成场地收藏持久化使用的稳定标识键。
+ */
+fun classroomFavoriteKey(classroom: JwglxtClassroom): String =
+    classroom.id.trim().ifEmpty {
+        "${classroom.campus.trim()}|${classroom.building.trim()}|${classroom.name.trim()}"
+    }
+
+/**
+ * 判断场地是否在收藏 ID 集合中。
+ */
+fun isClassroomFavorite(classroom: JwglxtClassroom, favoriteIds: Set<String>): Boolean {
+    if (favoriteIds.isEmpty()) return false
+    val trimmedId = classroom.id.trim()
+    return (trimmedId.isNotEmpty() && trimmedId in favoriteIds) ||
+        classroomFavoriteKey(classroom) in favoriteIds
+}
+
+/**
+ * 对全量校区场地列表执行本地筛选与排序（已收藏置顶），避免频繁请求教务接口。
  */
 fun filterClassrooms(
     classrooms: List<JwglxtClassroom>,
     query: JwglxtClassroomQuery,
-    onlyBorrowable: Boolean = false
+    onlyBorrowable: Boolean = false,
+    onlyFavorites: Boolean = false,
+    favoriteIds: Set<String> = emptySet()
 ): List<JwglxtClassroom> {
     val targetBuilding = query.building?.trim()?.takeIf { it.isNotEmpty() && it != "全部" }
     val targetCategory = query.categoryId?.trim()?.takeIf { it.isNotEmpty() && it != "全部" }
@@ -49,8 +69,9 @@ fun filterClassrooms(
         ?.takeIf { it.isNotEmpty() }
         ?.let(::normalizeClassroomSearchText)
 
-    return classrooms.filter { room ->
+    val filtered = classrooms.filter { room ->
         if (onlyBorrowable && !room.borrowable) return@filter false
+        if (onlyFavorites && !isClassroomFavorite(room, favoriteIds)) return@filter false
         if (targetBuilding != null && !room.building.trim().equals(targetBuilding, ignoreCase = true)) {
             return@filter false
         }
@@ -71,6 +92,9 @@ fun filterClassrooms(
         }
         true
     }
+
+    if (favoriteIds.isEmpty()) return filtered
+    return filtered.sortedByDescending { isClassroomFavorite(it, favoriteIds) }
 }
 
 internal fun normalizeClassroomSearchText(raw: String): String =

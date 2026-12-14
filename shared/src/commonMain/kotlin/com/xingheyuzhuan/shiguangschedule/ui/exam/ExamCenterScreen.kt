@@ -84,6 +84,7 @@ import com.xingheyuzhuan.shiguangschedule.data.api.exam.GradeSemesterResult
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClassroom
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClassroomQuery
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtScheduleEntry
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.isClassroomFavorite
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.semesterSortPair
 import com.xingheyuzhuan.shiguangschedule.data.db.main.ScheduleEvent
 import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSession
@@ -156,6 +157,7 @@ fun ExamCenterScreen(
     var scheduleWeekInitialized by rememberSaveable { mutableStateOf(false) }
     var selectedGradeFilterIndex by rememberSaveable { mutableStateOf(0) }
     var showScheduleWeekPicker by remember { mutableStateOf(false) }
+    var showScheduleImportConfirm by remember { mutableStateOf(false) }
     var selectedScheduleEntryForDetail by remember { mutableStateOf<JwglxtScheduleEntry?>(null) }
     var selectedClassroomForDetail by remember { mutableStateOf<JwglxtClassroom?>(null) }
 
@@ -239,6 +241,15 @@ fun ExamCenterScreen(
         }
     }
 
+    val classroomNowStatus = remember(nowMinutes, todayIsoWeekday, currentTeachingWeek, state.schedule) {
+        resolveClassroomNowStatus(
+            nowMinutes = nowMinutes,
+            todayWeekday = todayIsoWeekday,
+            currentTeachingWeek = currentTeachingWeek,
+            schedule = state.schedule
+        )
+    }
+
     var classCode by remember(savedClassCode) {
         mutableStateOf(savedClassCode.ifBlank { ExamCenterViewModel.DEFAULT_NJUPT_CLASS_CODE })
     }
@@ -270,6 +281,9 @@ fun ExamCenterScreen(
         }
         if (selectedTab == JwglxtTab.EMPTY_ROOM && state.jwglxtLoggedIn) {
             viewModel.loadClassrooms()
+            if (state.schedule == null) {
+                viewModel.loadSchedule(silentErrors = true)
+            }
         }
     }
 
@@ -882,7 +896,11 @@ fun ExamCenterScreen(
                                 fetchedAt = state.scheduleFetchedAt,
                                 updatedAtText = state.scheduleFetchedAt?.let(::formatExamCheckedTime),
                                 todayCourseCount = todayCourseCount,
-                                onRefresh = { viewModel.loadSchedule(force = true) }
+                                importing = state.scheduleImporting,
+                                imported = state.scheduleImported,
+                                importMessage = state.scheduleImportMessage,
+                                onRefresh = { viewModel.loadSchedule(force = true) },
+                                onImportClick = { showScheduleImportConfirm = true }
                             )
                         }
 
@@ -986,6 +1004,10 @@ fun ExamCenterScreen(
                             ClassroomLoginGuideCard()
                         }
                     } else {
+                        item(key = "classroom_now_card") {
+                            ClassroomNowCard(status = classroomNowStatus)
+                        }
+
                         item(key = "classroom_source_notice") {
                             ClassroomSourceNoticeText()
                         }
@@ -994,6 +1016,7 @@ fun ExamCenterScreen(
                             ClassroomFilterCard(
                                 query = state.classroomQuery,
                                 onlyBorrowable = state.classroomOnlyBorrowable,
+                                onlyFavorites = state.classroomOnlyFavorites,
                                 buildingOptions = classroomBuildingOptions,
                                 categoryOptions = classroomCategoryOptions,
                                 loading = state.classroomsLoading,
@@ -1005,11 +1028,15 @@ fun ExamCenterScreen(
                                 onOnlyBorrowableChange = { enabled ->
                                     viewModel.setClassroomOnlyBorrowable(enabled)
                                 },
+                                onOnlyFavoritesChange = { enabled ->
+                                    viewModel.setClassroomOnlyFavorites(enabled)
+                                },
                                 onRefresh = {
                                     viewModel.loadClassrooms(state.classroomQuery, force = true)
                                 },
                                 onResetFilters = {
                                     viewModel.setClassroomOnlyBorrowable(false)
+                                    viewModel.setClassroomOnlyFavorites(false)
                                     viewModel.loadClassrooms(
                                         JwglxtClassroomQuery(campusId = state.classroomQuery.campusId),
                                         force = false
@@ -1085,6 +1112,7 @@ fun ExamCenterScreen(
                                         hasCachedData = state.allCampusClassrooms.isNotEmpty(),
                                         onResetFilters = {
                                             viewModel.setClassroomOnlyBorrowable(false)
+                                            viewModel.setClassroomOnlyFavorites(false)
                                             viewModel.loadClassrooms(
                                                 JwglxtClassroomQuery(campusId = state.classroomQuery.campusId),
                                                 force = false
@@ -1102,6 +1130,8 @@ fun ExamCenterScreen(
                                 ) { _, room ->
                                     ClassroomItemCard(
                                         classroom = room,
+                                        isFavorite = isClassroomFavorite(room, state.favoriteClassroomIds),
+                                        onToggleFavorite = { viewModel.toggleClassroomFavorite(room) },
                                         onClick = { selectedClassroomForDetail = room }
                                     )
                                 }
@@ -1110,6 +1140,23 @@ fun ExamCenterScreen(
                     }
                 }
             }
+        }
+    }
+
+    if (showScheduleImportConfirm) {
+        val targetSchedule = state.schedule
+        if (targetSchedule != null && targetSchedule.entries.isNotEmpty()) {
+            val summary = remember(targetSchedule) { summarizeScheduleForImport(targetSchedule) }
+            ScheduleImportConfirmDialog(
+                summary = summary,
+                onConfirm = {
+                    showScheduleImportConfirm = false
+                    viewModel.importScheduleToLocal()
+                },
+                onDismiss = { showScheduleImportConfirm = false }
+            )
+        } else {
+            showScheduleImportConfirm = false
         }
     }
 

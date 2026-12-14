@@ -16,6 +16,7 @@ import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClient
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtSchedule
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.NjuptJwcExamClient
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.WebVpnSessionExpiredException
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.classroomFavoriteKey
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.computeExamDiff
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.computeGradeDiff
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.detectExamArrangementChanges
@@ -162,6 +163,29 @@ class ExamCenterViewModel(
         )
     }
 
+    init {
+        viewModelScope.launch {
+            appSettingsRepository.getFavoriteClassroomIds().collect { favoriteIds ->
+                val current = _syncState.value
+                val filtered = if (current.allCampusClassrooms.isNotEmpty()) {
+                    filterClassrooms(
+                        classrooms = current.allCampusClassrooms,
+                        query = current.classroomQuery,
+                        onlyBorrowable = current.classroomOnlyBorrowable,
+                        onlyFavorites = current.classroomOnlyFavorites,
+                        favoriteIds = favoriteIds
+                    )
+                } else {
+                    current.classrooms
+                }
+                _syncState.value = current.copy(
+                    favoriteClassroomIds = favoriteIds,
+                    classrooms = filtered
+                )
+            }
+        }
+    }
+
     /**
      * 切换考试列表是否只显示当前课表匹配到的课程。
      *
@@ -263,12 +287,16 @@ class ExamCenterViewModel(
             scheduleLoading = false,
             scheduleError = null,
             scheduleFetchedAt = null,
+            scheduleImporting = false,
+            scheduleImported = false,
+            scheduleImportMessage = null,
             classrooms = emptyList(),
             allCampusClassrooms = emptyList(),
             classroomsLoading = false,
             classroomsError = null,
             classroomQuery = JwglxtClassroomQuery(),
             classroomOnlyBorrowable = false,
+            classroomOnlyFavorites = false,
             classroomsFetchedAt = null,
             syncStatusMessage = null,
             savedStudentId = null,
@@ -783,7 +811,9 @@ class ExamCenterViewModel(
             val filtered = filterClassrooms(
                 classrooms = currentState.allCampusClassrooms,
                 query = normalizedQuery,
-                onlyBorrowable = currentState.classroomOnlyBorrowable
+                onlyBorrowable = currentState.classroomOnlyBorrowable,
+                onlyFavorites = currentState.classroomOnlyFavorites,
+                favoriteIds = currentState.favoriteClassroomIds
             )
             _syncState.value = currentState.copy(
                 classroomQuery = normalizedQuery,
@@ -845,7 +875,9 @@ class ExamCenterViewModel(
                 val filtered = filterClassrooms(
                     classrooms = allCampusItems,
                     query = effectiveQuery,
-                    onlyBorrowable = latestState.classroomOnlyBorrowable
+                    onlyBorrowable = latestState.classroomOnlyBorrowable,
+                    onlyFavorites = latestState.classroomOnlyFavorites,
+                    favoriteIds = latestState.favoriteClassroomIds
                 )
                 _syncState.value = latestState.copy(
                     classrooms = filtered,
@@ -895,12 +927,106 @@ class ExamCenterViewModel(
         val filtered = filterClassrooms(
             classrooms = current.allCampusClassrooms,
             query = current.classroomQuery,
-            onlyBorrowable = enabled
+            onlyBorrowable = enabled,
+            onlyFavorites = current.classroomOnlyFavorites,
+            favoriteIds = current.favoriteClassroomIds
         )
         _syncState.value = current.copy(
             classroomOnlyBorrowable = enabled,
             classrooms = filtered
         )
+    }
+
+    /**
+     * 切换空教室列表是否仅显示已收藏场地。
+     */
+    fun setClassroomOnlyFavorites(enabled: Boolean) {
+        val current = _syncState.value
+        val filtered = filterClassrooms(
+            classrooms = current.allCampusClassrooms,
+            query = current.classroomQuery,
+            onlyBorrowable = current.classroomOnlyBorrowable,
+            onlyFavorites = enabled,
+            favoriteIds = current.favoriteClassroomIds
+        )
+        _syncState.value = current.copy(
+            classroomOnlyFavorites = enabled,
+            classrooms = filtered
+        )
+    }
+
+    /**
+     * 收藏或取消收藏指定场地，持久化至本地 DataStore。
+     */
+    fun toggleClassroomFavorite(classroom: JwglxtClassroom) {
+        val key = classroomFavoriteKey(classroom)
+        if (key.isBlank()) return
+        viewModelScope.launch {
+            appSettingsRepository.toggleFavoriteClassroomId(key)
+        }
+    }
+
+    /**
+     * 将已加载的教务个人课表一键导入本地课表（按 课程名+星期+起始节次 判重与增量更新）。
+     */
+    fun importScheduleToLocal() {
+        val schedule = _syncState.value.schedule ?: return
+        if (schedule.entries.isEmpty() || _syncState.value.scheduleImporting) return
+
+        viewModelScope.launch {
+            _syncState.value = _syncState.value.copy(
+                scheduleImporting = true,
+                scheduleImportMessage = null
+            )
+            try {
+                val settings = appSettingsRepository.getAppSettings().first()
+                val tableId = settings.currentCourseTableId.ifBlank {
+                    courseTableRepository.getAllCourseTables().first().firstOrNull()?.id.orEmpty()
+                }
+                if (tableId.isBlank()) {
+                    _syncState.value = _syncState.value.copy(
+                        scheduleImporting = false,
+                        syncStatusMessage = "未找到可用的本地课表"
+                    )
+                    return@launch
+                }
+
+                val existingCourses = courseTableRepository.getCoursesWithWeeksByTableId(tableId).first()
+                val plan = withContext(Dispatchers.Default) {
+                    planJwglxtScheduleImport(
+                        entries = schedule.entries,
+                        existingCourses = existingCourses,
+                        courseTableId = tableId
+                    )
+                }
+
+                withContext(NonCancellable) {
+                    for (item in plan.toInsert) {
+                        courseTableRepository.upsertCourse(item.course, item.weeks)
+                    }
+                    for (item in plan.toUpdate) {
+                        courseTableRepository.upsertCourse(item.course, item.weeks)
+                    }
+                }
+
+                val resultMessage =
+                    "已导入 ${plan.insertedCount} 门，跳过 ${plan.skippedCount} 门，更新 ${plan.updatedCount} 门"
+                _syncState.value = _syncState.value.copy(
+                    scheduleImporting = false,
+                    scheduleImported = true,
+                    scheduleImportMessage = resultMessage,
+                    syncStatusMessage = resultMessage
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val err = extractErrorMessage(e, "导入本地课表失败，请重试")
+                _syncState.value = _syncState.value.copy(
+                    scheduleImporting = false,
+                    syncStatusMessage = err
+                )
+            }
+        }
     }
 
     /**
@@ -1705,12 +1831,17 @@ data class ExamCenterSyncUiState(
     val scheduleLoading: Boolean = false,
     val scheduleError: String? = null,
     val scheduleFetchedAt: Long? = null,
+    val scheduleImporting: Boolean = false,
+    val scheduleImported: Boolean = false,
+    val scheduleImportMessage: String? = null,
     val classrooms: List<JwglxtClassroom> = emptyList(),
     val allCampusClassrooms: List<JwglxtClassroom> = emptyList(),
     val classroomsLoading: Boolean = false,
     val classroomsError: String? = null,
     val classroomQuery: JwglxtClassroomQuery = JwglxtClassroomQuery(),
     val classroomOnlyBorrowable: Boolean = false,
+    val classroomOnlyFavorites: Boolean = false,
+    val favoriteClassroomIds: Set<String> = emptySet(),
     val classroomsFetchedAt: Long? = null,
     val syncStatusMessage: String? = null,
     val savedStudentId: String? = null,

@@ -1,9 +1,14 @@
 package com.xingheyuzhuan.shiguangschedule.data.api.exam
 
+import com.xingheyuzhuan.shiguangschedule.data.db.main.Course
+import com.xingheyuzhuan.shiguangschedule.data.db.main.CourseWeek
+import com.xingheyuzhuan.shiguangschedule.data.db.main.CourseWithWeeks
 import com.xingheyuzhuan.shiguangschedule.ui.exam.computeCurrentSectionLinePosition
 import com.xingheyuzhuan.shiguangschedule.ui.exam.countTodayWeekCourses
 import com.xingheyuzhuan.shiguangschedule.ui.exam.findNextUpcomingCourse
 import com.xingheyuzhuan.shiguangschedule.ui.exam.layoutJwglxtScheduleWeek
+import com.xingheyuzhuan.shiguangschedule.ui.exam.planJwglxtScheduleImport
+import com.xingheyuzhuan.shiguangschedule.ui.exam.summarizeScheduleForImport
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -264,5 +269,125 @@ class JwglxtScheduleTest {
         assertNotNull(midSection1)
         assertTrue(midSection1 in 0.45f..0.55f)
         assertNull(computeCurrentSectionLinePosition(nowMinutes = 23 * 60, maxSection = 12))
+    }
+
+    @Test
+    fun planJwglxtScheduleImport_handlesInsertSkipUpdateAndWeeksMapping() {
+        val existingUnchanged = CourseWithWeeks(
+            course = Course(
+                id = "c-unchanged",
+                courseTableId = "table-1",
+                name = "高等数学",
+                teacher = "张老师",
+                position = "教2-101",
+                day = 1,
+                startSection = 1,
+                endSection = 2,
+                isCustomTime = false,
+                customStartTime = null,
+                customEndTime = null,
+                colorInt = 3
+            ),
+            weeks = (1..16).map { CourseWeek("c-unchanged", it) }
+        )
+        val existingChangedRoom = CourseWithWeeks(
+            course = Course(
+                id = "c-changed",
+                courseTableId = "table-1",
+                name = "数据结构",
+                teacher = "李老师",
+                position = "教3-201",
+                day = 3,
+                startSection = 3,
+                endSection = 4,
+                isCustomTime = false,
+                customStartTime = null,
+                customEndTime = null,
+                colorInt = 5
+            ),
+            weeks = listOf(1, 3, 5, 7).map { CourseWeek("c-changed", it) }
+        )
+
+        val entries = listOf(
+            // 与本地完全一致 -> 跳过
+            JwglxtScheduleEntry(
+                courseName = "高等数学",
+                teacher = "张老师",
+                classroom = "教2-101",
+                weekday = 1,
+                startSection = 1,
+                endSection = 2,
+                weeks = (1..16).toSet(),
+                weekText = "1-16周"
+            ),
+            // 教室和周次均变化 -> 更新（保留原 ID 和 colorInt）
+            JwglxtScheduleEntry(
+                courseName = "数据结构",
+                teacher = "李老师",
+                classroom = "教4-305",
+                weekday = 3,
+                startSection = 3,
+                endSection = 4,
+                weeks = setOf(1, 3, 5, 7, 9, 11),
+                weekText = "1-11周(单)"
+            ),
+            // 新课程（分段周次）-> 新增，且第 2 个时段复用同课程颜色
+            JwglxtScheduleEntry(
+                courseName = "操作系统",
+                teacher = "王老师",
+                classroom = "基础实验楼402",
+                campus = "仙林",
+                weekday = 5,
+                startSection = 5,
+                endSection = 6,
+                weeks = (1..8).toSet() + (10..14).toSet(),
+                weekText = "1-8周,10-14周",
+                credit = "3.5"
+            ),
+            JwglxtScheduleEntry(
+                courseName = "操作系统",
+                teacher = "王老师",
+                classroom = "教1-202",
+                weekday = 2,
+                startSection = 7,
+                endSection = 8,
+                weeks = (2..16 step 2).toSet(),
+                weekText = "2-16周(双)"
+            )
+        )
+
+        val summary = summarizeScheduleForImport(JwglxtSchedule(entries = entries))
+        assertEquals(3, summary.courseCount)
+        assertEquals(4, summary.slotCount)
+
+        var seq = 0
+        val plan = planJwglxtScheduleImport(
+            entries = entries,
+            existingCourses = listOf(existingUnchanged, existingChangedRoom),
+            courseTableId = "table-1",
+            idGenerator = { "new-${++seq}" }
+        )
+
+        assertEquals(1, plan.skippedCount)
+        assertEquals(1, plan.updatedCount)
+        assertEquals(2, plan.insertedCount)
+
+        val updated = plan.toUpdate.single()
+        assertEquals("c-changed", updated.course.id)
+        assertEquals(5, updated.course.colorInt)
+        assertEquals("教4-305", updated.course.position)
+        assertEquals(listOf(1, 3, 5, 7, 9, 11), updated.weeks)
+
+        val inserted1 = plan.toInsert[0]
+        assertEquals("new-1", inserted1.course.id)
+        assertEquals("操作系统", inserted1.course.name)
+        assertEquals(5, inserted1.course.startSection)
+        assertEquals(6, inserted1.course.endSection)
+        assertEquals((1..8).toList() + (10..14).toList(), inserted1.weeks)
+        assertEquals(3.5f, inserted1.course.credit)
+
+        val inserted2 = plan.toInsert[1]
+        assertEquals(inserted1.course.colorInt, inserted2.course.colorInt)
+        assertEquals(listOf(2, 4, 6, 8, 10, 12, 14, 16), inserted2.weeks)
     }
 }

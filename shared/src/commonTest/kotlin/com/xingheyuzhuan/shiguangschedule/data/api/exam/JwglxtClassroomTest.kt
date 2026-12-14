@@ -2,6 +2,8 @@ package com.xingheyuzhuan.shiguangschedule.data.api.exam
 
 import com.xingheyuzhuan.shiguangschedule.ui.exam.aggregateClassroomBuildings
 import com.xingheyuzhuan.shiguangschedule.ui.exam.aggregateClassroomCategories
+import com.xingheyuzhuan.shiguangschedule.ui.exam.resolveClassroomNowStatus
+import com.xingheyuzhuan.shiguangschedule.ui.exam.resolveCurrentMajorPeriod
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -250,5 +252,96 @@ class JwglxtClassroomTest {
 
         assertEquals(listOf("教2", "教4"), aggregateClassroomBuildings(rooms))
         assertEquals(listOf("仙林多媒体", "软件机房"), aggregateClassroomCategories(rooms))
+    }
+
+    @Test
+    fun filterClassrooms_pinsFavoritesToTopAndFiltersOnlyFavorites() {
+        val rooms = listOf(
+            JwglxtClassroom(name = "教2-101", building = "教2", id = "A1"),
+            JwglxtClassroom(name = "教2-102", building = "教2", id = "A2"),
+            JwglxtClassroom(name = "教4-101", building = "教4", id = "A3"),
+            JwglxtClassroom(name = "教4-102", building = "教4", id = "A4")
+        )
+
+        val pinned = filterClassrooms(
+            classrooms = rooms,
+            query = JwglxtClassroomQuery(),
+            favoriteIds = setOf("A3", "A1")
+        )
+        assertEquals(listOf("A1", "A3", "A2", "A4"), pinned.map { it.id })
+
+        val onlyFav = filterClassrooms(
+            classrooms = rooms,
+            query = JwglxtClassroomQuery(),
+            onlyFavorites = true,
+            favoriteIds = setOf("A3", "A1")
+        )
+        assertEquals(listOf("A1", "A3"), onlyFav.map { it.id })
+    }
+
+    @Test
+    fun classroomNowStatus_resolvesMajorPeriodsAndPersonalCourse() {
+        assertEquals(1, resolveCurrentMajorPeriod(8 * 60)?.periodNumber)
+        assertEquals(2, resolveCurrentMajorPeriod(10 * 60 + 15)?.periodNumber)
+        assertEquals(3, resolveCurrentMajorPeriod(13 * 60 + 30)?.periodNumber)
+        assertEquals(4, resolveCurrentMajorPeriod(15 * 60 + 45)?.periodNumber)
+        assertEquals(5, resolveCurrentMajorPeriod(18 * 60 + 30)?.periodNumber)
+        assertEquals(6, resolveCurrentMajorPeriod(20 * 60 + 20)?.periodNumber)
+        assertNull(resolveCurrentMajorPeriod(12 * 60 + 30))
+        assertNull(resolveCurrentMajorPeriod(22 * 60 + 10))
+
+        val schedule = JwglxtSchedule(
+            entries = listOf(
+                JwglxtScheduleEntry(
+                    courseName = "计算机网络",
+                    classroom = "教3-201",
+                    weekday = 1,
+                    startSection = 3,
+                    endSection = 4,
+                    weeks = setOf(5),
+                    weekText = "5周"
+                )
+            )
+        )
+
+        // 有课时段
+        val busy = resolveClassroomNowStatus(
+            nowMinutes = 10 * 60 + 10,
+            todayWeekday = 1,
+            currentTeachingWeek = 5,
+            schedule = schedule
+        )
+        assertEquals("第 2 大节（3-4 节 · 10:00）", busy.periodTitle)
+        assertEquals("你正在上：计算机网络（教3-201）", busy.courseMessage)
+
+        // 没课时段
+        val free = resolveClassroomNowStatus(
+            nowMinutes = 13 * 60 + 45,
+            todayWeekday = 1,
+            currentTeachingWeek = 5,
+            schedule = schedule
+        )
+        assertEquals("第 3 大节（5-6 节 · 13:30）", free.periodTitle)
+        assertEquals("你现在没课，可以找教室自习", free.courseMessage)
+
+        // 无课表数据时只显示时间段
+        val noSchedule = resolveClassroomNowStatus(
+            nowMinutes = 13 * 60 + 45,
+            todayWeekday = 1,
+            currentTeachingWeek = 5,
+            schedule = null
+        )
+        assertEquals("第 3 大节（5-6 节 · 13:30）", noSchedule.periodTitle)
+        assertNull(noSchedule.courseMessage)
+
+        // 非上课时段
+        val offHours = resolveClassroomNowStatus(
+            nowMinutes = 12 * 60 + 20,
+            todayWeekday = 1,
+            currentTeachingWeek = 5,
+            schedule = schedule
+        )
+        assertEquals("当前非上课时段", offHours.periodTitle)
+        assertNull(offHours.courseMessage)
     }
 }
