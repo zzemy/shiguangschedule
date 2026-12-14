@@ -1,6 +1,7 @@
 package com.xingheyuzhuan.shiguangschedule.ui.exam
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -86,11 +87,13 @@ fun ExamCenterScreen(
     var classCode by remember(savedClassCode) {
         mutableStateOf(savedClassCode.ifBlank { ExamCenterViewModel.DEFAULT_NJUPT_CLASS_CODE })
     }
-    var selectedIndices by remember(state.exams) {
+    var selectedIndices by remember(state.exams, state.tableHasClassColumn) {
         mutableStateOf(
             state.exams.mapIndexedNotNull { index, item ->
                 when (item.matchState) {
-                    ExamMatchState.Matched, ExamMatchState.Unknown -> index
+                    ExamMatchState.Matched -> index
+                    // 新表无班级列时，未加载课表前不默认勾选全校考试，避免误导入
+                    ExamMatchState.Unknown -> index.takeIf { state.tableHasClassColumn }
                     ExamMatchState.Unmatched -> null
                 }
             }.toSet()
@@ -110,7 +113,9 @@ fun ExamCenterScreen(
     val matchedCount = remember(state.exams) {
         state.exams.count { it.matchState == ExamMatchState.Matched }
     }
-    val effectiveOnlyMyCourses = state.myCoursesLoaded && state.showOnlyMyCourses
+    // 新表无班级列且课表已加载时，强制只显示课表匹配的课程
+    val forceOnlyMyCourses = !state.tableHasClassColumn && state.myCoursesLoaded
+    val effectiveOnlyMyCourses = forceOnlyMyCourses || (state.myCoursesLoaded && state.showOnlyMyCourses)
     val visibleIndexedExams = remember(state.exams, effectiveOnlyMyCourses) {
         state.exams.mapIndexed { index, item -> index to item }
             .filter { (_, item) ->
@@ -198,24 +203,37 @@ fun ExamCenterScreen(
                         onRetry = { viewModel.syncExams(classCode) }
                     )
                 }
+            } else if (state.exams.isNotEmpty() && !state.tableHasClassColumn && !state.myCoursesLoaded) {
+                item(key = "empty_new_table_no_courses") {
+                    EmptyNewTableNoCoursesCard()
+                }
             } else if (state.exams.isNotEmpty()) {
                 item(key = "filter_row") {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (!state.tableHasClassColumn) {
+                            Text(
+                                text = "新表按你的课表筛选，同一课程可能有多个考场，以教务系统个人考试查询为准",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             FilterChip(
-                                selected = state.showOnlyMyCourses,
+                                selected = effectiveOnlyMyCourses,
                                 onClick = { viewModel.setShowOnlyMyCourses(true) },
                                 label = { Text("只看我的课") }
                             )
-                            FilterChip(
-                                selected = !state.showOnlyMyCourses,
-                                onClick = { viewModel.setShowOnlyMyCourses(false) },
-                                label = { Text("全部") }
-                            )
+                            if (!forceOnlyMyCourses) {
+                                FilterChip(
+                                    selected = !effectiveOnlyMyCourses,
+                                    onClick = { viewModel.setShowOnlyMyCourses(false) },
+                                    label = { Text("全部") }
+                                )
+                            }
                             Spacer(modifier = Modifier.weight(1f))
                             Text(
                                 text = "课表匹配 $matchedCount 门",
@@ -244,8 +262,13 @@ fun ExamCenterScreen(
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
+                            val emptyFilterText = if (state.tableHasClassColumn) {
+                                "当前课表中没有匹配的考试，可切换「全部」查看本班所有 ${state.exams.size} 门考试"
+                            } else {
+                                "当前课表中没有匹配的考试，请确认课表课程名称是否与教务处一致，或以教务系统个人考试查询为准"
+                            }
                             Text(
-                                text = "当前课表中没有匹配的考试，可切换「全部」查看本班所有 ${state.exams.size} 门考试",
+                                text = emptyFilterText,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(16.dp)
@@ -346,10 +369,14 @@ fun ExamCenterScreen(
                 }
             } else if (state.hasQueried) {
                 item(key = "empty_queried") {
-                    ExamSyncErrorCard(
-                        message = "未查询到该班级的考试安排",
-                        onRetry = { viewModel.syncExams(classCode) }
-                    )
+                    if (!state.tableHasClassColumn && !state.myCoursesLoaded) {
+                        EmptyNewTableNoCoursesCard()
+                    } else {
+                        ExamSyncErrorCard(
+                            message = "未查询到该班级的考试安排",
+                            onRetry = { viewModel.syncExams(classCode) }
+                        )
+                    }
                 }
             }
 
@@ -465,7 +492,7 @@ private fun ExamSyncCard(
                         }
                     }
                 },
-                supportingText = { Text("忽略大小写与空格，输入后会自动转为大写") },
+                supportingText = { Text("旧表按班级筛选；新表按你的课表筛选") },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 keyboardOptions = KeyboardOptions(
@@ -474,7 +501,7 @@ private fun ExamSyncCard(
                 ),
                 keyboardActions = KeyboardActions(
                     onSearch = {
-                        if (classCode.isNotBlank() && !isQuerying) onSync()
+                        if (!isQuerying) onSync()
                     }
                 ),
                 modifier = Modifier.fillMaxWidth()
@@ -482,7 +509,7 @@ private fun ExamSyncCard(
 
             Button(
                 onClick = onSync,
-                enabled = classCode.isNotBlank() && !isQuerying,
+                enabled = !isQuerying,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -555,6 +582,8 @@ private fun ExamSyncResultCard(
     } else {
         MaterialTheme.colorScheme.surface
     }
+    var roomsExpanded by remember(exam) { mutableStateOf(false) }
+    val hasMergedRooms = exam.note?.startsWith("全部考场：") == true
 
     OutlinedCard(
         onClick = { onToggle(!selected) },
@@ -608,13 +637,34 @@ private fun ExamSyncResultCard(
                     color = MaterialTheme.colorScheme.primary
                 )
                 exam.locationLine()?.let { locationText ->
-                    Text(
-                        text = "教室：$locationText",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        modifier = if (hasMergedRooms) {
+                            Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { roomsExpanded = !roomsExpanded }
+                                .padding(vertical = 1.dp)
+                        } else {
+                            Modifier
+                        },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "教室：$locationText",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (hasMergedRooms) {
+                            Text(
+                                text = if (roomsExpanded) "收起" else "展开",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                 }
                 exam.teacher?.takeIf { it.isNotBlank() }?.let { teacher ->
                     Text(
@@ -633,13 +683,30 @@ private fun ExamSyncResultCard(
                     )
                 }
                 exam.note?.takeIf { it.isNotBlank() }?.let { note ->
-                    Text(
-                        text = note,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    // 合并多考场时默认收起详情，点开教室行或详情行可查看去重后的全部教室
+                    val showDetail = !hasMergedRooms || roomsExpanded
+                    if (showDetail) {
+                        Text(
+                            text = note,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (hasMergedRooms) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.outline
+                            },
+                            maxLines = if (roomsExpanded) Int.MAX_VALUE else 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = if (hasMergedRooms) {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { roomsExpanded = false }
+                                    .padding(vertical = 2.dp)
+                            } else {
+                                Modifier
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -702,6 +769,34 @@ private fun ImportedExamCard(
                     modifier = Modifier.size(20.dp)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun EmptyNewTableNoCoursesCard() {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        ),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = "教务处新表不含班级信息，请先在课表里添加课程后再同步",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "当前课表为空，在「课表」页面添加你的课程后，系统将自动按课表匹配考试。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

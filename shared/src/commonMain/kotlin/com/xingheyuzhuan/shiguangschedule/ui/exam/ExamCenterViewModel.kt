@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamDiff
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamImportItem
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamMatchState
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamMatcher
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamSyncException
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.NjuptJwcExamClient
@@ -13,8 +14,10 @@ import com.xingheyuzhuan.shiguangschedule.data.repository.AppSettingsRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.CourseTableRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.ScheduleEventRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -47,6 +50,7 @@ class ExamCenterViewModel(
 
     companion object {
         const val DEFAULT_NJUPT_CLASS_CODE = "B000000"
+        private const val ALL_EXAMS_SNAPSHOT_KEY = "__ALL__"
         private const val EXAM_SOURCE_JWC = "教务处"
         private const val EXAM_CHECK_INTERVAL_MILLIS = 6L * 60L * 60L * 1000L
     }
@@ -84,9 +88,17 @@ class ExamCenterViewModel(
 
     /**
      * 切换考试列表是否只显示当前课表匹配到的课程。
+     *
+     * 新表无班级列且课表已加载时，强制保持「只看我的课」，避免渲染全校上千条无关考试。
      */
     fun setShowOnlyMyCourses(enabled: Boolean) {
-        _syncState.value = _syncState.value.copy(showOnlyMyCourses = enabled)
+        val currentState = _syncState.value
+        val effective = if (!currentState.tableHasClassColumn && currentState.myCoursesLoaded) {
+            true
+        } else {
+            enabled
+        }
+        _syncState.value = currentState.copy(showOnlyMyCourses = effective)
     }
 
     /**
@@ -94,21 +106,12 @@ class ExamCenterViewModel(
      */
     fun syncExams(classCode: String) {
         val normalizedCode = classCode.filterNot { it.isWhitespace() }.uppercase()
-        if (normalizedCode.isEmpty()) {
-            _syncState.value = _syncState.value.copy(
-                isQuerying = false,
-                hasQueried = true,
-                exams = emptyList(),
-                errorMessage = "请输入班级代码",
-                diff = null,
-                myCoursesLoaded = false
-            )
-            return
-        }
 
         syncJob?.cancel()
         syncJob = viewModelScope.launch {
-            appSettingsRepository.saveNjuptExamClassCode(normalizedCode)
+            if (normalizedCode.isNotEmpty()) {
+                appSettingsRepository.saveNjuptExamClassCode(normalizedCode)
+            }
             _syncState.value = _syncState.value.copy(
                 isQuerying = true,
                 errorMessage = null,
@@ -116,29 +119,87 @@ class ExamCenterViewModel(
             )
 
             try {
-                val exams = njuptJwcExamClient.fetchExams(normalizedCode)
-                val nowMillis = Clock.System.now().toEpochMilliseconds()
-                appSettingsRepository.saveNjuptExamLastCheckedAt(nowMillis)
+                val fetchResult = njuptJwcExamClient.fetchExamsWithMeta(normalizedCode)
+                val exams = fetchResult.exams
+                val tableHasClassColumn = fetchResult.tableHasClassColumn
 
-                if (exams.isEmpty()) {
+                // 若教务处仍是含班级列的旧表且未输入班级代码，则提示输入班级代码
+                if (tableHasClassColumn && normalizedCode.isEmpty()) {
                     _syncState.value = _syncState.value.copy(
                         isQuerying = false,
                         hasQueried = true,
                         exams = emptyList(),
-                        errorMessage = "未查询到该班级的考试安排",
+                        errorMessage = "请输入班级代码",
+                        diff = null,
+                        myCoursesLoaded = false,
+                        tableHasClassColumn = true
+                    )
+                    return@launch
+                }
+
+                val nowMillis = Clock.System.now().toEpochMilliseconds()
+                appSettingsRepository.saveNjuptExamLastCheckedAt(nowMillis)
+                val myCourses = loadMyCourses()
+                val myCoursesLoaded = myCourses.isNotEmpty()
+
+                if (exams.isEmpty()) {
+                    // 无班级列且课表为空时，交由空态引导卡片展示，不作为错误卡片显示
+                    val emptyMessage = if (!tableHasClassColumn && !myCoursesLoaded) {
+                        null
+                    } else {
+                        "未查询到该班级的考试安排"
+                    }
+                    _syncState.value = _syncState.value.copy(
+                        isQuerying = false,
+                        hasQueried = true,
+                        exams = emptyList(),
+                        errorMessage = emptyMessage,
                         source = EXAM_SOURCE_JWC,
                         lastCheckedAt = nowMillis,
                         diff = null,
                         importMessage = null,
-                        myCoursesLoaded = false
+                        myCoursesLoaded = myCoursesLoaded,
+                        tableHasClassColumn = tableHasClassColumn
                     )
                 } else {
-                    val previousSnapshot = appSettingsRepository.getNjuptExamSnapshot(normalizedCode)
-                    val diff = previousSnapshot?.let { computeExamDiff(it, exams) }
-                    appSettingsRepository.saveNjuptExamSnapshot(normalizedCode, exams)
+                    val snapshotKey = normalizedCode.ifEmpty { ALL_EXAMS_SNAPSHOT_KEY }
+                    val previousSnapshot = appSettingsRepository.getNjuptExamSnapshot(snapshotKey)
+
+                    // 无班级列且课表为空时，仅保存快照并展示空态引导，避免匹配与渲染上千行全校考试
+                    if (!tableHasClassColumn && !myCoursesLoaded) {
+                        appSettingsRepository.saveNjuptExamSnapshot(snapshotKey, exams)
+                        appSettingsRepository.saveNjuptExamSource(EXAM_SOURCE_JWC)
+                        _syncState.value = _syncState.value.copy(
+                            isQuerying = false,
+                            hasQueried = true,
+                            exams = emptyList(),
+                            errorMessage = null,
+                            source = EXAM_SOURCE_JWC,
+                            lastCheckedAt = nowMillis,
+                            diff = null,
+                            importMessage = null,
+                            myCoursesLoaded = false,
+                            tableHasClassColumn = false
+                        )
+                        return@launch
+                    }
+
+                    // 匹配、合并同时间段考场与差异对比放在 Default 调度器，避免新表上千行时阻塞主线程
+                    val matchedExams = withContext(Dispatchers.Default) {
+                        mergeSameSlot(ExamMatcher.match(exams, myCourses))
+                    }
+                    val diff = withContext(Dispatchers.Default) {
+                        computeRelevantDiff(
+                            previousSnapshot = previousSnapshot,
+                            currentExams = exams,
+                            matchedCurrentExams = matchedExams,
+                            myCourses = myCourses,
+                            tableHasClassColumn = tableHasClassColumn
+                        )
+                    }
+                    appSettingsRepository.saveNjuptExamSnapshot(snapshotKey, exams)
                     appSettingsRepository.saveNjuptExamSource(EXAM_SOURCE_JWC)
 
-                    val (matchedExams, myCoursesLoaded) = matchExamsWithCurrentCourses(exams)
                     _syncState.value = _syncState.value.copy(
                         isQuerying = false,
                         hasQueried = true,
@@ -147,8 +208,14 @@ class ExamCenterViewModel(
                         source = EXAM_SOURCE_JWC,
                         lastCheckedAt = nowMillis,
                         diff = diff,
+                        showOnlyMyCourses = if (!tableHasClassColumn && myCoursesLoaded) {
+                            true
+                        } else {
+                            _syncState.value.showOnlyMyCourses
+                        },
                         importMessage = null,
-                        myCoursesLoaded = myCoursesLoaded
+                        myCoursesLoaded = myCoursesLoaded,
+                        tableHasClassColumn = tableHasClassColumn
                     )
                 }
             } catch (e: CancellationException) {
@@ -171,7 +238,7 @@ class ExamCenterViewModel(
     /**
      * 检查考试增量更新。
      *
-     * 仅在已保存有效班级代码且距离上次检查超过 6 小时时发起真实网络请求；
+     * 仅在已同步过或已保存有效班级代码且距离上次检查超过 6 小时时发起真实网络请求；
      * 无变化或网络失败时仅静默刷新状态，不向界面报错。
      */
     fun checkUpdates() {
@@ -183,22 +250,47 @@ class ExamCenterViewModel(
                 .filterNot { it.isWhitespace() }
                 .uppercase()
             val lastCheckedAt = appSettingsRepository.getNjuptExamLastCheckedAt().first()
-            val cachedSnapshot = if (savedCode.isNotEmpty() && savedCode != DEFAULT_NJUPT_CLASS_CODE) {
-                appSettingsRepository.getNjuptExamSnapshot(savedCode)
+            val hasSyncedBefore = lastCheckedAt > 0L ||
+                (savedCode.isNotEmpty() && savedCode != DEFAULT_NJUPT_CLASS_CODE)
+            val snapshotKey = savedCode.ifEmpty { ALL_EXAMS_SNAPSHOT_KEY }
+            val cachedSnapshot = if (hasSyncedBefore) {
+                appSettingsRepository.getNjuptExamSnapshot(snapshotKey)
             } else {
                 null
             }
-            val matchedCached = cachedSnapshot?.let { matchExamsWithCurrentCourses(it) }
+            val myCourses = loadMyCourses()
+            val myCoursesLoaded = myCourses.isNotEmpty()
+            val cachedHasClassColumn = cachedSnapshot?.any { it.classCodes.isNotEmpty() }
+                ?: _syncState.value.tableHasClassColumn
+            val matchedCached = when {
+                cachedSnapshot == null -> null
+                // 无班级列且课表为空时不向列表输出上千条未匹配数据
+                !cachedHasClassColumn && !myCoursesLoaded -> emptyList()
+                else -> withContext(Dispatchers.Default) {
+                    mergeSameSlot(ExamMatcher.match(cachedSnapshot, myCourses))
+                }
+            }
+            val effectiveCachedCoursesLoaded = if (cachedSnapshot != null) {
+                myCoursesLoaded
+            } else {
+                _syncState.value.myCoursesLoaded
+            }
 
             _syncState.value = _syncState.value.copy(
                 source = EXAM_SOURCE_JWC,
                 lastCheckedAt = lastCheckedAt.takeIf { it > 0L },
-                exams = matchedCached?.first ?: _syncState.value.exams,
+                exams = matchedCached ?: _syncState.value.exams,
                 hasQueried = cachedSnapshot != null || _syncState.value.hasQueried,
-                myCoursesLoaded = matchedCached?.second ?: _syncState.value.myCoursesLoaded
+                showOnlyMyCourses = if (!cachedHasClassColumn && effectiveCachedCoursesLoaded) {
+                    true
+                } else {
+                    _syncState.value.showOnlyMyCourses
+                },
+                myCoursesLoaded = effectiveCachedCoursesLoaded,
+                tableHasClassColumn = cachedHasClassColumn
             )
 
-            if (savedCode.isEmpty() || savedCode == DEFAULT_NJUPT_CLASS_CODE) return@launch
+            if (!hasSyncedBefore) return@launch
 
             val nowMillis = Clock.System.now().toEpochMilliseconds()
             if (lastCheckedAt > 0L && nowMillis - lastCheckedAt <= EXAM_CHECK_INTERVAL_MILLIS) {
@@ -206,19 +298,52 @@ class ExamCenterViewModel(
             }
 
             try {
-                val exams = njuptJwcExamClient.fetchExams(savedCode)
+                val fetchResult = njuptJwcExamClient.fetchExamsWithMeta(savedCode)
+                val exams = fetchResult.exams
+                val tableHasClassColumn = fetchResult.tableHasClassColumn
+                if (tableHasClassColumn && savedCode.isEmpty()) return@launch
+
                 appSettingsRepository.saveNjuptExamLastCheckedAt(nowMillis)
 
                 if (exams.isEmpty()) {
                     _syncState.value = _syncState.value.copy(
                         source = EXAM_SOURCE_JWC,
-                        lastCheckedAt = nowMillis
+                        lastCheckedAt = nowMillis,
+                        tableHasClassColumn = tableHasClassColumn
                     )
                 } else {
-                    val diff = cachedSnapshot?.let { computeExamDiff(it, exams) }
-                    appSettingsRepository.saveNjuptExamSnapshot(savedCode, exams)
+                    val latestCourses = loadMyCourses()
+                    val latestCoursesLoaded = latestCourses.isNotEmpty()
+                    if (!tableHasClassColumn && !latestCoursesLoaded) {
+                        appSettingsRepository.saveNjuptExamSnapshot(snapshotKey, exams)
+                        appSettingsRepository.saveNjuptExamSource(EXAM_SOURCE_JWC)
+                        _syncState.value = _syncState.value.copy(
+                            hasQueried = true,
+                            exams = emptyList(),
+                            errorMessage = null,
+                            source = EXAM_SOURCE_JWC,
+                            lastCheckedAt = nowMillis,
+                            diff = null,
+                            myCoursesLoaded = false,
+                            tableHasClassColumn = false
+                        )
+                        return@launch
+                    }
+
+                    val matchedExams = withContext(Dispatchers.Default) {
+                        mergeSameSlot(ExamMatcher.match(exams, latestCourses))
+                    }
+                    val diff = withContext(Dispatchers.Default) {
+                        computeRelevantDiff(
+                            previousSnapshot = cachedSnapshot,
+                            currentExams = exams,
+                            matchedCurrentExams = matchedExams,
+                            myCourses = latestCourses,
+                            tableHasClassColumn = tableHasClassColumn
+                        )
+                    }
+                    appSettingsRepository.saveNjuptExamSnapshot(snapshotKey, exams)
                     appSettingsRepository.saveNjuptExamSource(EXAM_SOURCE_JWC)
-                    val (matchedExams, myCoursesLoaded) = matchExamsWithCurrentCourses(exams)
 
                     _syncState.value = _syncState.value.copy(
                         hasQueried = true,
@@ -227,7 +352,13 @@ class ExamCenterViewModel(
                         source = EXAM_SOURCE_JWC,
                         lastCheckedAt = nowMillis,
                         diff = diff,
-                        myCoursesLoaded = myCoursesLoaded
+                        showOnlyMyCourses = if (!tableHasClassColumn && latestCoursesLoaded) {
+                            true
+                        } else {
+                            _syncState.value.showOnlyMyCourses
+                        },
+                        myCoursesLoaded = latestCoursesLoaded,
+                        tableHasClassColumn = tableHasClassColumn
                     )
                 }
             } catch (e: CancellationException) {
@@ -339,22 +470,37 @@ class ExamCenterViewModel(
     }
 
     /**
-     * 读取当前课表课程并与考试列表进行匹配，同时返回匹配的考试列表与是否已加载到课表课程。
+     * 读取当前课表的精简课程列表。
      */
-    private suspend fun matchExamsWithCurrentCourses(
-        exams: List<ExamImportItem>
-    ): Pair<List<ExamImportItem>, Boolean> {
-        if (exams.isEmpty()) return emptyList<ExamImportItem>() to false
+    private suspend fun loadMyCourses(): List<ExamMatcher.MyCourse> {
         val tableId = appSettingsRepository.getAppSettings().first().currentCourseTableId
-        val myCourses = if (tableId.isNotBlank()) {
-            courseTableRepository.getCoursesWithWeeksByTableId(tableId)
-                .first()
-                .map { ExamMatcher.MyCourse(name = it.course.name, teacher = it.course.teacher) }
-                .distinct()
-        } else {
-            emptyList()
+        if (tableId.isBlank()) return emptyList()
+        return courseTableRepository.getCoursesWithWeeksByTableId(tableId)
+            .first()
+            .map { ExamMatcher.MyCourse(name = it.course.name, teacher = it.course.teacher) }
+            .distinct()
+    }
+
+    /**
+     * 计算增量变更：新表无班级列时仅对用户课表匹配并合并后的考试做 diff，避免上千行全校变更造成误报和性能开销。
+     */
+    private fun computeRelevantDiff(
+        previousSnapshot: List<ExamImportItem>?,
+        currentExams: List<ExamImportItem>,
+        matchedCurrentExams: List<ExamImportItem>,
+        myCourses: List<ExamMatcher.MyCourse>,
+        tableHasClassColumn: Boolean
+    ): ExamDiff? {
+        val prev = previousSnapshot ?: return null
+        if (tableHasClassColumn) {
+            return computeExamDiff(prev, currentExams)
         }
-        return ExamMatcher.match(exams, myCourses) to myCourses.isNotEmpty()
+        if (myCourses.isEmpty()) return null
+        val previousMatched = mergeSameSlot(ExamMatcher.match(prev, myCourses))
+            .filter { it.matchState == ExamMatchState.Matched }
+        val currentMatched = matchedCurrentExams
+            .filter { it.matchState == ExamMatchState.Matched }
+        return computeExamDiff(previousMatched, currentMatched)
     }
 
     private data class ExamDedupKey(
@@ -362,6 +508,110 @@ class ExamCenterViewModel(
         val date: String,
         val startTime: String
     )
+}
+
+private data class ExamSlotKey(
+    val courseName: String,
+    val date: String,
+    val startTime: String
+)
+
+/**
+ * 按「课程名 + 日期 + 开始时间」合并同一考试场次的多条考场记录。
+ *
+ * - location 保留首条教室，若存在多个不同考场则追加「 等 N 个考场」；
+ * - note 汇总去重后的全部教室，以「、」连接；
+ * - students 取首条，classCodes 取并集，保留 matchState；
+ * - 维持按日期、开始时间、课程名的既有排序规则。
+ */
+internal fun mergeSameSlot(exams: List<ExamImportItem>): List<ExamImportItem> {
+    if (exams.isEmpty()) return emptyList()
+
+    return exams
+        .groupBy { item ->
+            ExamSlotKey(
+                courseName = item.courseName.trim(),
+                date = item.date.trim(),
+                startTime = item.startTime?.trim().orEmpty()
+            )
+        }
+        .values
+        .map { group ->
+            val first = group.first()
+            if (group.size == 1) {
+                first
+            } else {
+                val distinctCampuses = group
+                    .mapNotNull { it.campus?.trim()?.takeIf(String::isNotEmpty) }
+                    .distinct()
+                // 若同一课程跨多个校区，汇总考场时附带校区前缀以免混淆
+                val includeCampusInSummary = distinctCampuses.size > 1
+                val distinctRoomDetails = group
+                    .mapNotNull { item ->
+                        val room = item.location?.trim()?.takeIf(String::isNotEmpty)
+                        if (includeCampusInSummary) {
+                            listOfNotNull(
+                                item.campus?.trim()?.takeIf(String::isNotEmpty),
+                                room
+                            ).joinToString(" ").takeIf(String::isNotEmpty)
+                        } else {
+                            room
+                        }
+                    }
+                    .distinct()
+
+                val firstLocation = group
+                    .firstNotNullOfOrNull { it.location?.trim()?.takeIf(String::isNotEmpty) }
+                val mergedLocation = when {
+                    distinctRoomDetails.size > 1 && firstLocation != null ->
+                        "$firstLocation 等 ${distinctRoomDetails.size} 个考场"
+                    firstLocation != null -> firstLocation
+                    distinctRoomDetails.size > 1 ->
+                        "${distinctRoomDetails.first()} 等 ${distinctRoomDetails.size} 个考场"
+                    else -> null
+                }
+
+                val existingNotes = group
+                    .mapNotNull { it.note?.trim()?.takeIf(String::isNotEmpty) }
+                    .distinct()
+                val roomsSummary = if (distinctRoomDetails.size > 1) {
+                    "全部考场：${distinctRoomDetails.joinToString("、")}"
+                } else {
+                    null
+                }
+                val mergedNote = listOfNotNull(roomsSummary)
+                    .plus(existingNotes)
+                    .joinToString(" · ")
+                    .ifBlank { null }
+
+                val mergedClassCodes = group
+                    .flatMap { it.classCodes }
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+
+                val mergedMatchState = when {
+                    group.any { it.matchState == ExamMatchState.Matched } -> ExamMatchState.Matched
+                    group.any { it.matchState == ExamMatchState.Unmatched } -> ExamMatchState.Unmatched
+                    else -> first.matchState
+                }
+
+                first.copy(
+                    location = mergedLocation,
+                    teacher = first.teacher?.trim()?.takeIf(String::isNotEmpty)
+                        ?: group.firstNotNullOfOrNull { it.teacher?.trim()?.takeIf(String::isNotEmpty) },
+                    note = mergedNote,
+                    students = first.students,
+                    classCodes = mergedClassCodes,
+                    matchState = mergedMatchState
+                )
+            }
+        }
+        .sortedWith(
+            compareBy<ExamImportItem> { it.date }
+                .thenBy { it.startTime ?: "99:99" }
+                .thenBy { it.courseName }
+        )
 }
 
 /**
@@ -377,5 +627,6 @@ data class ExamCenterSyncUiState(
     val diff: ExamDiff? = null,
     val showOnlyMyCourses: Boolean = true,
     val importMessage: String? = null,
-    val myCoursesLoaded: Boolean = false
+    val myCoursesLoaded: Boolean = false,
+    val tableHasClassColumn: Boolean = true
 )

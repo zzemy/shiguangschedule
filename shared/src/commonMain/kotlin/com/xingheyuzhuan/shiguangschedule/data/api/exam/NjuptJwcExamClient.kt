@@ -19,12 +19,28 @@ import org.koin.core.annotation.Single
  * 南邮教务处直连考试安排同步客户端。
  *
  * 直接抓取教务处通知公告页中的最新《考试安排表》文章及其 `.xlsx` 附件，
- * 在本地解压解析后按班级代码过滤，作为唯一在线数据源。
+ * 在本地解压解析后按班级代码过滤（若附件不含班级列则保留全表交由课表匹配），作为唯一在线数据源。
  */
 @Single
 class NjuptJwcExamClient(
     private val httpClient: HttpClient = defaultHttpClient
 ) {
+
+    /**
+     * 教务处考试查询结果。
+     *
+     * @property exams 解析并去重排序后的考试列表
+     * @property tableHasClassColumn 本次同步的所有附件中是否至少有一张包含班级列
+     */
+    data class ExamFetchResult(
+        val exams: List<ExamImportItem>,
+        val tableHasClassColumn: Boolean
+    )
+
+    private data class ParsedTableResult(
+        val items: List<ExamImportItem>,
+        val hasClassColumn: Boolean
+    )
 
     companion object {
         private const val HOST = "https://jwc.njupt.edu.cn"
@@ -56,12 +72,22 @@ class NjuptJwcExamClient(
     /**
      * 按班级代码直连教务处查询考试安排。
      *
-     * @param classCode 班级代码（如 B241505），匹配时忽略大小写与空白字符。
-     * @throws ExamSyncException 参数为空、网络异常或页面/附件结构异常时抛出。
+     * 当表格包含班级列且 [classCode] 非空时按班级过滤；当表格不含班级列或 [classCode] 为空时返回全表去重结果。
+     *
+     * @param classCode 班级代码（如 B241505），匹配时忽略大小写与空白字符；允许为空。
+     * @throws ExamSyncException 网络异常或页面/附件结构异常时抛出。
      */
-    suspend fun fetchExams(classCode: String): List<ExamImportItem> = withContext(Dispatchers.IO) {
+    suspend fun fetchExams(classCode: String = ""): List<ExamImportItem> =
+        fetchExamsWithMeta(classCode).exams
+
+    /**
+     * 直连教务处查询考试安排，并返回表格是否包含班级列的元信息。
+     *
+     * @param classCode 班级代码（如 B241505），匹配时忽略大小写与空白字符；允许为空。
+     * @throws ExamSyncException 网络异常或页面/附件结构异常时抛出。
+     */
+    suspend fun fetchExamsWithMeta(classCode: String = ""): ExamFetchResult = withContext(Dispatchers.IO) {
         val normalizedCode = normalizeCode(classCode)
-        if (normalizedCode.isEmpty()) throw ExamSyncException("请输入班级代码")
 
         try {
             val listHtml = fetchText(LIST_URL)
@@ -75,7 +101,8 @@ class NjuptJwcExamClient(
                 throw ExamSyncException("教务处考试通知页面中未找到 Excel 附件")
             }
 
-            val parsedItems = mutableListOf<ExamImportItem>()
+            val parsedItems = ArrayList<ExamImportItem>()
+            var anyTableHasClassColumn = false
             for (xlsxUrl in xlsxUrls) {
                 val bytes = fetchBytes(xlsxUrl)
                 val entries = XlsxArchive.readEntries(
@@ -83,16 +110,26 @@ class NjuptJwcExamClient(
                     names = listOf(JwcExamParser.ENTRY_SHARED_STRINGS, JwcExamParser.ENTRY_SHEET1)
                 )
                 val table = JwcExamParser.parse(entries)
-                parsedItems += parseTableForClass(table, normalizedCode)
+                val tableResult = parseTableWithMeta(table, normalizedCode)
+                if (tableResult.hasClassColumn) {
+                    anyTableHasClassColumn = true
+                }
+                parsedItems += tableResult.items
             }
 
-            parsedItems
+            // LinkedHashSet 去重（O(N)）后按日期、开始时间、课程名排序，兼容上千行全校表
+            val sortedItems = parsedItems
                 .distinct()
                 .sortedWith(
                     compareBy<ExamImportItem> { it.date }
                         .thenBy { it.startTime ?: "99:99" }
                         .thenBy { it.courseName }
                 )
+
+            ExamFetchResult(
+                exams = sortedItems,
+                tableHasClassColumn = anyTableHasClassColumn
+            )
         } catch (e: TimeoutCancellationException) {
             throw ExamSyncException(classifyFetchError(e), e)
         } catch (e: CancellationException) {
@@ -216,22 +253,26 @@ class NjuptJwcExamClient(
     }
 
     /**
-     * 按表头映射提取指定班级的考试条目。
+     * 按表头映射提取考试条目；若表格含班级列且 [normalizedClassCode] 非空则按班级过滤，
+     * 若表格不含班级列或 [normalizedClassCode] 为空则不过滤并返回该表全部有效行。
      *
-     * 教务处各表表头不统一：班级列可能是「班级名称」或「教学班组成」，
+     * 教务处各表表头不统一：班级列可能是「班级名称」或「教学班组成」（新格式中可能不存在），
      * 教室列可能是「教室名称」或「考试教室」，这里都做兼容。
      */
     internal fun parseTableForClass(
         rows: List<List<String>>,
         normalizedClassCode: String
-    ): List<ExamImportItem> {
+    ): List<ExamImportItem> = parseTableWithMeta(rows, normalizedClassCode).items
+
+    private fun parseTableWithMeta(
+        rows: List<List<String>>,
+        normalizedClassCode: String
+    ): ParsedTableResult {
         val headerIndex = rows.indexOfFirst { row ->
             val headers = row.map(::normalizeHeader).toSet()
-            "课程名称" in headers &&
-                ("班级名称" in headers || "教学班组成" in headers) &&
-                "考试时间" in headers
+            "课程名称" in headers && "考试时间" in headers
         }
-        if (headerIndex < 0) return emptyList()
+        if (headerIndex < 0) return ParsedTableResult(emptyList(), hasClassColumn = false)
 
         val headerRow = rows[headerIndex]
         val colMap = mutableMapOf<String, Int>()
@@ -244,13 +285,14 @@ class NjuptJwcExamClient(
 
         val campusCol = colMap["校区"]
         val courseCodeCol = colMap["课程代码"]
-        val courseCol = colMap["课程名称"] ?: return emptyList()
+        val courseCol = colMap["课程名称"] ?: return ParsedTableResult(emptyList(), hasClassColumn = false)
         val collegeCol = colMap["开课学院"]
-        val classCol = colMap["班级名称"] ?: colMap["教学班组成"] ?: return emptyList()
+        val classCol = colMap["班级名称"] ?: colMap["教学班组成"]
+        val hasClassColumn = classCol != null
         val studentsCol = colMap["人数"]
         val studentCollegesCol = colMap["学生学院"] ?: colMap["学生所在学院"]
         val teacherCol = colMap["任课教师"]
-        val timeCol = colMap["考试时间"] ?: return emptyList()
+        val timeCol = colMap["考试时间"] ?: return ParsedTableResult(emptyList(), hasClassColumn = hasClassColumn)
         val locationCol = colMap["考试教室"] ?: colMap["教室名称"]
         val sourceKind = when {
             "教学班组成" in colMap -> "teaching"
@@ -258,15 +300,28 @@ class NjuptJwcExamClient(
             else -> "college"
         }
 
-        val results = mutableListOf<ExamImportItem>()
+        val shouldFilterByClass = classCol != null && normalizedClassCode.isNotEmpty()
+        val initialCapacity = if (shouldFilterByClass) {
+            16
+        } else {
+            (rows.size - headerIndex - 1).coerceAtLeast(0)
+        }
+        val results = ArrayList<ExamImportItem>(initialCapacity)
+
         for (rowIdx in (headerIndex + 1) until rows.size) {
             val row = rows[rowIdx]
-            val classRaw = row.getOrNull(classCol).orEmpty()
-            val classTokens = classRaw.split(',', '，', '、')
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-            val classMatched = classTokens.any { token -> matchesClassCode(token, normalizedClassCode) }
-            if (!classMatched) continue
+            val classTokens = if (classCol != null) {
+                val classRaw = row.getOrNull(classCol).orEmpty()
+                classRaw.split(',', '，', '、')
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+            } else {
+                emptyList()
+            }
+            if (shouldFilterByClass) {
+                val classMatched = classTokens.any { token -> matchesClassCode(token, normalizedClassCode) }
+                if (!classMatched) continue
+            }
 
             val courseName = row.getOrNull(courseCol)?.trim().orEmpty()
             if (courseName.isEmpty()) continue
@@ -287,11 +342,12 @@ class NjuptJwcExamClient(
                     students = studentsCol?.let { row.getOrNull(it)?.trim()?.toIntOrNull() },
                     studentColleges = studentCollegesCol?.let { row.getOrNull(it)?.trim()?.takeIf(String::isNotEmpty) },
                     classCodes = classTokens,
-                    sourceKind = sourceKind
+                    sourceKind = sourceKind,
+                    matchState = ExamMatchState.Unknown
                 )
             )
         }
-        return results
+        return ParsedTableResult(items = results, hasClassColumn = hasClassColumn)
     }
 
     private fun resolveUrl(baseUrl: String, href: String): String {
