@@ -39,5 +39,6 @@ data class ExamImportItem(
     val studentColleges: String? = null,
     val classCodes: List<String> = emptyList(),
     val sourceKind: String? = null,
-    val matchState: ExamMatchState = ExamMatchState.Unknown
+    val matchState: ExamMatchState = ExamMatchState.Unknown,
+    val seat: String? = null
 )

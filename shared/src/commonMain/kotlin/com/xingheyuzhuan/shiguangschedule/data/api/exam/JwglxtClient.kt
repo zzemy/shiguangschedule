@@ -2,6 +2,7 @@ package com.xingheyuzhuan.shiguangschedule.data.api.exam
 
 import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSession
 import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSessionRepository
+import com.xingheyuzhuan.shiguangschedule.data.repository.WebVpnSession
 import io.ktor.client.HttpClient
 import io.ktor.client.network.sockets.ConnectTimeoutException
 import io.ktor.client.network.sockets.SocketTimeoutException
@@ -28,6 +29,7 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -47,13 +49,21 @@ class JwglxtClient(
     private val sessionRepository: JwglxtSessionRepository?,
     private val httpClient: HttpClient = defaultHttpClient
 ) {
+    @Volatile
+    private var defaultWebVpnSession: WebVpnSession? = null
+
     /**
-     * 仅用于无会话持久化依赖的单元测试构造。
+     * 仅用于无会话持久化依赖的单元测试构造（支持可选注入 [WebVpnSession]）。
      */
-    internal constructor(httpClient: HttpClient = defaultHttpClient) : this(
+    internal constructor(
+        httpClient: HttpClient = defaultHttpClient,
+        webVpnSession: WebVpnSession? = null
+    ) : this(
         sessionRepository = null,
         httpClient = httpClient
-    )
+    ) {
+        this.defaultWebVpnSession = webVpnSession
+    }
     /**
      * 解析后的考试时间结构。
      */
@@ -79,16 +89,25 @@ class JwglxtClient(
 
     companion object {
         private const val BASE_URL = "http://jwglxt.njupt.edu.cn"
+        private const val WEBVPN_ORIGIN = "https://vpn.njupt.edu.cn:8443"
         private const val LOGIN_URL = "$BASE_URL/xtgl/login_slogin.html"
         private const val PUBLIC_KEY_URL = "$BASE_URL/xtgl/login_getPublicKey.html"
-        private const val EXAM_QUERY_URL = "$BASE_URL/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105"
-        private const val EXAM_REFERER_URL = "$BASE_URL/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105&layout=default"
-        private const val GRADE_QUERY_URL = "$BASE_URL/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005"
-        private const val GRADE_REFERER_URL = "$BASE_URL/cjcx/cjcx_cxDgXscj.html?gnmkdm=N305005&layout=default"
-        private const val SCHEDULE_QUERY_URL = "$BASE_URL/kbcx/xskbcx_cxXsgrkb.html?doType=query&gnmkdm=N2151"
-        private const val SCHEDULE_REFERER_URL = "$BASE_URL/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default"
-        private const val CLASSROOM_QUERY_URL = "$BASE_URL/cdjy/cdjy_cxKxcdlb.html?doType=query&gnmkdm=N2155"
-        private const val CLASSROOM_REFERER_URL = "$BASE_URL/cdjy/cdjy_cxKxcdlb.html?gnmkdm=N2155&layout=default"
+        private const val EXAM_PATH = "/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105"
+        private const val EXAM_REFERER_PATH = "/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105&layout=default"
+        private const val GRADE_PATH = "/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005"
+        private const val GRADE_REFERER_PATH = "/cjcx/cjcx_cxDgXscj.html?gnmkdm=N305005&layout=default"
+        private const val SCHEDULE_PATH = "/kbcx/xskbcx_cxXsgrkb.html?doType=query&gnmkdm=N2151"
+        private const val SCHEDULE_REFERER_PATH = "/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default"
+        private const val CLASSROOM_PATH = "/cdjy/cdjy_cxKxcdlb.html?doType=query&gnmkdm=N2155"
+        private const val CLASSROOM_REFERER_PATH = "/cdjy/cdjy_cxKxcdlb.html?gnmkdm=N2155&layout=default"
+        private const val EXAM_QUERY_URL = "$BASE_URL$EXAM_PATH"
+        private const val EXAM_REFERER_URL = "$BASE_URL$EXAM_REFERER_PATH"
+        private const val GRADE_QUERY_URL = "$BASE_URL$GRADE_PATH"
+        private const val GRADE_REFERER_URL = "$BASE_URL$GRADE_REFERER_PATH"
+        private const val SCHEDULE_QUERY_URL = "$BASE_URL$SCHEDULE_PATH"
+        private const val SCHEDULE_REFERER_URL = "$BASE_URL$SCHEDULE_REFERER_PATH"
+        private const val CLASSROOM_QUERY_URL = "$BASE_URL$CLASSROOM_PATH"
+        private const val CLASSROOM_REFERER_URL = "$BASE_URL$CLASSROOM_REFERER_PATH"
         private const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         private const val SESSION_MAX_AGE_MILLIS = 12L * 60L * 60L * 1000L
@@ -281,6 +300,25 @@ class JwglxtClient(
         }
 
         /**
+         * 拼接 WebVPN 代理模式下的完整请求地址。
+         *
+         * 例如 `baseUrl = "/https/webvpn85b2..."`、`relativePath = "/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005"`
+         * 会拼接为 `"https://vpn.njupt.edu.cn:8443/https/webvpn85b2.../cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005"`。
+         */
+        internal fun buildWebVpnUrl(baseUrl: String, relativePath: String): String {
+            val trimmedBase = baseUrl.trim().trimEnd('/')
+            val normalizedPath = if (relativePath.startsWith("/")) relativePath else "/$relativePath"
+            return if (trimmedBase.startsWith("http://", ignoreCase = true) ||
+                trimmedBase.startsWith("https://", ignoreCase = true)
+            ) {
+                "$trimmedBase$normalizedPath"
+            } else {
+                val prefixedBase = if (trimmedBase.startsWith("/")) trimmedBase else "/$trimmedBase"
+                "$WEBVPN_ORIGIN$prefixedBase$normalizedPath"
+            }
+        }
+
+        /**
          * 解析 HTTP Cookie 请求头字符串为键值对映射（不写入任何日志）。
          */
         internal fun parseCookieHeader(rawCookieHeader: String): Map<String, String> {
@@ -327,6 +365,14 @@ class JwglxtClient(
         }
 
     /**
+     * 判断当前是否持有校园网直连会话。
+     */
+    fun hasDirectSession(): Boolean =
+        loggedIn &&
+            sessionSource == JwglxtSession.SOURCE_DIRECT &&
+            cookieStore.keys.any { it.equals("JSESSIONID", ignoreCase = true) }
+
+    /**
      * 返回当前会话来源（`direct` 或 `webvpn`）。
      */
     fun getSessionSource(): String = sessionSource
@@ -356,6 +402,15 @@ class JwglxtClient(
                 ?.value
                 .orEmpty()
             val now = Clock.System.now().toEpochMilliseconds()
+            val basePrefix = com.xingheyuzhuan.shiguangschedule.ui.jwglxt.extractWebVpnBasePath(normalizedBaseUrl)
+                ?: normalizedBaseUrl
+            savePersistedWebVpnSessionSafely(
+                WebVpnSession(
+                    baseUrl = basePrefix,
+                    cookie = rawCookies.trim(),
+                    savedAt = now
+                )
+            )
             savePersistedSessionSafely(
                 JwglxtSession(
                     jsessionId = jsessionId,
@@ -377,13 +432,14 @@ class JwglxtClient(
         sessionMutex.withLock {
             clearSessionLocked()
             sessionRepository?.clear()
+            sessionRepository?.clearWebVpnSession()
         }
     }
 
     /**
      * 从本地持久化存储恢复教务系统会话到内存。
      *
-     * 若会话不存在、解密失败或保存时间超过 12 小时，则清除持久化会话并返回 false。
+     * 若直连会话不存在、解密失败或超过 12 小时，会尝试恢复 8 小时有效期内的独立 WebVPN 会话。
      */
     suspend fun restoreSession(): Boolean = withContext(Dispatchers.IO) {
         sessionMutex.withLock {
@@ -391,38 +447,53 @@ class JwglxtClient(
                 return@withLock true
             }
             val repo = sessionRepository ?: return@withLock false
-            val session = repo.load() ?: return@withLock false
             val now = Clock.System.now().toEpochMilliseconds()
-            if (now - session.savedAt > SESSION_MAX_AGE_MILLIS) {
-                repo.clear()
-                clearSessionLocked()
+            val session = repo.load()
+            if (session != null) {
+                val maxAge = if (session.source == JwglxtSession.SOURCE_WEBVPN) {
+                    WebVpnSession.MAX_AGE_MILLIS
+                } else {
+                    SESSION_MAX_AGE_MILLIS
+                }
+                if (now - session.savedAt > maxAge) {
+                    repo.clear()
+                    clearSessionLocked()
+                } else if (session.source == JwglxtSession.SOURCE_WEBVPN) {
+                    val parsedCookies = parseCookieHeader(session.webVpnCookies.orEmpty())
+                    val baseUrl = session.webVpnBaseUrl?.trim()?.trimEnd('/')
+                    if (parsedCookies.isEmpty() || baseUrl.isNullOrBlank()) {
+                        repo.clear()
+                        clearSessionLocked()
+                    } else {
+                        cookieStore = parsedCookies
+                        sessionSource = JwglxtSession.SOURCE_WEBVPN
+                        webVpnBaseUrl = baseUrl
+                        loggedIn = true
+                        return@withLock true
+                    }
+                } else if (session.jsessionId.isBlank()) {
+                    repo.clear()
+                    clearSessionLocked()
+                } else {
+                    cookieStore = mapOf("JSESSIONID" to session.jsessionId)
+                    sessionSource = JwglxtSession.SOURCE_DIRECT
+                    webVpnBaseUrl = null
+                    loggedIn = true
+                    return@withLock true
+                }
+            }
+
+            val validVpn = repo.loadValidWebVpnSession(now) ?: return@withLock false
+            val parsedCookies = parseCookieHeader(validVpn.cookie)
+            if (parsedCookies.isEmpty()) {
+                repo.clearWebVpnSession()
                 return@withLock false
             }
-            if (session.source == JwglxtSession.SOURCE_WEBVPN) {
-                val parsedCookies = parseCookieHeader(session.webVpnCookies.orEmpty())
-                val baseUrl = session.webVpnBaseUrl?.trim()?.trimEnd('/')
-                if (parsedCookies.isEmpty() || baseUrl.isNullOrBlank()) {
-                    repo.clear()
-                    clearSessionLocked()
-                    return@withLock false
-                }
-                cookieStore = parsedCookies
-                sessionSource = JwglxtSession.SOURCE_WEBVPN
-                webVpnBaseUrl = baseUrl
-                loggedIn = true
-                true
-            } else {
-                if (session.jsessionId.isBlank()) {
-                    repo.clear()
-                    clearSessionLocked()
-                    return@withLock false
-                }
-                cookieStore = mapOf("JSESSIONID" to session.jsessionId)
-                sessionSource = JwglxtSession.SOURCE_DIRECT
-                webVpnBaseUrl = null
-                loggedIn = true
-                true
-            }
+            cookieStore = parsedCookies
+            sessionSource = JwglxtSession.SOURCE_WEBVPN
+            webVpnBaseUrl = buildWebVpnUrl(validVpn.baseUrl, "").trimEnd('/')
+            loggedIn = true
+            true
         }
     }
 
@@ -545,15 +616,20 @@ class JwglxtClient(
     /**
      * 查询当前学期的个人考试安排（含考场与座位号）。
      *
+     * @param webVpnSession 可选的 WebVPN 会话；传入时将通过 WebVPN 代理模式发起请求并附带 Cookie
+     * @throws WebVpnSessionExpiredException WebVPN 会话失效（901 / 跳登录页 / 非 JSON）时抛出
      * @throws ExamSyncException 未登录、会话失效、网络失败或数据解析异常时抛出
      */
-    suspend fun fetchPersonalExams(): List<ExamImportItem> = withContext(Dispatchers.IO) {
-        if (!isLoggedIn()) {
+    suspend fun fetchPersonalExams(
+        webVpnSession: WebVpnSession? = defaultWebVpnSession
+    ): List<ExamImportItem> = withContext(Dispatchers.IO) {
+        val activeVpnSession = webVpnSession?.takeIf { it.baseUrl.isNotBlank() && it.cookie.isNotBlank() }
+        if (activeVpnSession == null && !isLoggedIn()) {
             throw ExamSyncException("请先登录教务系统")
         }
 
         sessionMutex.withLock {
-            if (!isLoggedIn()) {
+            if (activeVpnSession == null && !isLoggedIn()) {
                 throw ExamSyncException("请先登录教务系统")
             }
 
@@ -561,12 +637,14 @@ class JwglxtClient(
                 val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
                 val (xnm, xqm) = calculateSemesterParams(today.year, today.month.number)
                 val timestamp = Clock.System.now().toEpochMilliseconds().toString()
+                val queryUrl = resolveQueryUrl(EXAM_PATH, EXAM_QUERY_URL, activeVpnSession)
+                val refererUrl = resolveQueryUrl(EXAM_REFERER_PATH, EXAM_REFERER_URL, activeVpnSession)
 
-                val response = httpClient.post(currentExamQueryUrl()) {
+                val response = httpClient.post(queryUrl) {
                     header(HttpHeaders.UserAgent, USER_AGENT)
                     header("X-Requested-With", "XMLHttpRequest")
-                    header("Referer", currentExamRefererUrl())
-                    attachCookieHeaderLocked(this)
+                    header("Referer", refererUrl)
+                    attachCookieForRequestLocked(this, activeVpnSession)
                     setBody(
                         FormDataContent(
                             Parameters.build {
@@ -586,15 +664,23 @@ class JwglxtClient(
                         )
                     )
                 }
-                updateCookiesLocked(response)
+                if (activeVpnSession == null) {
+                    updateCookiesLocked(response)
+                }
 
-                val bodyText = readAuthorizedBodyLocked(response, "查询个人考试失败")
+                val bodyText = readAuthorizedBodyForRequestLocked(
+                    response = response,
+                    failurePrefix = "查询个人考试失败",
+                    webVpnSession = activeVpnSession
+                )
                 parseExamsJson(bodyText)
             } catch (e: TimeoutCancellationException) {
                 throw ExamSyncException("网络失败：查询个人考试超时，请确认已连接校园网或学校 VPN", e)
             } catch (e: HttpRequestTimeoutException) {
                 throw ExamSyncException("网络失败：${classifyFetchError(e)}", e)
             } catch (e: CancellationException) {
+                throw e
+            } catch (e: WebVpnSessionExpiredException) {
                 throw e
             } catch (e: ExamSyncException) {
                 throw e
@@ -609,18 +695,25 @@ class JwglxtClient(
      *
      * @param xnm 学年参数，例如 `"2025"`
      * @param xqm 学期参数，`"3"` 表示第一学期（秋），`"12"` 表示第二学期（春）
+     * @param webVpnSession 可选的 WebVPN 会话
+     * @throws WebVpnSessionExpiredException WebVPN 会话失效时抛出
      * @throws ExamSyncException 未登录、会话失效、网络失败或数据解析异常时抛出
      */
-    suspend fun fetchGrades(xnm: String, xqm: String): List<GradeItem> = withContext(Dispatchers.IO) {
-        if (!isLoggedIn()) {
+    suspend fun fetchGrades(
+        xnm: String,
+        xqm: String,
+        webVpnSession: WebVpnSession? = defaultWebVpnSession
+    ): List<GradeItem> = withContext(Dispatchers.IO) {
+        val activeVpnSession = webVpnSession?.takeIf { it.baseUrl.isNotBlank() && it.cookie.isNotBlank() }
+        if (activeVpnSession == null && !isLoggedIn()) {
             throw ExamSyncException("请先登录教务系统")
         }
 
         sessionMutex.withLock {
-            if (!isLoggedIn()) {
+            if (activeVpnSession == null && !isLoggedIn()) {
                 throw ExamSyncException("请先登录教务系统")
             }
-            fetchGradesLocked(xnm = xnm, xqm = xqm)
+            fetchGradesLocked(xnm = xnm, xqm = xqm, webVpnSession = activeVpnSession)
         }
     }
 
@@ -631,35 +724,45 @@ class JwglxtClient(
      * 单个学期请求失败不会中断其余学期的查询。
      *
      * @param semesterCount 需要向前查询的学期数，默认 12 个学期
+     * @param webVpnSession 可选的 WebVPN 会话
+     * @throws WebVpnSessionExpiredException WebVPN 会话失效时抛出
      * @throws ExamSyncException 未登录或会话失效时抛出
      */
     suspend fun fetchRecentGrades(
-        semesterCount: Int = DEFAULT_GRADE_SEMESTER_COUNT
-    ): List<GradeItem> = fetchRecentGradesDetailed(semesterCount).first
+        semesterCount: Int = DEFAULT_GRADE_SEMESTER_COUNT,
+        webVpnSession: WebVpnSession? = defaultWebVpnSession
+    ): List<GradeItem> = fetchRecentGradesDetailed(semesterCount, webVpnSession).first
 
     /**
      * 按当前学期往前推 [semesterCount] 个学期逐个查询成绩，并返回合并结果及每个学期的查询诊断信息。
      *
      * 单个学期请求失败时记录在 [GradeSemesterResult.error] 中并继续查询其余学期；
-     * 若会话失效则立即中止并抛出 [ExamSyncException]。
+     * 若会话失效则立即中止并抛出 [ExamSyncException] 或 [WebVpnSessionExpiredException]。
      */
     suspend fun fetchRecentGradesDetailed(
-        semesterCount: Int = DEFAULT_GRADE_SEMESTER_COUNT
+        semesterCount: Int = DEFAULT_GRADE_SEMESTER_COUNT,
+        webVpnSession: WebVpnSession? = defaultWebVpnSession
     ): Pair<List<GradeItem>, List<GradeSemesterResult>> = withContext(Dispatchers.IO) {
         if (semesterCount <= 0) return@withContext emptyList<GradeItem>() to emptyList()
-        if (!isLoggedIn()) {
+        val activeVpnSession = webVpnSession?.takeIf { it.baseUrl.isNotBlank() && it.cookie.isNotBlank() }
+        if (activeVpnSession == null && !isLoggedIn()) {
             throw ExamSyncException("请先登录教务系统")
         }
 
         sessionMutex.withLock {
-            if (!isLoggedIn()) {
+            if (activeVpnSession == null && !isLoggedIn()) {
                 throw ExamSyncException("请先登录教务系统")
             }
 
             val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
             val semesters = recentSemesters(today.year, today.month.number, semesterCount)
-            fetchGradesForSemesters(semesters) { xnm, xqm ->
-                fetchGradesLocked(xnm = xnm, xqm = xqm)
+            fetchGradesForSemesters(
+                semesters = semesters,
+                isSessionStillValid = {
+                    if (activeVpnSession != null) true else isLoggedIn()
+                }
+            ) { xnm, xqm ->
+                fetchGradesLocked(xnm = xnm, xqm = xqm, webVpnSession = activeVpnSession)
             }
         }
     }
@@ -685,6 +788,8 @@ class JwglxtClient(
                     error = null
                 )
             } catch (e: CancellationException) {
+                throw e
+            } catch (e: WebVpnSessionExpiredException) {
                 throw e
             } catch (e: Exception) {
                 if (!isSessionStillValid()) {
@@ -720,14 +825,20 @@ class JwglxtClient(
         return sortedGrades to results
     }
 
-    private suspend fun fetchGradesLocked(xnm: String, xqm: String): List<GradeItem> {
+    private suspend fun fetchGradesLocked(
+        xnm: String,
+        xqm: String,
+        webVpnSession: WebVpnSession? = null
+    ): List<GradeItem> {
         try {
             val timestamp = Clock.System.now().toEpochMilliseconds().toString()
-            val response = httpClient.post(currentGradeQueryUrl()) {
+            val queryUrl = resolveQueryUrl(GRADE_PATH, GRADE_QUERY_URL, webVpnSession)
+            val refererUrl = resolveQueryUrl(GRADE_REFERER_PATH, GRADE_REFERER_URL, webVpnSession)
+            val response = httpClient.post(queryUrl) {
                 header(HttpHeaders.UserAgent, USER_AGENT)
                 header("X-Requested-With", "XMLHttpRequest")
-                header("Referer", currentGradeRefererUrl())
-                attachCookieHeaderLocked(this)
+                header("Referer", refererUrl)
+                attachCookieForRequestLocked(this, webVpnSession)
                 setBody(
                     FormDataContent(
                         Parameters.build {
@@ -747,15 +858,23 @@ class JwglxtClient(
                     )
                 )
             }
-            updateCookiesLocked(response)
+            if (webVpnSession == null) {
+                updateCookiesLocked(response)
+            }
 
-            val bodyText = readAuthorizedBodyLocked(response, "查询课程成绩失败")
+            val bodyText = readAuthorizedBodyForRequestLocked(
+                response = response,
+                failurePrefix = "查询课程成绩失败",
+                webVpnSession = webVpnSession
+            )
             return parseGradesJson(bodyText, queryXnm = xnm, queryXqm = xqm)
         } catch (e: TimeoutCancellationException) {
             throw ExamSyncException("网络失败：查询课程成绩超时，请确认已连接校园网或学校 VPN", e)
         } catch (e: HttpRequestTimeoutException) {
             throw ExamSyncException("网络失败：${classifyFetchError(e)}", e)
         } catch (e: CancellationException) {
+            throw e
+        } catch (e: WebVpnSessionExpiredException) {
             throw e
         } catch (e: ExamSyncException) {
             throw e
@@ -769,24 +888,33 @@ class JwglxtClient(
      *
      * @param xnm 学年参数，例如 `"2026"`
      * @param xqm 学期参数，`"3"` 表示第一学期（秋），`"12"` 表示第二学期（春）
+     * @param webVpnSession 可选的 WebVPN 会话
+     * @throws WebVpnSessionExpiredException WebVPN 会话失效时抛出
      * @throws ExamSyncException 未登录、会话失效、网络失败或数据解析异常时抛出
      */
-    suspend fun fetchSchedule(xnm: String, xqm: String): JwglxtSchedule = withContext(Dispatchers.IO) {
-        if (!isLoggedIn()) {
+    suspend fun fetchSchedule(
+        xnm: String,
+        xqm: String,
+        webVpnSession: WebVpnSession? = defaultWebVpnSession
+    ): JwglxtSchedule = withContext(Dispatchers.IO) {
+        val activeVpnSession = webVpnSession?.takeIf { it.baseUrl.isNotBlank() && it.cookie.isNotBlank() }
+        if (activeVpnSession == null && !isLoggedIn()) {
             throw ExamSyncException("请先登录教务系统")
         }
 
         sessionMutex.withLock {
-            if (!isLoggedIn()) {
+            if (activeVpnSession == null && !isLoggedIn()) {
                 throw ExamSyncException("请先登录教务系统")
             }
 
             try {
-                val response = httpClient.post(currentScheduleQueryUrl()) {
+                val queryUrl = resolveQueryUrl(SCHEDULE_PATH, SCHEDULE_QUERY_URL, activeVpnSession)
+                val refererUrl = resolveQueryUrl(SCHEDULE_REFERER_PATH, SCHEDULE_REFERER_URL, activeVpnSession)
+                val response = httpClient.post(queryUrl) {
                     header(HttpHeaders.UserAgent, USER_AGENT)
                     header("X-Requested-With", "XMLHttpRequest")
-                    header("Referer", currentScheduleRefererUrl())
-                    attachCookieHeaderLocked(this)
+                    header("Referer", refererUrl)
+                    attachCookieForRequestLocked(this, activeVpnSession)
                     setBody(
                         FormDataContent(
                             Parameters.build {
@@ -797,15 +925,23 @@ class JwglxtClient(
                         )
                     )
                 }
-                updateCookiesLocked(response)
+                if (activeVpnSession == null) {
+                    updateCookiesLocked(response)
+                }
 
-                val bodyText = readAuthorizedBodyLocked(response, "查询个人课表失败")
+                val bodyText = readAuthorizedBodyForRequestLocked(
+                    response = response,
+                    failurePrefix = "查询个人课表失败",
+                    webVpnSession = activeVpnSession
+                )
                 parseScheduleJson(bodyText, queryXnm = xnm, queryXqm = xqm)
             } catch (e: TimeoutCancellationException) {
                 throw ExamSyncException("网络失败：查询个人课表超时，请确认已连接校园网或学校 VPN", e)
             } catch (e: HttpRequestTimeoutException) {
                 throw ExamSyncException("网络失败：${classifyFetchError(e)}", e)
             } catch (e: CancellationException) {
+                throw e
+            } catch (e: WebVpnSessionExpiredException) {
                 throw e
             } catch (e: ExamSyncException) {
                 throw e
@@ -820,41 +956,49 @@ class JwglxtClient(
      *
      * 默认单页拉取 400 条（仙林校区实测共 323 条，一页即可覆盖）；若 `totalResult > 400` 则自动翻页。
      *
+     * @throws WebVpnSessionExpiredException WebVPN 会话失效时抛出
      * @throws ExamSyncException 未登录、会话失效、网络失败或数据解析异常时抛出
      */
     suspend fun fetchClassrooms(
-        query: JwglxtClassroomQuery = JwglxtClassroomQuery()
+        query: JwglxtClassroomQuery = JwglxtClassroomQuery(),
+        webVpnSession: WebVpnSession? = defaultWebVpnSession
     ): List<JwglxtClassroom> = withContext(Dispatchers.IO) {
-        if (!isLoggedIn()) {
+        val activeVpnSession = webVpnSession?.takeIf { it.baseUrl.isNotBlank() && it.cookie.isNotBlank() }
+        if (activeVpnSession == null && !isLoggedIn()) {
             throw ExamSyncException("请先登录教务系统")
         }
 
         sessionMutex.withLock {
-            if (!isLoggedIn()) {
+            if (activeVpnSession == null && !isLoggedIn()) {
                 throw ExamSyncException("请先登录教务系统")
             }
 
             val campusId = query.campusId.trim().ifEmpty { DEFAULT_CAMPUS_ID }
-            val allCampusItems = fetchClassroomsLocked(campusId)
+            val allCampusItems = fetchClassroomsLocked(campusId, activeVpnSession)
             filterClassrooms(allCampusItems, query)
         }
     }
 
-    private suspend fun fetchClassroomsLocked(campusId: String): List<JwglxtClassroom> {
+    private suspend fun fetchClassroomsLocked(
+        campusId: String,
+        webVpnSession: WebVpnSession? = null
+    ): List<JwglxtClassroom> {
         try {
             val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
             val (xnm, xqm) = calculateSemesterParams(today.year, today.month.number)
             val dm = "$xnm-$xqm"
+            val queryUrl = resolveQueryUrl(CLASSROOM_PATH, CLASSROOM_QUERY_URL, webVpnSession)
+            val refererUrl = resolveQueryUrl(CLASSROOM_REFERER_PATH, CLASSROOM_REFERER_URL, webVpnSession)
 
             val collected = ArrayList<JwglxtClassroom>(CLASSROOM_PAGE_SIZE)
             var currentPage = 1
             while (currentPage <= CLASSROOM_MAX_PAGES) {
                 val timestamp = Clock.System.now().toEpochMilliseconds().toString()
-                val response = httpClient.post(currentClassroomQueryUrl()) {
+                val response = httpClient.post(queryUrl) {
                     header(HttpHeaders.UserAgent, USER_AGENT)
                     header("X-Requested-With", "XMLHttpRequest")
-                    header("Referer", currentClassroomRefererUrl())
-                    attachCookieHeaderLocked(this)
+                    header("Referer", refererUrl)
+                    attachCookieForRequestLocked(this, webVpnSession)
                     setBody(
                         FormDataContent(
                             Parameters.build {
@@ -882,9 +1026,15 @@ class JwglxtClient(
                         )
                     )
                 }
-                updateCookiesLocked(response)
+                if (webVpnSession == null) {
+                    updateCookiesLocked(response)
+                }
 
-                val bodyText = readAuthorizedBodyLocked(response, "查询场地教室失败")
+                val bodyText = readAuthorizedBodyForRequestLocked(
+                    response = response,
+                    failurePrefix = "查询场地教室失败",
+                    webVpnSession = webVpnSession
+                )
                 val pageResult = parseClassroomsPageJson(bodyText)
                 if (pageResult.items.isEmpty()) break
 
@@ -912,11 +1062,45 @@ class JwglxtClient(
             throw ExamSyncException("网络失败：${classifyFetchError(e)}", e)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: WebVpnSessionExpiredException) {
+            throw e
         } catch (e: ExamSyncException) {
             throw e
         } catch (e: Exception) {
             throw ExamSyncException("网络失败：${classifyFetchError(e)}", e)
         }
+    }
+
+    /**
+     * 统一响应状态与会话失效校验（支持直连会话与 WebVPN 会话）。
+     *
+     * 当处于 WebVPN 模式且响应为 3xx 重定向、401/403、`"901"`、HTML 登录页或非 JSON 时，
+     * 清理持久化 WebVPN 会话并抛出 [WebVpnSessionExpiredException]。
+     */
+    private suspend fun readAuthorizedBodyForRequestLocked(
+        response: HttpResponse,
+        failurePrefix: String,
+        webVpnSession: WebVpnSession?
+    ): String {
+        if (webVpnSession == null) {
+            return readAuthorizedBodyLocked(response, failurePrefix)
+        }
+
+        val statusCode = response.status.value
+        if (statusCode in 300..399 || statusCode == 401 || statusCode == 403) {
+            clearPersistedWebVpnSessionSafely()
+            throw WebVpnSessionExpiredException()
+        }
+        if (!response.status.isSuccess()) {
+            throw ExamSyncException("$failurePrefix（HTTP $statusCode）")
+        }
+
+        val bodyText = response.bodyAsText()
+        if (isWebVpnSessionExpiredBody(bodyText)) {
+            clearPersistedWebVpnSessionSafely()
+            throw WebVpnSessionExpiredException()
+        }
+        return bodyText
     }
 
     /**
@@ -953,6 +1137,20 @@ class JwglxtClient(
         return trimmed == "901" || trimmed.startsWith("901") || trimmed.startsWith("<")
     }
 
+    internal fun isWebVpnSessionExpiredBody(bodyText: String): Boolean {
+        val trimmed = bodyText.trim()
+        if (trimmed.isEmpty()) return true
+        if (isSessionInvalidBody(trimmed)) return true
+        if (trimmed.contains("login_slogin", ignoreCase = true) ||
+            trimmed.contains("enlink/sso", ignoreCase = true) ||
+            trimmed.contains("user-login", ignoreCase = true)
+        ) {
+            return true
+        }
+        val parsed = runCatching { json.parseToJsonElement(trimmed) }.getOrNull() ?: return true
+        return parsed !is JsonObject && parsed !is JsonArray
+    }
+
     internal fun calculateSemesterParams(year: Int, month: Int): Pair<String, String> =
         Companion.calculateSemesterParams(year, month)
 
@@ -980,6 +1178,10 @@ class JwglxtClient(
         val studentName = xsxx?.let { firstString(it, "XM", "xm") }
         val major = xsxx?.let { firstString(it, "ZYMC", "zymc") }
         val studentClassName = xsxx?.let { firstString(it, "BJMC", "bjmc") }
+        val studentId = xsxx?.let { firstString(it, "XH", "xh", "XHID", "xh_id") }
+        val college = xsxx?.let { firstString(it, "XYMC", "xymc", "JGMC", "jgmc", "XY", "xy") }
+            ?: firstString(root, "xymc", "XYMC", "college", "title")
+        val grade = xsxx?.let { firstString(it, "NJMC", "njmc", "NJDM_ID", "njdm_id") }
         val kcms = xsxx?.let { firstString(it, "KCMS", "kcms")?.toIntOrNull() }
         val resolvedXnm = xsxx?.let { firstString(it, "XNM", "xnm") } ?: queryXnm
         val resolvedXqm = xsxx?.let { firstString(it, "XQM", "xqm") } ?: queryXqm
@@ -1012,6 +1214,9 @@ class JwglxtClient(
             studentName = studentName,
             major = major,
             className = studentClassName,
+            studentId = studentId,
+            college = college,
+            grade = grade,
             courseCount = courseCount,
             xnm = resolvedXnm,
             xqm = resolvedXqm
@@ -1287,7 +1492,8 @@ class JwglxtClient(
             courseCode = courseCode,
             college = college,
             sourceKind = "jwglxt",
-            matchState = ExamMatchState.Matched
+            matchState = ExamMatchState.Matched,
+            seat = seat
         )
     }
 
@@ -1354,37 +1560,50 @@ class JwglxtClient(
             .trim()
     }
 
-    private fun currentExamQueryUrl(): String =
-        activeWebVpnBaseUrl()?.let { "$it/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105" }
-            ?: EXAM_QUERY_URL
+    private fun resolveQueryUrl(
+        relativePath: String,
+        directUrl: String,
+        webVpnSession: WebVpnSession?
+    ): String {
+        if (webVpnSession != null) {
+            return buildWebVpnUrl(webVpnSession.baseUrl, relativePath)
+        }
+        return activeWebVpnBaseUrl()?.let { "$it$relativePath" } ?: directUrl
+    }
 
-    private fun currentExamRefererUrl(): String =
-        activeWebVpnBaseUrl()?.let { "$it/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105&layout=default" }
-            ?: EXAM_REFERER_URL
+    private fun attachCookieForRequestLocked(
+        builder: io.ktor.client.request.HttpRequestBuilder,
+        webVpnSession: WebVpnSession?
+    ) {
+        if (webVpnSession != null) {
+            val cookie = webVpnSession.cookie.trim()
+            if (cookie.isNotEmpty()) {
+                builder.header(HttpHeaders.Cookie, cookie)
+            }
+            return
+        }
+        attachCookieHeaderLocked(builder)
+    }
 
-    private fun currentGradeQueryUrl(): String =
-        activeWebVpnBaseUrl()?.let { "$it/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005" }
-            ?: GRADE_QUERY_URL
+    private suspend fun savePersistedWebVpnSessionSafely(session: WebVpnSession) {
+        try {
+            sessionRepository?.saveWebVpnSession(session)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // 持久化写入失败时保留当前内存会话
+        }
+    }
 
-    private fun currentGradeRefererUrl(): String =
-        activeWebVpnBaseUrl()?.let { "$it/cjcx/cjcx_cxDgXscj.html?gnmkdm=N305005&layout=default" }
-            ?: GRADE_REFERER_URL
-
-    private fun currentScheduleQueryUrl(): String =
-        activeWebVpnBaseUrl()?.let { "$it/kbcx/xskbcx_cxXsgrkb.html?doType=query&gnmkdm=N2151" }
-            ?: SCHEDULE_QUERY_URL
-
-    private fun currentScheduleRefererUrl(): String =
-        activeWebVpnBaseUrl()?.let { "$it/kbcx/xskbcx_cxXskbcxIndex.html?gnmkdm=N2151&layout=default" }
-            ?: SCHEDULE_REFERER_URL
-
-    private fun currentClassroomQueryUrl(): String =
-        activeWebVpnBaseUrl()?.let { "$it/cdjy/cdjy_cxKxcdlb.html?doType=query&gnmkdm=N2155" }
-            ?: CLASSROOM_QUERY_URL
-
-    private fun currentClassroomRefererUrl(): String =
-        activeWebVpnBaseUrl()?.let { "$it/cdjy/cdjy_cxKxcdlb.html?gnmkdm=N2155&layout=default" }
-            ?: CLASSROOM_REFERER_URL
+    private suspend fun clearPersistedWebVpnSessionSafely() {
+        try {
+            sessionRepository?.clearWebVpnSession()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // 忽略清理异常，避免覆盖会话失效异常
+        }
+    }
 
     private fun activeWebVpnBaseUrl(): String? =
         webVpnBaseUrl?.takeIf { sessionSource == JwglxtSession.SOURCE_WEBVPN && it.isNotBlank() }

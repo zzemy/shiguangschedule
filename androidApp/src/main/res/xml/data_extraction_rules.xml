@@ -5,15 +5,15 @@
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <!-- TODO: Use <include> and <exclude> to control what is backed up.
-        <include .../>
-        <exclude .../>
-        -->
+        <exclude domain="file" path="datastore/jwglxt_session.preferences_pb" />
+        <exclude domain="file" path="datastore/webvpn_credential.preferences_pb" />
+        <exclude domain="file" path="datastore/jwglxt_grade.preferences_pb" />
+        <exclude domain="file" path="datastore/exam_change_snapshot.preferences_pb" />
     </cloud-backup>
-    <!--
     <device-transfer>
-        <include .../>
-        <exclude .../>
+        <exclude domain="file" path="datastore/jwglxt_session.preferences_pb" />
+        <exclude domain="file" path="datastore/webvpn_credential.preferences_pb" />
+        <exclude domain="file" path="datastore/jwglxt_grade.preferences_pb" />
+        <exclude domain="file" path="datastore/exam_change_snapshot.preferences_pb" />
     </device-transfer>
-    -->
 </data-extraction-rules>

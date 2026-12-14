@@ -91,4 +91,14 @@ class DataStoreModule {
             produceFile = { filesDir / "datastore" / "webvpn_credential.preferences_pb" }
         )
     }
+
+    @Single
+    @Named("ExamChangeSnapshot")
+    fun provideExamChangeSnapshotDataStore(
+        @Named("FilesDir") filesDir: Path
+    ): DataStore<Preferences> {
+        return PreferenceDataStoreFactory.createWithPath(
+            produceFile = { filesDir / "datastore" / "exam_change_snapshot.preferences_pb" }
+        )
+    }
 }

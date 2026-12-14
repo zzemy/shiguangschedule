@@ -95,12 +95,35 @@ private val WEBVPN_BASE_URL_REGEX = Regex(
     RegexOption.IGNORE_CASE
 )
 
+private val WEBVPN_PATH_PREFIX_REGEX = Regex(
+    """^(/(?:https?)/webvpn[^/?#]+)""",
+    RegexOption.IGNORE_CASE
+)
+
 /**
  * 从完整的 WebVPN 代理 URL 中提取前缀（例如 `https://vpn.njupt.edu.cn:8443/https/webvpn85b2...`）。
  */
 internal fun extractWebVpnBaseUrl(url: String): String? {
     if (url.isBlank()) return null
     return WEBVPN_BASE_URL_REGEX.find(url.trim())?.groupValues?.getOrNull(1)
+}
+
+/**
+ * 从 WebVPN 代理 URL 的路径部分提取前缀（例如 `/https/webvpn85b2...`）。
+ */
+internal fun extractWebVpnBasePath(url: String): String? {
+    if (url.isBlank()) return null
+    val trimmed = url.trim()
+    val path = if (trimmed.startsWith("/")) {
+        trimmed
+    } else {
+        val afterScheme = trimmed.substringAfter("://", "")
+        if (afterScheme.isEmpty()) return null
+        val slashIndex = afterScheme.indexOf('/')
+        if (slashIndex < 0) return null
+        afterScheme.substring(slashIndex)
+    }
+    return WEBVPN_PATH_PREFIX_REGEX.find(path)?.groupValues?.getOrNull(1)
 }
 
 /**

@@ -34,6 +34,9 @@ data class JwglxtSchedule(
     val studentName: String? = null,
     val major: String? = null,
     val className: String? = null,
+    val studentId: String? = null,
+    val college: String? = null,
+    val grade: String? = null,
     val courseCount: Int = 0,
     val xnm: String = "",
     val xqm: String = ""

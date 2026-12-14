@@ -37,6 +37,7 @@ actual fun PlatformGeneralSettingsSection(
     val notificationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted ->
+        viewModel.updateNotificationPermissionStatus(isGranted)
         if (!isGranted) {
             ToastManager.show(permissionDeniedMessage)
         }
@@ -48,6 +49,7 @@ actual fun PlatformGeneralSettingsSection(
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.updateExactAlarmStatus(hasExactAlarmPermission(context))
                 viewModel.updateDndPermissionStatus(hasDndPermission(context))
+                viewModel.updateNotificationPermissionStatus(hasNotificationPermission(context))
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -59,7 +61,9 @@ actual fun PlatformGeneralSettingsSection(
 
     // 页面首次挂载时在 Android 13+ 平台上按需发起通知权限申请
     LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission(context)) {
+        val granted = hasNotificationPermission(context)
+        viewModel.updateNotificationPermissionStatus(granted)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !granted) {
             notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
@@ -92,6 +96,7 @@ actual fun PlatformGeneralSettingsSection(
             }
         },
         onRemindTimeClick = { viewModel.showDialog(NotificationDialogType.EditRemindMinutes) },
+        onNotificationPermissionClick = { openAppSettings(context) },
         onAppSettingsClick = { openAppSettings(context) },
         onBatteryOptimizationClick = { openIgnoreBatteryOptimizationSettings(context) }
     )

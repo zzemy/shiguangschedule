@@ -39,6 +39,7 @@ data class NotificationSettingsUiState(
     val isLoading: Boolean = false,
     val exactAlarmStatus: Boolean = false,
     val dndPermissionStatus: Boolean = false,
+    val notificationPermissionStatus: Boolean = true,
     val autoModeEnabled: Boolean = false,
     val autoControlMode: AutoControlMode = AutoControlMode.DND,
     val compatWearableSync: Boolean = false,
@@ -105,6 +106,13 @@ class NotificationSettingsViewModel(
      */
     fun updateDndPermissionStatus(hasPermission: Boolean) {
         _uiState.value = _uiState.value.copy(dndPermissionStatus = hasPermission)
+    }
+
+    /**
+     * 更新通知发送权限状态（Android 13+）
+     */
+    fun updateNotificationPermissionStatus(hasPermission: Boolean) {
+        _uiState.value = _uiState.value.copy(notificationPermissionStatus = hasPermission)
     }
 
     /**

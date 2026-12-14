@@ -133,6 +133,24 @@ class WebVpnAutoLoginTest {
     }
 
     @Test
+    fun extractWebVpnBasePath_extractsRelativePrefixFromFullOrPathUrls() {
+        assertEquals(
+            "/https/webvpn85b2e3dcbef5577474e4a553381b9cce",
+            extractWebVpnBasePath("https://vpn.njupt.edu.cn:8443/https/webvpn85b2e3dcbef5577474e4a553381b9cce/xtgl/index_initMenu.html")
+        )
+        assertEquals(
+            "/http/webvpn1234",
+            extractWebVpnBasePath("https://vpn.njupt.edu.cn:8443/http/webvpn1234/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105")
+        )
+        assertEquals(
+            "/https/webvpn85b2",
+            extractWebVpnBasePath("/https/webvpn85b2/cjcx/cjcx_cxDgXscj.html")
+        )
+        assertEquals(null, extractWebVpnBasePath("https://vpn.njupt.edu.cn:8443/enlink/#/client/app"))
+        assertEquals(null, extractWebVpnBasePath(""))
+    }
+
+    @Test
     fun buildFetchExamAndGradeScript_generatesSingleLineAsyncBridgeScript() {
         val script = buildFetchExamAndGradeScript(
             examXnm = "2026",

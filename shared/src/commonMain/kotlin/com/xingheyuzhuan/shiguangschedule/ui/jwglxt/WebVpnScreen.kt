@@ -56,6 +56,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClient
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.WebVpnSessionExpiredException
 import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSessionRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.WebVpnCredentialRepository
 import kotlinx.coroutines.NonCancellable
@@ -112,6 +113,8 @@ fun WebVpnScreen(
     val bridgeEvents = remember { Channel<WebVpnBridgeEvent>(Channel.UNLIMITED) }
 
     var currentUrl by remember { mutableStateOf(NJUPT_WEBVPN_ENTRY_URL) }
+    var webVpnBasePrefix by remember { mutableStateOf<String?>(null) }
+    var capturedCookies by remember { mutableStateOf<String?>(null) }
     var hasEnteredJwglxt by remember { mutableStateOf(false) }
     var isPageFinishedOnJwglxt by remember { mutableStateOf(false) }
     var hasDispatchedSyncScript by remember { mutableStateOf(false) }
@@ -198,21 +201,60 @@ fun WebVpnScreen(
                             pendingGrades.clear()
 
                             val cookies = controller.readCookies(currentUrl)
-                            val result = onApplyWebVpnSync(
-                                examSnapshot,
-                                gradesSnapshot,
-                                currentUrl,
-                                cookies,
-                                studentId.trim()
-                            )
-                            if (result.isSuccess) {
-                                syncStatus = WebVpnSyncStatus.Idle
-                                onSyncCompleted()
+                                ?.takeIf { it.isNotBlank() }
+                                ?: capturedCookies
+                            val resolvedUrl = if (extractWebVpnBasePath(currentUrl) != null) {
+                                currentUrl
                             } else {
-                                val reason = result.exceptionOrNull()?.message
-                                    ?.takeIf { it.isNotBlank() }
-                                    ?: "同步考试与成绩失败，请在下方页面确认后重试"
-                                syncStatus = WebVpnSyncStatus.Failed(reason)
+                                webVpnBasePrefix?.let { prefix ->
+                                    "https://vpn.njupt.edu.cn:8443$prefix/xtgl/index_initMenu.html"
+                                } ?: currentUrl
+                            }
+
+                            try {
+                                val result = onApplyWebVpnSync(
+                                    examSnapshot,
+                                    gradesSnapshot,
+                                    resolvedUrl,
+                                    cookies,
+                                    studentId.trim()
+                                )
+                                if (result.isSuccess) {
+                                    syncStatus = WebVpnSyncStatus.Idle
+                                    onSyncCompleted()
+                                } else {
+                                    val error = result.exceptionOrNull()
+                                    if (error is WebVpnSessionExpiredException) {
+                                        withContext(NonCancellable) {
+                                            runCatching { sessionRepository.clearWebVpnSession() }
+                                        }
+                                        hasEnteredJwglxt = false
+                                        hasDispatchedSyncScript = false
+                                        cardExpanded = true
+                                        stage = AutoLoginStage.Failed("WebVPN 会话已失效，请重新登录")
+                                        syncStatus = WebVpnSyncStatus.Failed(
+                                            error.message?.takeIf { it.isNotBlank() }
+                                                ?: "WebVPN 会话已失效，请重新登录"
+                                        )
+                                    } else {
+                                        val reason = error?.message
+                                            ?.takeIf { it.isNotBlank() }
+                                            ?: "同步考试与成绩失败，请在下方页面确认后重试"
+                                        syncStatus = WebVpnSyncStatus.Failed(reason)
+                                    }
+                                }
+                            } catch (e: WebVpnSessionExpiredException) {
+                                withContext(NonCancellable) {
+                                    runCatching { sessionRepository.clearWebVpnSession() }
+                                }
+                                hasEnteredJwglxt = false
+                                hasDispatchedSyncScript = false
+                                cardExpanded = true
+                                stage = AutoLoginStage.Failed("WebVPN 会话已失效，请重新登录")
+                                syncStatus = WebVpnSyncStatus.Failed(
+                                    e.message?.takeIf { it.isNotBlank() }
+                                        ?: "WebVPN 会话已失效，请重新登录"
+                                )
                             }
                         }
                     }
@@ -333,6 +375,9 @@ fun WebVpnScreen(
 
     val handleUrlChanged: (String) -> Unit = { url ->
         currentUrl = url
+        extractWebVpnBasePath(url)?.let { prefix ->
+            webVpnBasePrefix = prefix
+        }
         if (!isEnlinkSsoLoginUrl(url) &&
             !isUserLoginUrl(url) &&
             !isEnlinkAppListUrl(url) &&
@@ -487,6 +532,11 @@ fun WebVpnScreen(
                 onPageFinished = handlePageFinished,
                 onMessage = { payload ->
                     bridgeEvents.trySend(WebVpnBridgeEvent.JsPayload(payload))
+                },
+                onCookiesCaptured = { cookies ->
+                    if (cookies.isNotBlank()) {
+                        capturedCookies = cookies
+                    }
                 }
             )
         }

@@ -55,6 +55,7 @@ fun GeneralSettingsCard(
     onCompatWearableToggle: (Boolean) -> Unit,
     onAutoModeClick: () -> Unit,
     onRemindTimeClick: () -> Unit,
+    onNotificationPermissionClick: () -> Unit = {},
     onAppSettingsClick: () -> Unit,
     onBatteryOptimizationClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -169,7 +170,30 @@ fun GeneralSettingsCard(
                     onClick = onRemindTimeClick
                 )
 
-                // 5. 精确闹钟权限 (Android 12+)：直接跳转页面
+                // 5. 通知发送权限 (Android 13+)：未授权时提示前往开启
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    HorizontalDivider()
+                    val notifyStatusText = if (uiState.notificationPermissionStatus) {
+                        stringResource(Res.string.status_authorized)
+                    } else {
+                        "未开启（去开启）"
+                    }
+                    SettingItemRow(
+                        title = "通知权限",
+                        currentValue = notifyStatusText,
+                        onClick = onNotificationPermissionClick
+                    )
+                    if (!uiState.notificationPermissionStatus) {
+                        Text(
+                            text = "未开启通知权限时，课程提醒与考试安排变更通知将无法弹出，请点击上方前往系统设置开启。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
+                        )
+                    }
+                }
+
+                // 6. 精确闹钟权限 (Android 12+)：直接跳转页面
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     HorizontalDivider()
                     val statusText = if (uiState.exactAlarmStatus)

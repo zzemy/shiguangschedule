@@ -28,7 +28,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClient
 import java.lang.ref.WeakReference
 
-private const val WEBVPN_ROOT_URL = "https://vpn.njupt.edu.cn:8443/"
+private const val WEBVPN_ROOT_URL = "https://vpn.njupt.edu.cn:8443"
 private const val JS_BRIDGE_NAME = "SGJwglxt"
 
 private const val MOBILE_CHROME_USER_AGENT =
@@ -70,7 +70,7 @@ actual class WebVpnController actual constructor() {
         cookieManager.getCookie(WEBVPN_ROOT_URL)?.let { raw ->
             merged.putAll(JwglxtClient.parseCookieHeader(raw))
         }
-        if (url.isNotBlank()) {
+        if (url.isNotBlank() && !url.equals(WEBVPN_ROOT_URL, ignoreCase = true)) {
             cookieManager.getCookie(url)?.let { raw ->
                 merged.putAll(JwglxtClient.parseCookieHeader(raw))
             }
@@ -101,11 +101,13 @@ actual fun JwglxtWebVpnView(
     modifier: Modifier,
     onUrlChanged: (String) -> Unit,
     onPageFinished: (String) -> Unit,
-    onMessage: (String) -> Unit
+    onMessage: (String) -> Unit,
+    onCookiesCaptured: (String) -> Unit
 ) {
     val currentOnUrlChanged by rememberUpdatedState(onUrlChanged)
     val currentOnPageFinished by rememberUpdatedState(onPageFinished)
     val currentOnMessage by rememberUpdatedState(onMessage)
+    val currentOnCookiesCaptured by rememberUpdatedState(onCookiesCaptured)
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
@@ -194,6 +196,11 @@ actual fun JwglxtWebVpnView(
 
                         override fun onPageFinished(view: WebView?, url: String?) {
                             if (!url.isNullOrBlank()) {
+                                if (url.startsWith(WEBVPN_ROOT_URL, ignoreCase = true)) {
+                                    controller.readCookies(url)?.let { cookies ->
+                                        currentOnCookiesCaptured(cookies)
+                                    }
+                                }
                                 currentOnPageFinished(url)
                             }
                         }

@@ -30,7 +30,8 @@ actual fun JwglxtWebVpnView(
     modifier: Modifier,
     onUrlChanged: (String) -> Unit,
     onPageFinished: (String) -> Unit,
-    onMessage: (String) -> Unit
+    onMessage: (String) -> Unit,
+    onCookiesCaptured: (String) -> Unit
 ) {
     Box(
         modifier = modifier.fillMaxSize(),

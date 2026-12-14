@@ -132,6 +132,9 @@ fun ExamCenterScreen(
     val openVpnGuide: () -> Unit = remember(onNavigate) {
         { onNavigate(Destination.WebView(initialUrl = NJUPT_VPN_GUIDE_URL)) }
     }
+    val openWebVpnLogin: () -> Unit = remember(onNavigate) {
+        { onNavigate(Destination.JwglxtWebVpn) }
+    }
     val state by viewModel.syncState.collectAsState()
     val savedClassCode by viewModel.njuptExamClassCode.collectAsState()
     val importedExams by viewModel.importedExams.collectAsState()
@@ -306,6 +309,22 @@ fun ExamCenterScreen(
     val allVisibleSelected = visibleIndexedExams.isNotEmpty() &&
         selectedVisibleIndices.size == visibleIndexedExams.size
 
+    val studentProfile = remember(state.jwglxtLoggedIn, state.schedule, state.savedStudentId) {
+        resolveStudentProfile(
+            loggedIn = state.jwglxtLoggedIn,
+            schedule = state.schedule,
+            savedStudentId = state.savedStudentId
+        )
+    }
+    val syncedCountdownSource = remember(visibleIndexedExams, isPersonalMode, state.exams) {
+        if (isPersonalMode) state.exams else visibleIndexedExams.map { it.second }
+    }
+    val nextUpcomingExam = remember(syncedCountdownSource, importedExams, nowDateTime) {
+        val candidates = mergeCountdownCandidates(syncedCountdownSource, importedExams)
+        findNextUpcomingExam(candidates, nowDateTime)
+    }
+    val todayDate = nowDateTime.date
+
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
@@ -333,6 +352,13 @@ fun ExamCenterScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            studentProfile?.let { profile ->
+                StudentProfileCard(
+                    profile = profile,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                )
+            }
+
             SecondaryTabRow(selectedTabIndex = selectedTabIndex) {
                 JwglxtTab.entries.forEachIndexed { index, tab ->
                     Tab(
@@ -381,6 +407,21 @@ fun ExamCenterScreen(
                 }
 
                 if (selectedTab == JwglxtTab.EXAM) {
+                    if (state.pendingExamChanges.isNotEmpty()) {
+                        item(key = "exam_arrangement_changes") {
+                            ExamArrangementChangeBanner(
+                                changes = state.pendingExamChanges,
+                                onDismiss = { viewModel.dismissExamChanges() }
+                            )
+                        }
+                    }
+
+                    if (nextUpcomingExam != null) {
+                        item(key = "next_exam_countdown") {
+                            NextExamCountdownCard(info = nextUpcomingExam)
+                        }
+                    }
+
                     item(key = "sync_card") {
                 if (state.jwglxtLoggedIn) {
                     PersonalExamSyncCard(
@@ -432,6 +473,8 @@ fun ExamCenterScreen(
             } else if (state.errorMessage != null) {
                 item(key = "error") {
                     val error = state.errorMessage!!
+                    val showVpnActions = state.needsWebVpnLoginPrompt ||
+                        isVpnRelatedError(error, state.jwglxtLoggedIn)
                     ExamSyncErrorCard(
                         message = error,
                         onRetry = {
@@ -441,9 +484,8 @@ fun ExamCenterScreen(
                                 viewModel.syncExams(classCode)
                             }
                         },
-                        onOpenVpnGuide = openVpnGuide.takeIf {
-                            isVpnRelatedError(error, state.jwglxtLoggedIn)
-                        }
+                        onOpenWebVpn = openWebVpnLogin.takeIf { showVpnActions },
+                        onOpenVpnGuide = openVpnGuide.takeIf { showVpnActions }
                     )
                 }
             } else if (state.exams.isNotEmpty() && !isPersonalMode && !state.tableHasClassColumn && !state.myCoursesLoaded) {
@@ -570,6 +612,7 @@ fun ExamCenterScreen(
                     ) { (index, exam) ->
                         ExamSyncResultCard(
                             exam = exam,
+                            dayBadge = computeExamDayBadge(exam.date, todayDate),
                             selected = index in selectedIndices,
                             onToggle = { checked ->
                                 selectedIndices = if (checked) {
@@ -703,6 +746,7 @@ fun ExamCenterScreen(
                 ) { event ->
                     ImportedExamCard(
                         event = event,
+                        dayBadge = computeExamDayBadge(event.date, todayDate),
                         onDelete = { viewModel.deleteExamEvent(event) }
                     )
                 }
@@ -787,12 +831,13 @@ fun ExamCenterScreen(
                         } else if (state.gradesError != null && state.grades.isEmpty()) {
                             item(key = "grade_error") {
                                 val error = state.gradesError!!
+                                val showVpnActions = state.needsWebVpnLoginPrompt ||
+                                    isVpnRelatedError(error, state.jwglxtLoggedIn)
                                 ExamSyncErrorCard(
                                     message = error,
                                     onRetry = { viewModel.loadGrades(force = true) },
-                                    onOpenVpnGuide = openVpnGuide.takeIf {
-                                        isVpnRelatedError(error, state.jwglxtLoggedIn)
-                                    }
+                                    onOpenWebVpn = openWebVpnLogin.takeIf { showVpnActions },
+                                    onOpenVpnGuide = openVpnGuide.takeIf { showVpnActions }
                                 )
                             }
                         } else if (state.grades.isEmpty()) {
@@ -802,12 +847,13 @@ fun ExamCenterScreen(
                         } else {
                             state.gradesError?.let { error ->
                                 item(key = "grade_error_with_cache") {
+                                    val showVpnActions = state.needsWebVpnLoginPrompt ||
+                                        isVpnRelatedError(error, state.jwglxtLoggedIn)
                                     ExamSyncErrorCard(
                                         message = error,
                                         onRetry = { viewModel.loadGrades(force = true) },
-                                        onOpenVpnGuide = openVpnGuide.takeIf {
-                                            isVpnRelatedError(error, state.jwglxtLoggedIn)
-                                        }
+                                        onOpenWebVpn = openWebVpnLogin.takeIf { showVpnActions },
+                                        onOpenVpnGuide = openVpnGuide.takeIf { showVpnActions }
                                     )
                                 }
                             }
@@ -867,23 +913,25 @@ fun ExamCenterScreen(
                         } else if (state.scheduleError != null && state.schedule == null) {
                             item(key = "schedule_error") {
                                 val error = state.scheduleError!!
+                                val showVpnActions = state.needsWebVpnLoginPrompt ||
+                                    isVpnRelatedError(error, state.jwglxtLoggedIn)
                                 ExamSyncErrorCard(
                                     message = error,
                                     onRetry = { viewModel.loadSchedule(force = true) },
-                                    onOpenVpnGuide = openVpnGuide.takeIf {
-                                        isVpnRelatedError(error, state.jwglxtLoggedIn)
-                                    }
+                                    onOpenWebVpn = openWebVpnLogin.takeIf { showVpnActions },
+                                    onOpenVpnGuide = openVpnGuide.takeIf { showVpnActions }
                                 )
                             }
                         } else if (state.schedule != null) {
                             state.scheduleError?.let { error ->
                                 item(key = "schedule_error_with_cache") {
+                                    val showVpnActions = state.needsWebVpnLoginPrompt ||
+                                        isVpnRelatedError(error, state.jwglxtLoggedIn)
                                     ExamSyncErrorCard(
                                         message = error,
                                         onRetry = { viewModel.loadSchedule(force = true) },
-                                        onOpenVpnGuide = openVpnGuide.takeIf {
-                                            isVpnRelatedError(error, state.jwglxtLoggedIn)
-                                        }
+                                        onOpenWebVpn = openWebVpnLogin.takeIf { showVpnActions },
+                                        onOpenVpnGuide = openVpnGuide.takeIf { showVpnActions }
                                     )
                                 }
                             }
@@ -997,27 +1045,29 @@ fun ExamCenterScreen(
                         } else if (state.classroomsError != null && state.allCampusClassrooms.isEmpty()) {
                             item(key = "classroom_error") {
                                 val error = state.classroomsError!!
+                                val showVpnActions = state.needsWebVpnLoginPrompt ||
+                                    isVpnRelatedError(error, state.jwglxtLoggedIn)
                                 ExamSyncErrorCard(
                                     message = error,
                                     onRetry = {
                                         viewModel.loadClassrooms(state.classroomQuery, force = true)
                                     },
-                                    onOpenVpnGuide = openVpnGuide.takeIf {
-                                        isVpnRelatedError(error, state.jwglxtLoggedIn)
-                                    }
+                                    onOpenWebVpn = openWebVpnLogin.takeIf { showVpnActions },
+                                    onOpenVpnGuide = openVpnGuide.takeIf { showVpnActions }
                                 )
                             }
                         } else if (state.classroomsFetchedAt != null) {
                             state.classroomsError?.let { error ->
                                 item(key = "classroom_error_with_cache") {
+                                    val showVpnActions = state.needsWebVpnLoginPrompt ||
+                                        isVpnRelatedError(error, state.jwglxtLoggedIn)
                                     ExamSyncErrorCard(
                                         message = error,
                                         onRetry = {
                                             viewModel.loadClassrooms(state.classroomQuery, force = true)
                                         },
-                                        onOpenVpnGuide = openVpnGuide.takeIf {
-                                            isVpnRelatedError(error, state.jwglxtLoggedIn)
-                                        }
+                                        onOpenWebVpn = openWebVpnLogin.takeIf { showVpnActions },
+                                        onOpenVpnGuide = openVpnGuide.takeIf { showVpnActions }
                                     )
                                 }
                             }
@@ -1505,6 +1555,7 @@ private fun ExamDiffSummaryCard(diff: ExamDiff) {
 @Composable
 private fun ExamSyncResultCard(
     exam: ExamImportItem,
+    dayBadge: ExamDayBadgeInfo?,
     selected: Boolean,
     onToggle: (Boolean) -> Unit
 ) {
@@ -1530,7 +1581,12 @@ private fun ExamSyncResultCard(
                 checked = selected,
                 onCheckedChange = onToggle
             )
-            Spacer(modifier = Modifier.width(4.dp))
+            if (dayBadge != null) {
+                ExamCountdownBadge(badge = dayBadge)
+                Spacer(modifier = Modifier.width(8.dp))
+            } else {
+                Spacer(modifier = Modifier.width(4.dp))
+            }
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1647,6 +1703,7 @@ private fun ExamSyncResultCard(
 @Composable
 private fun ImportedExamCard(
     event: ScheduleEvent,
+    dayBadge: ExamDayBadgeInfo?,
     onDelete: () -> Unit
 ) {
     val timeText = when {
@@ -1662,9 +1719,13 @@ private fun ImportedExamCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                .padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (dayBadge != null) {
+                ExamCountdownBadge(badge = dayBadge)
+                Spacer(modifier = Modifier.width(10.dp))
+            }
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1736,6 +1797,7 @@ private fun EmptyNewTableNoCoursesCard() {
 private fun ExamSyncErrorCard(
     message: String,
     onRetry: () -> Unit,
+    onOpenWebVpn: (() -> Unit)? = null,
     onOpenVpnGuide: (() -> Unit)? = null
 ) {
     Card(
@@ -1754,9 +1816,9 @@ private fun ExamSyncErrorCard(
                 text = message,
                 style = MaterialTheme.typography.bodyMedium
             )
-            if (onOpenVpnGuide != null) {
+            if (onOpenVpnGuide != null || onOpenWebVpn != null) {
                 Text(
-                    text = "请连接校园网或学校 VPN（vpn.njupt.edu.cn:8443）",
+                    text = "请连接校园网，或通过 WebVPN（vpn.njupt.edu.cn:8443）登录后自动同步",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
                 )
@@ -1767,6 +1829,17 @@ private fun ExamSyncErrorCard(
             ) {
                 OutlinedButton(onClick = onRetry) {
                     Text("重试")
+                }
+                if (onOpenWebVpn != null) {
+                    Button(
+                        onClick = onOpenWebVpn,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        )
+                    ) {
+                        Text("WebVPN 登录")
+                    }
                 }
                 if (onOpenVpnGuide != null) {
                     TextButton(

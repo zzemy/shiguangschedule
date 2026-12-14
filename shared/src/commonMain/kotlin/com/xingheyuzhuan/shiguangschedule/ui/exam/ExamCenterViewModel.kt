@@ -2,6 +2,7 @@ package com.xingheyuzhuan.shiguangschedule.ui.exam
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamArrangementChange
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamDiff
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamImportItem
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamMatchState
@@ -14,18 +15,25 @@ import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClassroomQuery
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClient
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtSchedule
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.NjuptJwcExamClient
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.WebVpnSessionExpiredException
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.computeExamDiff
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.computeGradeDiff
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.detectExamArrangementChanges
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.filterClassrooms
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.semesterSortPair
 import com.xingheyuzhuan.shiguangschedule.data.db.main.ScheduleEvent
 import com.xingheyuzhuan.shiguangschedule.data.repository.AppSettingsRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.CourseTableRepository
+import com.xingheyuzhuan.shiguangschedule.data.repository.ExamChangeSnapshotRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.GradeCacheSnapshot
 import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtGradeRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSession
+import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSessionRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.ScheduleEventRepository
+import com.xingheyuzhuan.shiguangschedule.data.repository.WebVpnSession
+import com.xingheyuzhuan.shiguangschedule.tool.PlatformExamChangeNotifier
 import com.xingheyuzhuan.shiguangschedule.ui.jwglxt.WebVpnBridgeMessage
+import com.xingheyuzhuan.shiguangschedule.ui.jwglxt.extractWebVpnBasePath
 import com.xingheyuzhuan.shiguangschedule.ui.jwglxt.extractWebVpnBaseUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -63,7 +71,9 @@ class ExamCenterViewModel(
     private val scheduleEventRepository: ScheduleEventRepository,
     private val njuptJwcExamClient: NjuptJwcExamClient,
     private val jwglxtClient: JwglxtClient,
-    private val jwglxtGradeRepository: JwglxtGradeRepository
+    private val jwglxtGradeRepository: JwglxtGradeRepository,
+    private val jwglxtSessionRepository: JwglxtSessionRepository,
+    private val examChangeSnapshotRepository: ExamChangeSnapshotRepository
 ) : ViewModel() {
 
     companion object {
@@ -125,17 +135,31 @@ class ExamCenterViewModel(
     private var classroomJob: Job? = null
     private var loadedClassroomCampusId: String? = null
 
-    // 启动初始化时从持久化存储恢复教务会话，使重启 App 后保持登录态
+    // 启动初始化时从持久化存储恢复教务会话与待展示变更，使重启 App 后保持登录态
     private val initialRestoreJob: Job = viewModelScope.launch {
-        if (jwglxtClient.restoreSession()) {
-            _syncState.value = _syncState.value.copy(
-                jwglxtLoggedIn = true,
-                jwglxtSessionSource = jwglxtClient.getSessionSource(),
-                dataSourceMode = DATA_SOURCE_PERSONAL,
-                source = EXAM_SOURCE_JWGLXT,
-                tableHasClassColumn = false
-            )
+        val restored = runCatching { jwglxtClient.restoreSession() }.getOrDefault(false)
+        val validWebVpn = runCatching { jwglxtSessionRepository.loadValidWebVpnSession() }.getOrNull()
+        val savedStudentId = runCatching { jwglxtSessionRepository.loadStudentId() }.getOrNull()
+        val pendingChanges = runCatching { examChangeSnapshotRepository.loadPendingChanges() }
+            .getOrDefault(emptyList())
+
+        val isDirect = jwglxtClient.hasDirectSession()
+        val effectiveLoggedIn = restored || validWebVpn != null
+        val effectiveSource = when {
+            isDirect -> JwglxtSession.SOURCE_DIRECT
+            validWebVpn != null -> JwglxtSession.SOURCE_WEBVPN
+            else -> jwglxtClient.getSessionSource()
         }
+
+        _syncState.value = _syncState.value.copy(
+            jwglxtLoggedIn = effectiveLoggedIn,
+            jwglxtSessionSource = effectiveSource,
+            dataSourceMode = if (effectiveLoggedIn) DATA_SOURCE_PERSONAL else DATA_SOURCE_PUBLIC,
+            source = if (effectiveLoggedIn) EXAM_SOURCE_JWGLXT else EXAM_SOURCE_JWC,
+            tableHasClassColumn = !effectiveLoggedIn,
+            savedStudentId = savedStudentId,
+            pendingExamChanges = pendingChanges
+        )
     }
 
     /**
@@ -174,25 +198,31 @@ class ExamCenterViewModel(
             )
             try {
                 jwglxtClient.login(studentId, password)
+                val trimmedId = studentId.trim()
                 _syncState.value = _syncState.value.copy(
                     jwglxtLoggedIn = true,
                     jwglxtBusy = false,
                     jwglxtError = null,
                     jwglxtSessionSource = JwglxtSession.SOURCE_DIRECT,
-                    dataSourceMode = DATA_SOURCE_PERSONAL
+                    dataSourceMode = DATA_SOURCE_PERSONAL,
+                    savedStudentId = trimmedId.takeIf { it.isNotEmpty() } ?: _syncState.value.savedStudentId,
+                    needsWebVpnLoginPrompt = false
                 )
                 syncPersonalExams()
+                loadSchedule(silentErrors = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val msg = (e as? ExamSyncException)?.message
+                    ?: e.message?.takeIf { it.isNotBlank() }
+                    ?: "登录失败，请检查账号密码或网络连接后重试"
                 _syncState.value = _syncState.value.copy(
                     jwglxtLoggedIn = false,
                     jwglxtBusy = false,
-                    jwglxtError = (e as? ExamSyncException)?.message
-                        ?: e.message?.takeIf { it.isNotBlank() }
-                        ?: "登录失败，请检查账号密码或网络连接后重试",
+                    jwglxtError = msg,
                     jwglxtSessionSource = JwglxtSession.SOURCE_DIRECT,
-                    dataSourceMode = DATA_SOURCE_PUBLIC
+                    dataSourceMode = DATA_SOURCE_PUBLIC,
+                    needsWebVpnLoginPrompt = isVpnOrNetworkFailure(msg)
                 )
             }
         }
@@ -240,12 +270,26 @@ class ExamCenterViewModel(
             classroomQuery = JwglxtClassroomQuery(),
             classroomOnlyBorrowable = false,
             classroomsFetchedAt = null,
-            syncStatusMessage = null
+            syncStatusMessage = null,
+            savedStudentId = null,
+            pendingExamChanges = emptyList(),
+            needsWebVpnLoginPrompt = false
         )
         loadedClassroomCampusId = null
         syncJob = viewModelScope.launch {
             jwglxtClient.logout()
             jwglxtGradeRepository.clear()
+            examChangeSnapshotRepository.clear()
+        }
+    }
+
+    /**
+     * 关闭考试安排变更提示条，并清除未读变更记录。
+     */
+    fun dismissExamChanges() {
+        _syncState.value = _syncState.value.copy(pendingExamChanges = emptyList())
+        viewModelScope.launch {
+            examChangeSnapshotRepository.dismissPendingChanges()
         }
     }
 
@@ -357,7 +401,9 @@ class ExamCenterViewModel(
 
         if (sessionInvalid && (examParsed == null || gradeSuccessCount == 0)) {
             return Result.failure(
-                ExamSyncException(examError ?: gradeErrors.firstOrNull() ?: "教务系统会话无效，请在页面确认后重试")
+                WebVpnSessionExpiredException(
+                    examError ?: gradeErrors.firstOrNull() ?: "WebVPN 会话已失效，请重新登录"
+                )
             )
         }
         if (examParsed == null) {
@@ -395,7 +441,8 @@ class ExamCenterViewModel(
             null
         }
 
-        val (examDiff, gradeDiff) = withContext(NonCancellable) {
+        val (examDiff, gradeDiff, detectedChanges) = withContext(NonCancellable) {
+            val webVpnBasePath = extractWebVpnBasePath(currentUrl)
             val webVpnBaseUrl = extractWebVpnBaseUrl(currentUrl).orEmpty()
             if (!cookies.isNullOrBlank() && webVpnBaseUrl.isNotBlank()) {
                 runCatching {
@@ -403,6 +450,17 @@ class ExamCenterViewModel(
                         rawCookies = cookies,
                         webVpnBaseUrl = webVpnBaseUrl,
                         studentId = studentId
+                    )
+                }
+            }
+            if (!cookies.isNullOrBlank() && !webVpnBasePath.isNullOrBlank()) {
+                runCatching {
+                    jwglxtSessionRepository.saveWebVpnSession(
+                        WebVpnSession(
+                            baseUrl = webVpnBasePath,
+                            cookie = cookies.trim(),
+                            savedAt = nowMillis
+                        )
                     )
                 }
             }
@@ -414,6 +472,19 @@ class ExamCenterViewModel(
             appSettingsRepository.saveNjuptExamSnapshot(PERSONAL_EXAMS_SNAPSHOT_KEY, mergedExams)
             appSettingsRepository.saveNjuptExamLastCheckedAt(nowMillis)
             appSettingsRepository.saveNjuptExamSource(EXAM_SOURCE_JWGLXT)
+
+            val prevChangeSnapshot = examChangeSnapshotRepository.loadSnapshot(PERSONAL_EXAMS_SNAPSHOT_KEY)
+            val arrangementChanges = if (prevChangeSnapshot != null) {
+                withContext(Dispatchers.Default) {
+                    detectExamArrangementChanges(prevChangeSnapshot, mergedExams)
+                }
+            } else {
+                emptyList()
+            }
+            examChangeSnapshotRepository.saveSnapshot(PERSONAL_EXAMS_SNAPSHOT_KEY, mergedExams)
+            if (arrangementChanges.isNotEmpty()) {
+                examChangeSnapshotRepository.savePendingChanges(arrangementChanges)
+            }
 
             val computedGradeDiff = if (mergedGrades != null) {
                 val previousGradeCache = jwglxtGradeRepository.load()
@@ -427,8 +498,16 @@ class ExamCenterViewModel(
             } else {
                 null
             }
-            computedExamDiff to computedGradeDiff
+            Triple(computedExamDiff, computedGradeDiff, arrangementChanges)
         }
+
+        if (detectedChanges.isNotEmpty()) {
+            PlatformExamChangeNotifier.notifyExamChanges(detectedChanges)
+        }
+
+        val resolvedStudentId = studentId.trim().takeIf { it.isNotEmpty() }
+            ?: runCatching { jwglxtSessionRepository.loadStudentId() }.getOrNull()
+            ?: _syncState.value.savedStudentId
 
         _syncState.value = _syncState.value.copy(
             isQuerying = false,
@@ -456,8 +535,14 @@ class ExamCenterViewModel(
                 _syncState.value.missingGradeSemesters
             },
             newGradeCount = gradeDiff?.added?.size ?: _syncState.value.newGradeCount,
-            syncStatusMessage = "已通过 WebVPN 同步"
+            syncStatusMessage = "已通过 WebVPN 同步",
+            savedStudentId = resolvedStudentId,
+            pendingExamChanges = if (detectedChanges.isNotEmpty()) detectedChanges else _syncState.value.pendingExamChanges,
+            needsWebVpnLoginPrompt = false
         )
+        if (_syncState.value.schedule == null) {
+            loadSchedule(silentErrors = true)
+        }
         return Result.success(Unit)
     }
 
@@ -475,7 +560,7 @@ class ExamCenterViewModel(
 
         gradeJob = viewModelScope.launch {
             initialRestoreJob.join()
-            if (!jwglxtClient.isLoggedIn()) return@launch
+            if (!hasAnyJwglxtSession()) return@launch
 
             val cached = jwglxtGradeRepository.load()
             val nowMillis = Clock.System.now().toEpochMilliseconds()
@@ -511,9 +596,20 @@ class ExamCenterViewModel(
             )
 
             try {
-                val (freshGrades, semesterResults) = jwglxtClient.fetchRecentGradesDetailed(
-                    semesterCount = JwglxtClient.DEFAULT_GRADE_SEMESTER_COUNT
+                val fetched = executeWithWebVpnFallback(
+                    directCall = {
+                        jwglxtClient.fetchRecentGradesDetailed(
+                            semesterCount = JwglxtClient.DEFAULT_GRADE_SEMESTER_COUNT
+                        )
+                    },
+                    webVpnCall = { vpnSession ->
+                        jwglxtClient.fetchRecentGradesDetailed(
+                            semesterCount = JwglxtClient.DEFAULT_GRADE_SEMESTER_COUNT,
+                            webVpnSession = vpnSession
+                        )
+                    }
                 )
+                val (freshGrades, semesterResults) = fetched.value
                 val missingSemesters = semesterResults.filter { it.error != null }
                 if (semesterResults.isNotEmpty() && missingSemesters.size == semesterResults.size) {
                     val message = missingSemesters.firstNotNullOfOrNull { it.error }
@@ -522,7 +618,8 @@ class ExamCenterViewModel(
                         gradesLoading = false,
                         gradesError = message,
                         gradeSemesterResults = semesterResults,
-                        missingGradeSemesters = missingSemesters
+                        missingGradeSemesters = missingSemesters,
+                        needsWebVpnLoginPrompt = isVpnOrNetworkFailure(message)
                     )
                     return@launch
                 }
@@ -544,15 +641,15 @@ class ExamCenterViewModel(
                     missingGradeSemesters = missingSemesters,
                     newGradeCount = diff?.added?.size ?: 0,
                     jwglxtLoggedIn = true,
-                    jwglxtError = null
+                    jwglxtError = null,
+                    jwglxtSessionSource = if (fetched.usedWebVpn) JwglxtSession.SOURCE_WEBVPN else jwglxtClient.getSessionSource(),
+                    needsWebVpnLoginPrompt = false
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val stillLoggedIn = jwglxtClient.isLoggedIn()
-                val message = (e as? ExamSyncException)?.message
-                    ?: e.message?.takeIf { it.isNotBlank() }
-                    ?: "获取成绩失败，请检查网络连接后重试"
+                val stillLoggedIn = hasAnyJwglxtSession() && e !is WebVpnSessionExpiredException
+                val message = extractErrorMessage(e, "获取成绩失败，请检查网络连接后重试")
 
                 if (!stillLoggedIn) {
                     _syncState.value = _syncState.value.copy(
@@ -561,12 +658,15 @@ class ExamCenterViewModel(
                         jwglxtLoggedIn = false,
                         jwglxtBusy = false,
                         jwglxtError = message,
-                        dataSourceMode = DATA_SOURCE_PUBLIC
+                        jwglxtSessionSource = JwglxtSession.SOURCE_DIRECT,
+                        dataSourceMode = DATA_SOURCE_PUBLIC,
+                        needsWebVpnLoginPrompt = true
                     )
                 } else {
                     _syncState.value = _syncState.value.copy(
                         gradesLoading = false,
-                        gradesError = message
+                        gradesError = message,
+                        needsWebVpnLoginPrompt = isVpnOrNetworkFailure(message)
                     )
                 }
             }
@@ -579,7 +679,7 @@ class ExamCenterViewModel(
      * 仅在已登录状态下执行；默认 30 分钟内已拉取过则直接复用内存结果，
      * 传入 `force = true` 时强制向教务系统重新拉取最新课表。
      */
-    fun loadSchedule(force: Boolean = false) {
+    fun loadSchedule(force: Boolean = false, silentErrors: Boolean = false) {
         if (!force && scheduleJob?.isActive == true) return
         if (force) {
             scheduleJob?.cancel()
@@ -587,7 +687,7 @@ class ExamCenterViewModel(
 
         scheduleJob = viewModelScope.launch {
             initialRestoreJob.join()
-            if (!jwglxtClient.isLoggedIn()) return@launch
+            if (!hasAnyJwglxtSession()) return@launch
 
             val existing = _syncState.value.schedule
             val lastFetchedAt = _syncState.value.scheduleFetchedAt
@@ -600,15 +700,23 @@ class ExamCenterViewModel(
                 return@launch
             }
 
-            _syncState.value = _syncState.value.copy(
-                scheduleLoading = true,
-                scheduleError = null
-            )
+            if (!silentErrors) {
+                _syncState.value = _syncState.value.copy(
+                    scheduleLoading = true,
+                    scheduleError = null
+                )
+            }
 
             try {
                 val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
                 val (xnm, xqm) = JwglxtClient.calculateSemesterParams(today.year, today.month.number)
-                val schedule = jwglxtClient.fetchSchedule(xnm = xnm, xqm = xqm)
+                val fetched = executeWithWebVpnFallback(
+                    directCall = { jwglxtClient.fetchSchedule(xnm = xnm, xqm = xqm) },
+                    webVpnCall = { vpnSession ->
+                        jwglxtClient.fetchSchedule(xnm = xnm, xqm = xqm, webVpnSession = vpnSession)
+                    }
+                )
+                val schedule = fetched.value
                 val fetchedAt = Clock.System.now().toEpochMilliseconds()
 
                 _syncState.value = _syncState.value.copy(
@@ -617,15 +725,17 @@ class ExamCenterViewModel(
                     scheduleError = null,
                     scheduleFetchedAt = fetchedAt,
                     jwglxtLoggedIn = true,
-                    jwglxtError = null
+                    jwglxtError = null,
+                    jwglxtSessionSource = if (fetched.usedWebVpn) JwglxtSession.SOURCE_WEBVPN else jwglxtClient.getSessionSource(),
+                    savedStudentId = schedule.studentId?.takeIf { it.isNotBlank() }
+                        ?: _syncState.value.savedStudentId,
+                    needsWebVpnLoginPrompt = false
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val stillLoggedIn = jwglxtClient.isLoggedIn()
-                val message = (e as? ExamSyncException)?.message
-                    ?: e.message?.takeIf { it.isNotBlank() }
-                    ?: "获取个人课表失败，请检查网络连接后重试"
+                val stillLoggedIn = hasAnyJwglxtSession() && e !is WebVpnSessionExpiredException
+                val message = extractErrorMessage(e, "获取个人课表失败，请检查网络连接后重试")
 
                 if (!stillLoggedIn) {
                     _syncState.value = _syncState.value.copy(
@@ -633,13 +743,18 @@ class ExamCenterViewModel(
                         scheduleError = null,
                         jwglxtLoggedIn = false,
                         jwglxtBusy = false,
-                        jwglxtError = message,
-                        dataSourceMode = DATA_SOURCE_PUBLIC
+                        jwglxtError = if (silentErrors && e !is WebVpnSessionExpiredException) null else message,
+                        jwglxtSessionSource = JwglxtSession.SOURCE_DIRECT,
+                        dataSourceMode = DATA_SOURCE_PUBLIC,
+                        needsWebVpnLoginPrompt = true
                     )
+                } else if (silentErrors) {
+                    _syncState.value = _syncState.value.copy(scheduleLoading = false)
                 } else {
                     _syncState.value = _syncState.value.copy(
                         scheduleLoading = false,
-                        scheduleError = message
+                        scheduleError = message,
+                        needsWebVpnLoginPrompt = isVpnOrNetworkFailure(message)
                     )
                 }
             }
@@ -698,15 +813,26 @@ class ExamCenterViewModel(
 
         classroomJob = viewModelScope.launch {
             initialRestoreJob.join()
-            if (!jwglxtClient.isLoggedIn()) {
+            if (!hasAnyJwglxtSession()) {
                 _syncState.value = _syncState.value.copy(classroomsLoading = false)
                 return@launch
             }
 
             try {
-                val allCampusItems = jwglxtClient.fetchClassrooms(
-                    JwglxtClassroomQuery(campusId = normalizedCampusId)
+                val fetched = executeWithWebVpnFallback(
+                    directCall = {
+                        jwglxtClient.fetchClassrooms(
+                            JwglxtClassroomQuery(campusId = normalizedCampusId)
+                        )
+                    },
+                    webVpnCall = { vpnSession ->
+                        jwglxtClient.fetchClassrooms(
+                            JwglxtClassroomQuery(campusId = normalizedCampusId),
+                            webVpnSession = vpnSession
+                        )
+                    }
                 )
+                val allCampusItems = fetched.value
                 val fetchedAt = Clock.System.now().toEpochMilliseconds()
                 loadedClassroomCampusId = normalizedCampusId
 
@@ -728,15 +854,15 @@ class ExamCenterViewModel(
                     classroomsError = null,
                     classroomsFetchedAt = fetchedAt,
                     jwglxtLoggedIn = true,
-                    jwglxtError = null
+                    jwglxtError = null,
+                    jwglxtSessionSource = if (fetched.usedWebVpn) JwglxtSession.SOURCE_WEBVPN else jwglxtClient.getSessionSource(),
+                    needsWebVpnLoginPrompt = false
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val stillLoggedIn = jwglxtClient.isLoggedIn()
-                val message = (e as? ExamSyncException)?.message
-                    ?: e.message?.takeIf { it.isNotBlank() }
-                    ?: "获取场地列表失败，请检查网络连接后重试"
+                val stillLoggedIn = hasAnyJwglxtSession() && e !is WebVpnSessionExpiredException
+                val message = extractErrorMessage(e, "获取场地列表失败，请检查网络连接后重试")
 
                 if (!stillLoggedIn) {
                     loadedClassroomCampusId = null
@@ -746,12 +872,15 @@ class ExamCenterViewModel(
                         jwglxtLoggedIn = false,
                         jwglxtBusy = false,
                         jwglxtError = message,
-                        dataSourceMode = DATA_SOURCE_PUBLIC
+                        jwglxtSessionSource = JwglxtSession.SOURCE_DIRECT,
+                        dataSourceMode = DATA_SOURCE_PUBLIC,
+                        needsWebVpnLoginPrompt = true
                     )
                 } else {
                     _syncState.value = _syncState.value.copy(
                         classroomsLoading = false,
-                        classroomsError = message
+                        classroomsError = message,
+                        needsWebVpnLoginPrompt = isVpnOrNetworkFailure(message)
                     )
                 }
             }
@@ -786,7 +915,7 @@ class ExamCenterViewModel(
     }
 
     /**
-     * 通过已登录的教务系统会话拉取个人考试安排（含精确考场与座位信息）。
+     * 通过已登录的教务系统会话拉取个人考试安排（优先校园网直连，失败时静默回退至有效 WebVPN 会话）。
      */
     private suspend fun syncPersonalExams(silentErrors: Boolean = false) {
         _syncState.value = _syncState.value.copy(
@@ -797,7 +926,11 @@ class ExamCenterViewModel(
         )
 
         try {
-            val rawExams = jwglxtClient.fetchPersonalExams()
+            val fetched = executeWithWebVpnFallback(
+                directCall = { jwglxtClient.fetchPersonalExams() },
+                webVpnCall = { vpnSession -> jwglxtClient.fetchPersonalExams(webVpnSession = vpnSession) }
+            )
+            val rawExams = fetched.value
             val nowMillis = Clock.System.now().toEpochMilliseconds()
             appSettingsRepository.saveNjuptExamLastCheckedAt(nowMillis)
 
@@ -812,39 +945,50 @@ class ExamCenterViewModel(
             appSettingsRepository.saveNjuptExamSnapshot(PERSONAL_EXAMS_SNAPSHOT_KEY, mergedExams)
             appSettingsRepository.saveNjuptExamSource(EXAM_SOURCE_JWGLXT)
 
+            val arrangementChanges = recordExamChangesAndNotify(PERSONAL_EXAMS_SNAPSHOT_KEY, mergedExams)
+
+            _syncState.value = _syncState.value.copy(
+                isQuerying = false,
+                hasQueried = true,
+                exams = mergedExams,
+                errorMessage = null,
+                source = EXAM_SOURCE_JWGLXT,
+                lastCheckedAt = nowMillis,
+                diff = diff,
+                importMessage = null,
+                tableHasClassColumn = false,
+                jwglxtLoggedIn = true,
+                jwglxtError = null,
+                jwglxtSessionSource = if (fetched.usedWebVpn) JwglxtSession.SOURCE_WEBVPN else jwglxtClient.getSessionSource(),
+                dataSourceMode = DATA_SOURCE_PERSONAL,
+                pendingExamChanges = if (arrangementChanges.isNotEmpty()) {
+                    arrangementChanges
+                } else {
+                    _syncState.value.pendingExamChanges
+                },
+                needsWebVpnLoginPrompt = false
+            )
+            if (_syncState.value.schedule == null) {
+                loadSchedule(silentErrors = true)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val isWebVpnExpired = e is WebVpnSessionExpiredException
+            val stillLoggedIn = !isWebVpnExpired && hasAnyJwglxtSession()
+            val message = extractErrorMessage(e, "获取个人考试失败，请检查网络连接后重试")
+
+            if (!stillLoggedIn) {
                 _syncState.value = _syncState.value.copy(
                     isQuerying = false,
-                    hasQueried = true,
-                    exams = mergedExams,
-                    errorMessage = null,
-                    source = EXAM_SOURCE_JWGLXT,
-                    lastCheckedAt = nowMillis,
-                    diff = diff,
-                    importMessage = null,
-                    tableHasClassColumn = false,
-                    jwglxtLoggedIn = true,
-                    jwglxtError = null,
-                    jwglxtSessionSource = jwglxtClient.getSessionSource(),
-                    dataSourceMode = DATA_SOURCE_PERSONAL
+                    jwglxtLoggedIn = false,
+                    jwglxtBusy = false,
+                    jwglxtError = if (silentErrors && !isWebVpnExpired) null else message,
+                    jwglxtSessionSource = JwglxtSession.SOURCE_DIRECT,
+                    dataSourceMode = DATA_SOURCE_PUBLIC,
+                    errorMessage = if (silentErrors && !isWebVpnExpired) null else message,
+                    needsWebVpnLoginPrompt = true
                 )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val stillLoggedIn = jwglxtClient.isLoggedIn()
-                val message = (e as? ExamSyncException)?.message
-                    ?: e.message?.takeIf { it.isNotBlank() }
-                    ?: "获取个人考试失败，请检查网络连接后重试"
-
-                if (!stillLoggedIn) {
-                    _syncState.value = _syncState.value.copy(
-                        isQuerying = false,
-                        jwglxtLoggedIn = false,
-                        jwglxtBusy = false,
-                        jwglxtError = if (silentErrors) null else message,
-                        jwglxtSessionSource = JwglxtSession.SOURCE_DIRECT,
-                        dataSourceMode = DATA_SOURCE_PUBLIC,
-                        errorMessage = null
-                    )
             } else if (silentErrors) {
                 _syncState.value = _syncState.value.copy(
                     isQuerying = false,
@@ -858,7 +1002,8 @@ class ExamCenterViewModel(
                     errorMessage = message,
                     diff = null,
                     tableHasClassColumn = false,
-                    dataSourceMode = DATA_SOURCE_PERSONAL
+                    dataSourceMode = DATA_SOURCE_PERSONAL,
+                    needsWebVpnLoginPrompt = isVpnOrNetworkFailure(message)
                 )
             }
         }
@@ -963,6 +1108,12 @@ class ExamCenterViewModel(
                     }
                     appSettingsRepository.saveNjuptExamSnapshot(snapshotKey, exams)
                     appSettingsRepository.saveNjuptExamSource(EXAM_SOURCE_JWC)
+                    val changeCandidates = if (tableHasClassColumn) {
+                        matchedExams
+                    } else {
+                        matchedExams.filter { it.matchState == ExamMatchState.Matched }
+                    }
+                    val arrangementChanges = recordExamChangesAndNotify(snapshotKey, changeCandidates)
 
                     _syncState.value = _syncState.value.copy(
                         isQuerying = false,
@@ -979,21 +1130,32 @@ class ExamCenterViewModel(
                         },
                         importMessage = null,
                         myCoursesLoaded = myCoursesLoaded,
-                        tableHasClassColumn = tableHasClassColumn
+                        tableHasClassColumn = tableHasClassColumn,
+                        pendingExamChanges = if (arrangementChanges.isNotEmpty()) {
+                            arrangementChanges
+                        } else {
+                            _syncState.value.pendingExamChanges
+                        },
+                        needsWebVpnLoginPrompt = false
                     )
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val validWebVpn = runCatching { jwglxtSessionRepository.loadValidWebVpnSession() }.getOrNull()
+                if (validWebVpn != null) {
+                    syncPersonalExams(silentErrors = false)
+                    return@launch
+                }
+                val message = extractErrorMessage(e, "网络连接失败，请检查网络后重试")
                 _syncState.value = _syncState.value.copy(
                     isQuerying = false,
                     hasQueried = true,
                     exams = emptyList(),
-                    errorMessage = (e as? ExamSyncException)?.message
-                        ?: e.message?.takeIf { it.isNotBlank() }
-                        ?: "网络连接失败，请检查网络后重试",
+                    errorMessage = message,
                     diff = null,
-                    myCoursesLoaded = false
+                    myCoursesLoaded = false,
+                    needsWebVpnLoginPrompt = true
                 )
             }
         }
@@ -1012,12 +1174,17 @@ class ExamCenterViewModel(
             initialRestoreJob.join()
             val lastCheckedAt = appSettingsRepository.getNjuptExamLastCheckedAt().first()
 
-            if (jwglxtClient.isLoggedIn()) {
+            if (hasAnyJwglxtSession()) {
                 val cachedPersonal = appSettingsRepository.getNjuptExamSnapshot(PERSONAL_EXAMS_SNAPSHOT_KEY)
+                val effectiveSource = if (jwglxtClient.hasDirectSession()) {
+                    JwglxtSession.SOURCE_DIRECT
+                } else {
+                    JwglxtSession.SOURCE_WEBVPN
+                }
                 _syncState.value = _syncState.value.copy(
                     jwglxtLoggedIn = true,
                     jwglxtBusy = false,
-                    jwglxtSessionSource = jwglxtClient.getSessionSource(),
+                    jwglxtSessionSource = effectiveSource,
                     dataSourceMode = DATA_SOURCE_PERSONAL,
                     source = EXAM_SOURCE_JWGLXT,
                     lastCheckedAt = lastCheckedAt.takeIf { it > 0L },
@@ -1030,11 +1197,9 @@ class ExamCenterViewModel(
                 if (cachedPersonal == null || nowMillis - lastCheckedAt > EXAM_CHECK_INTERVAL_MILLIS) {
                     syncPersonalExams(silentErrors = true)
                 }
-                return@launch
-            }
-            if (_syncState.value.jwglxtLoggedIn &&
-                _syncState.value.jwglxtSessionSource == JwglxtSession.SOURCE_WEBVPN
-            ) {
+                if (_syncState.value.schedule == null) {
+                    loadSchedule(silentErrors = true)
+                }
                 return@launch
             }
 
@@ -1138,6 +1303,12 @@ class ExamCenterViewModel(
                     }
                     appSettingsRepository.saveNjuptExamSnapshot(snapshotKey, exams)
                     appSettingsRepository.saveNjuptExamSource(EXAM_SOURCE_JWC)
+                    val changeCandidates = if (tableHasClassColumn) {
+                        matchedExams
+                    } else {
+                        matchedExams.filter { it.matchState == ExamMatchState.Matched }
+                    }
+                    val arrangementChanges = recordExamChangesAndNotify(snapshotKey, changeCandidates)
 
                     _syncState.value = _syncState.value.copy(
                         hasQueried = true,
@@ -1152,7 +1323,12 @@ class ExamCenterViewModel(
                             _syncState.value.showOnlyMyCourses
                         },
                         myCoursesLoaded = latestCoursesLoaded,
-                        tableHasClassColumn = tableHasClassColumn
+                        tableHasClassColumn = tableHasClassColumn,
+                        pendingExamChanges = if (arrangementChanges.isNotEmpty()) {
+                            arrangementChanges
+                        } else {
+                            _syncState.value.pendingExamChanges
+                        }
                     )
                 }
             } catch (e: CancellationException) {
@@ -1296,6 +1472,96 @@ class ExamCenterViewModel(
             .filter { it.matchState == ExamMatchState.Matched }
         return computeExamDiff(previousMatched, currentMatched)
     }
+
+    private data class FallbackFetchResult<T>(
+        val value: T,
+        val usedWebVpn: Boolean
+    )
+
+    private suspend fun hasAnyJwglxtSession(): Boolean =
+        jwglxtClient.isLoggedIn() ||
+            runCatching { jwglxtSessionRepository.loadValidWebVpnSession() != null }.getOrDefault(false)
+
+    /**
+     * 统一教务数据加载顺序：
+     * 1. 若存在校园网直连会话，优先直连请求；
+     * 2. 直连失败（或无直连会话）且存在 8 小时内的有效 WebVPN 会话，静默使用 WebVPN 模式重试；
+     * 3. WebVPN 会话失效时清理本地 WebVPN 会话并抛出 [WebVpnSessionExpiredException]。
+     */
+    private suspend fun <T> executeWithWebVpnFallback(
+        directCall: suspend () -> T,
+        webVpnCall: suspend (WebVpnSession) -> T
+    ): FallbackFetchResult<T> {
+        if (jwglxtClient.hasDirectSession()) {
+            try {
+                return FallbackFetchResult(directCall(), usedWebVpn = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (directError: Exception) {
+                val vpnSession = runCatching { jwglxtSessionRepository.loadValidWebVpnSession() }
+                    .getOrNull()
+                    ?: throw directError
+                return try {
+                    FallbackFetchResult(webVpnCall(vpnSession), usedWebVpn = true)
+                } catch (expired: WebVpnSessionExpiredException) {
+                    runCatching { jwglxtSessionRepository.clearWebVpnSession() }
+                    throw expired
+                }
+            }
+        }
+
+        val vpnSession = runCatching { jwglxtSessionRepository.loadValidWebVpnSession() }.getOrNull()
+        if (vpnSession != null) {
+            return try {
+                FallbackFetchResult(webVpnCall(vpnSession), usedWebVpn = true)
+            } catch (expired: WebVpnSessionExpiredException) {
+                runCatching { jwglxtSessionRepository.clearWebVpnSession() }
+                throw expired
+            }
+        }
+
+        if (jwglxtClient.isLoggedIn()) {
+            return FallbackFetchResult(
+                directCall(),
+                usedWebVpn = jwglxtClient.getSessionSource() == JwglxtSession.SOURCE_WEBVPN
+            )
+        }
+
+        throw ExamSyncException("请先登录教务系统或通过 WebVPN 登录")
+    }
+
+    private suspend fun recordExamChangesAndNotify(
+        snapshotKey: String,
+        currentExams: List<ExamImportItem>
+    ): List<ExamArrangementChange> {
+        val previous = examChangeSnapshotRepository.loadSnapshot(snapshotKey)
+        val changes = if (previous != null) {
+            withContext(Dispatchers.Default) {
+                detectExamArrangementChanges(previous, currentExams)
+            }
+        } else {
+            emptyList()
+        }
+        examChangeSnapshotRepository.saveSnapshot(snapshotKey, currentExams)
+        if (changes.isNotEmpty()) {
+            examChangeSnapshotRepository.savePendingChanges(changes)
+            PlatformExamChangeNotifier.notifyExamChanges(changes)
+        }
+        return changes
+    }
+
+    private fun extractErrorMessage(e: Exception, fallback: String): String =
+        (e as? ExamSyncException)?.message
+            ?: e.message?.takeIf { it.isNotBlank() }
+            ?: fallback
+
+    private fun isVpnOrNetworkFailure(message: String): Boolean =
+        message.contains("校园网") ||
+            message.contains("VPN", ignoreCase = true) ||
+            message.contains("网络") ||
+            message.contains("超时") ||
+            message.contains("WebVPN", ignoreCase = true) ||
+            message.contains("会话")
 
     private data class ExamDedupKey(
         val normalizedCourseName: String,
@@ -1446,7 +1712,10 @@ data class ExamCenterSyncUiState(
     val classroomQuery: JwglxtClassroomQuery = JwglxtClassroomQuery(),
     val classroomOnlyBorrowable: Boolean = false,
     val classroomsFetchedAt: Long? = null,
-    val syncStatusMessage: String? = null
+    val syncStatusMessage: String? = null,
+    val savedStudentId: String? = null,
+    val pendingExamChanges: List<ExamArrangementChange> = emptyList(),
+    val needsWebVpnLoginPrompt: Boolean = false
 )
 
 /**
