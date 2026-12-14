@@ -67,6 +67,7 @@ object WidgetUpdateDebouncer {
 suspend fun updateAllWidgets(context: Context) {
     WidgetUpdateDebouncer.requestUpdate(context)
     com.xingheyuzhuan.shiguangschedule.widget.agenda.AgendaWidgetUpdateDebouncer.requestUpdate(context)
+    com.xingheyuzhuan.shiguangschedule.widget.next_class.NextClassWidgetProvider.sendRefreshBroadcast(context)
 }
 
 /**

@@ -69,4 +69,19 @@
     <string name="text_no_course">No courses</string>
     <string name="widget_course_remaining_count">%1$d left</string>
     <string name="intent_import_course_table">Import Schedule</string>
+    <string name="widget_name_next_class">Next Class / Next Exam (4x2)</string>
+    <string name="widget_next_class_badge_class">Next Class</string>
+    <string name="widget_next_class_badge_ongoing">In Progress</string>
+    <string name="widget_next_class_badge_exam">Next Exam</string>
+    <string name="widget_next_class_ongoing">In progress</string>
+    <string name="widget_next_class_minutes_left">In %1$d min</string>
+    <string name="widget_next_class_exam_days_left">In %1$d days</string>
+    <string name="widget_next_class_exam_today">Today</string>
+    <string name="widget_next_class_empty_title">No more classes today</string>
+    <string name="widget_next_class_empty_hint">Tap to open schedule &amp; exams</string>
+    <string name="widget_next_class_fallback_title">No more classes today</string>
+    <string name="widget_next_class_fallback_hint">Tap to open app and refresh</string>
+    <string name="widget_next_class_unknown_location">Location TBD</string>
+    <string name="widget_next_class_unknown_exam_location">Room TBD</string>
+    <string name="widget_next_class_loading">Loading next class...</string>
 </resources>

@@ -12,6 +12,7 @@ import com.xingheyuzhuan.shiguangschedule.data.db.main.CourseTableConfigDao
 import com.xingheyuzhuan.shiguangschedule.data.db.main.CourseTableDao
 import com.xingheyuzhuan.shiguangschedule.data.model.AppSettingsModel
 import com.xingheyuzhuan.shiguangschedule.data.model.schedule_style.ScheduleGridStyleProto
+import com.xingheyuzhuan.shiguangschedule.tool.PlatformWidgetRefresher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -300,6 +301,7 @@ class AppSettingsRepository(
             prefs[AppSettingsModel.KEY_BACKGROUND_IMAGE_PATH_DARK] = newSettings.backgroundImagePath.dark
             prefs[AppSettingsModel.KEY_DEVELOPER_MODE_ENABLED] = newSettings.developerModeEnabled
         }
+        PlatformWidgetRefresher.refreshNextClassWidget()
     }
 
     /**
@@ -383,6 +385,7 @@ class AppSettingsRepository(
             else -> newConfig
         }
         courseTableConfigDao.insertOrUpdate(constrainedConfig)
+        PlatformWidgetRefresher.refreshNextClassWidget()
     }
 
     // 业务算法 (时间、周次计算)
@@ -450,6 +453,7 @@ class AppSettingsRepository(
 
         val updatedConfig = currentConfig.copy(semesterStartDate = newStartDate)
         courseTableConfigDao.insertOrUpdate(updatedConfig)
+        PlatformWidgetRefresher.refreshNextClassWidget()
     }
 
     /**

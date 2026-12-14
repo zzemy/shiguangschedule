@@ -397,6 +397,8 @@ private fun GeneralSettingsSection(
  */
 @Composable
 private fun AdvancedSettingsSection(onNavigate: (Destination) -> Unit) {
+    var showWidgetGuideDialog by remember { mutableStateOf(false) }
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -446,6 +448,11 @@ private fun AdvancedSettingsSection(onNavigate: (Destination) -> Unit) {
                 onClick = { onNavigate(Destination.WidgetStyleSettings) }
             )
             SettingItem(
+                title = "添加桌面小组件",
+                subtitle = "查看如何长按桌面添加「下节课 / 下一场考试」等小组件",
+                onClick = { showWidgetGuideDialog = true }
+            )
+            SettingItem(
                 title = stringResource(Res.string.holiday_management_title),
                 subtitle = stringResource(Res.string.holiday_management_desc),
                 onClick = { onNavigate(Destination.HolidayManagement) }
@@ -457,6 +464,29 @@ private fun AdvancedSettingsSection(onNavigate: (Destination) -> Unit) {
                 icon = vectorResource(Res.drawable.more_horiz_24px)
             )
         }
+    }
+
+    if (showWidgetGuideDialog) {
+        AlertDialog(
+            onDismissRequest = { showWidgetGuideDialog = false },
+            title = { Text("添加桌面小组件") },
+            text = {
+                Text(
+                    text = "请按以下步骤将小组件添加到手机桌面：\n\n" +
+                        "1. 返回手机桌面，在空白处长按（或双指捏合）进入桌面编辑模式；\n" +
+                        "2. 点击底部的「添加工具」「小组件」或「微件」入口；\n" +
+                        "3. 找到「拾光南邮」，选择「下节课 / 下一场考试 (4x2)」或其他课表小组件；\n" +
+                        "4. 长按并拖动到桌面空位松手即可完成添加。\n\n" +
+                        "提示：若长时间未自动刷新，可在系统设置中允许应用自启动或取消电池优化限制。",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showWidgetGuideDialog = false }) {
+                    Text(stringResource(Res.string.action_confirm))
+                }
+            }
+        )
     }
 }
 

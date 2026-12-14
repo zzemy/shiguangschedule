@@ -157,6 +157,22 @@
                 android:resource="@xml/shiguangschedule_agenda_compact_widget" />
         </receiver>
 
+        <receiver
+            android:name=".widget.next_class.NextClassWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_name_next_class">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.xingheyuzhuan.shiguangschedule.ACTION_NEXT_CLASS_WIDGET_REFRESH" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/shiguangschedule_next_class_widget" />
+        </receiver>
+
         <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"

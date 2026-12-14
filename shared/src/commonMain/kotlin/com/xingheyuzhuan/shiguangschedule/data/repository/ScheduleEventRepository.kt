@@ -2,6 +2,7 @@ package com.xingheyuzhuan.shiguangschedule.data.repository
 
 import com.xingheyuzhuan.shiguangschedule.data.db.main.ScheduleEvent
 import com.xingheyuzhuan.shiguangschedule.data.db.main.ScheduleEventDao
+import com.xingheyuzhuan.shiguangschedule.tool.PlatformWidgetRefresher
 import kotlinx.coroutines.flow.Flow
 import org.koin.core.annotation.Single
 
@@ -79,6 +80,7 @@ class ScheduleEventRepository(
      */
     suspend fun insertEvent(event: ScheduleEvent) {
         scheduleEventDao.insertEvent(event)
+        PlatformWidgetRefresher.refreshNextClassWidget()
     }
 
     /**
@@ -86,6 +88,7 @@ class ScheduleEventRepository(
      */
     suspend fun insertEvents(events: List<ScheduleEvent>) {
         scheduleEventDao.insertEvents(events)
+        PlatformWidgetRefresher.refreshNextClassWidget()
     }
 
     /**
@@ -93,6 +96,7 @@ class ScheduleEventRepository(
      */
     suspend fun updateEvent(event: ScheduleEvent) {
         scheduleEventDao.updateEvent(event)
+        PlatformWidgetRefresher.refreshNextClassWidget()
     }
 
     /**
@@ -100,5 +104,6 @@ class ScheduleEventRepository(
      */
     suspend fun deleteEvent(event: ScheduleEvent) {
         scheduleEventDao.deleteEvent(event)
+        PlatformWidgetRefresher.refreshNextClassWidget()
     }
 }

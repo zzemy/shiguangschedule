@@ -77,5 +77,20 @@
     <string name="status_current_week_format">第 %1$d 周</string>
     <string name="text_no_course">无课程</string>
     <string name="intent_import_course_table">导入课表</string>
+    <string name="widget_name_next_class">下节课 / 下一场考试 (4x2)</string>
+    <string name="widget_next_class_badge_class">下节课</string>
+    <string name="widget_next_class_badge_ongoing">上课中</string>
+    <string name="widget_next_class_badge_exam">下一场考试</string>
+    <string name="widget_next_class_ongoing">正在进行</string>
+    <string name="widget_next_class_minutes_left">还有 %1$d 分钟</string>
+    <string name="widget_next_class_exam_days_left">还有 %1$d 天</string>
+    <string name="widget_next_class_exam_today">今天</string>
+    <string name="widget_next_class_empty_title">今天没有课了</string>
+    <string name="widget_next_class_empty_hint">点击打开应用查看课表与考试</string>
+    <string name="widget_next_class_fallback_title">今天没有课了</string>
+    <string name="widget_next_class_fallback_hint">点击打开拾光南邮刷新数据</string>
+    <string name="widget_next_class_unknown_location">地点待定</string>
+    <string name="widget_next_class_unknown_exam_location">考场待定</string>
+    <string name="widget_next_class_loading">正在加载下节课...</string>
 
 </resources>

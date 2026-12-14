@@ -70,4 +70,19 @@
     <string name="widget_course_remaining_count">剩餘 %1$d 節</string>
 
     <string name="intent_import_course_table">匯入課表</string>
+    <string name="widget_name_next_class">下節課 / 下一場考試 (4x2)</string>
+    <string name="widget_next_class_badge_class">下節課</string>
+    <string name="widget_next_class_badge_ongoing">上課中</string>
+    <string name="widget_next_class_badge_exam">下一場考試</string>
+    <string name="widget_next_class_ongoing">正在進行</string>
+    <string name="widget_next_class_minutes_left">還有 %1$d 分鐘</string>
+    <string name="widget_next_class_exam_days_left">還有 %1$d 天</string>
+    <string name="widget_next_class_exam_today">今天</string>
+    <string name="widget_next_class_empty_title">今天沒有課了</string>
+    <string name="widget_next_class_empty_hint">點擊開啟應用程式檢視課表與考試</string>
+    <string name="widget_next_class_fallback_title">今天沒有課了</string>
+    <string name="widget_next_class_fallback_hint">點擊開啟拾光課程表重新整理</string>
+    <string name="widget_next_class_unknown_location">地點待定</string>
+    <string name="widget_next_class_unknown_exam_location">考場待定</string>
+    <string name="widget_next_class_loading">正在載入下節課...</string>
 </resources>

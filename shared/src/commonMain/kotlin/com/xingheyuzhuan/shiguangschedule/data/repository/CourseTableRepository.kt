@@ -11,6 +11,7 @@ import com.xingheyuzhuan.shiguangschedule.data.db.main.CourseWeekDao
 import com.xingheyuzhuan.shiguangschedule.data.db.main.CourseWithWeeks
 import com.xingheyuzhuan.shiguangschedule.data.db.main.TimeSlot
 import com.xingheyuzhuan.shiguangschedule.data.db.main.TimeTable
+import com.xingheyuzhuan.shiguangschedule.tool.PlatformWidgetRefresher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -146,6 +147,7 @@ class CourseTableRepository(
             return false
         }
         courseTableDao.delete(courseTable)
+        PlatformWidgetRefresher.refreshNextClassWidget()
         return true
     }
 
@@ -185,6 +187,7 @@ class CourseTableRepository(
             CourseWeek(courseId = processedCourse.id, weekNumber = week)
         }
         courseWeekDao.updateCourseWeeks(processedCourse.id, courseWeeks)
+        PlatformWidgetRefresher.refreshNextClassWidget()
     }
 
     /**
@@ -192,6 +195,7 @@ class CourseTableRepository(
      */
     suspend fun deleteCourse(course: Course) {
         courseDao.delete(course)
+        PlatformWidgetRefresher.refreshNextClassWidget()
     }
 
     /**
@@ -202,6 +206,7 @@ class CourseTableRepository(
     suspend fun deleteCoursesByIds(courseIds: List<String>) {
         if (courseIds.isEmpty()) return
         courseDao.deleteCoursesByIds(courseIds)
+        PlatformWidgetRefresher.refreshNextClassWidget()
     }
 
     /**
@@ -213,6 +218,7 @@ class CourseTableRepository(
     suspend fun deleteCoursesByNames(tableId: String, courseNames: List<String>) {
         if (courseNames.isEmpty() || tableId.isBlank()) return
         courseDao.deleteCoursesByNames(tableId, courseNames)
+        PlatformWidgetRefresher.refreshNextClassWidget()
     }
 
     // 在类内部定义枚举
@@ -267,6 +273,7 @@ class CourseTableRepository(
                 executeMoveInternal(targetList, fromWeek, fromDay, -1)
             }
         }
+        PlatformWidgetRefresher.refreshNextClassWidget()
     }
 
     /**
@@ -336,6 +343,7 @@ class CourseTableRepository(
                 courseWeekDao.deleteCourseWeeksForCourseAndWeek(ids, week)
             }
         }
+        PlatformWidgetRefresher.refreshNextClassWidget()
     }
 
     /**

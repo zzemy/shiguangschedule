@@ -91,9 +91,9 @@ kotlin {
                 implementation(libs.koin.annotations)
 
                 // Room 3.0 & DataStore 存储
-                implementation(libs.androidx.room3.runtime)
-                implementation(libs.androidx.datastore.preferences)
-                implementation(libs.androidx.datastore.core)
+                api(libs.androidx.room3.runtime)
+                api(libs.androidx.datastore.preferences)
+                api(libs.androidx.datastore.core)
 
                 // Wire Protobuf 运行时
                 implementation(libs.wire.runtime)
@@ -101,7 +101,7 @@ kotlin {
         }
 
         androidMain.dependencies {
-            implementation(libs.androidx.sqlite.framework)
+            api(libs.androidx.sqlite.framework)
             implementation(libs.ktor.client.okhttp)
             implementation(libs.androidx.webkit)
         }

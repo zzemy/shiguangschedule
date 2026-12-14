@@ -40,6 +40,7 @@ object AgendaWidgetUpdateDebouncer {
         updateJob = scope.launch {
             delay(delayMillis.milliseconds)
             updateAllAgendaWidgets(appContext)
+            com.xingheyuzhuan.shiguangschedule.widget.next_class.NextClassWidgetProvider.sendRefreshBroadcast(appContext)
         }
     }
 }
