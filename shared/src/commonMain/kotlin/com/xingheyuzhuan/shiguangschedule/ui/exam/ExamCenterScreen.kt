@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,8 +20,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -59,7 +62,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -81,6 +88,7 @@ import com.xingheyuzhuan.shiguangschedule.data.api.exam.semesterSortPair
 import com.xingheyuzhuan.shiguangschedule.data.db.main.ScheduleEvent
 import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSession
 import com.xingheyuzhuan.shiguangschedule.ui.schedule.components.WeekSelectorBottomSheet
+import kotlinx.coroutines.delay
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.isoDayNumber
 import kotlinx.datetime.number
@@ -143,9 +151,16 @@ fun ExamCenterScreen(
 
     var selectedScheduleWeek by rememberSaveable { mutableStateOf(1) }
     var scheduleWeekInitialized by rememberSaveable { mutableStateOf(false) }
+    var selectedGradeFilterIndex by rememberSaveable { mutableStateOf(0) }
     var showScheduleWeekPicker by remember { mutableStateOf(false) }
     var selectedScheduleEntryForDetail by remember { mutableStateOf<JwglxtScheduleEntry?>(null) }
     var selectedClassroomForDetail by remember { mutableStateOf<JwglxtClassroom?>(null) }
+
+    val selectedGradeFilter = GradeCourseTypeFilter.entries
+        .getOrElse(selectedGradeFilterIndex) { GradeCourseTypeFilter.ALL }
+    val filteredGrades = remember(state.grades, selectedGradeFilter) {
+        state.grades.filter { selectedGradeFilter.matches(it.courseType) }
+    }
 
     val classroomBuildingOptions = remember(state.allCampusClassrooms) {
         aggregateClassroomBuildings(state.allCampusClassrooms)
@@ -179,8 +194,46 @@ fun ExamCenterScreen(
     val maxScheduleSection = remember(placedScheduleCourses) {
         placedScheduleCourses.maxOfOrNull { it.entry.endSection } ?: 12
     }
-    val todayIsoWeekday = remember {
-        Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date.dayOfWeek.isoDayNumber
+    var nowDateTime by remember {
+        mutableStateOf(Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()))
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            nowDateTime = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
+        }
+    }
+    val todayIsoWeekday = nowDateTime.date.dayOfWeek.isoDayNumber
+    val nowMinutes = nowDateTime.hour * 60 + nowDateTime.minute
+    val isViewingCurrentWeek = currentTeachingWeek != null && effectiveSelectedWeek == currentTeachingWeek
+    val todayCourseCount = remember(state.schedule, currentTeachingWeek, todayIsoWeekday) {
+        val schedule = state.schedule ?: return@remember null
+        if (currentTeachingWeek == null) {
+            null
+        } else {
+            countTodayWeekCourses(schedule.entries, currentTeachingWeek, todayIsoWeekday)
+        }
+    }
+    val nextUpcomingCourse = remember(state.schedule, currentTeachingWeek, isViewingCurrentWeek, todayIsoWeekday, nowMinutes) {
+        val schedule = state.schedule ?: return@remember null
+        val week = currentTeachingWeek ?: return@remember null
+        if (!isViewingCurrentWeek) return@remember null
+        findNextUpcomingCourse(
+            entries = schedule.entries,
+            currentWeek = week,
+            todayWeekday = todayIsoWeekday,
+            nowMinutes = nowMinutes
+        )
+    }
+    val currentSectionPosition = remember(isViewingCurrentWeek, nowMinutes, maxScheduleSection) {
+        if (!isViewingCurrentWeek) {
+            null
+        } else {
+            computeCurrentSectionLinePosition(
+                nowMinutes = nowMinutes,
+                maxSection = maxScheduleSection
+            )
+        }
     }
 
     var classCode by remember(savedClassCode) {
@@ -678,13 +731,33 @@ fun ExamCenterScreen(
                             }
                         }
 
+                        if (state.grades.isNotEmpty()) {
+                            item(key = "grade_type_filter") {
+                                GradeCourseTypeFilterRow(
+                                    selectedFilter = selectedGradeFilter,
+                                    onSelectFilter = { selectedGradeFilterIndex = it.ordinal }
+                                )
+                            }
+                        }
+
                         item(key = "grade_overview") {
-                            GradeOverviewCard(
-                                grades = state.grades,
-                                loading = state.gradesLoading,
-                                fetchedAt = state.gradesFetchedAt,
-                                onRefresh = { viewModel.loadGrades(force = true) }
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                GradeOverviewCard(
+                                    grades = state.grades,
+                                    loading = state.gradesLoading,
+                                    fetchedAt = state.gradesFetchedAt,
+                                    onRefresh = { viewModel.loadGrades(force = true) }
+                                )
+                                if (state.grades.isNotEmpty()) {
+                                    GpaDistributionCard(grades = state.grades)
+                                    Text(
+                                        text = "当前筛选：${selectedGradeFilter.label}，共 ${filteredGrades.size} 门",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 4.dp)
+                                    )
+                                }
+                            }
                         }
 
                         if (state.gradesLoading && state.grades.isEmpty()) {
@@ -739,8 +812,14 @@ fun ExamCenterScreen(
                                 }
                             }
 
-                            item(key = "grade_semester_list") {
-                                GradeSemesterGroupsSection(grades = state.grades)
+                            if (filteredGrades.isEmpty()) {
+                                item(key = "grade_filtered_empty") {
+                                    GradeFilteredEmptyCard(filterLabel = selectedGradeFilter.label)
+                                }
+                            } else {
+                                item(key = "grade_semester_list") {
+                                    GradeSemesterGroupsSection(grades = filteredGrades)
+                                }
                             }
                         }
                     }
@@ -756,6 +835,7 @@ fun ExamCenterScreen(
                                 loading = state.scheduleLoading,
                                 fetchedAt = state.scheduleFetchedAt,
                                 updatedAtText = state.scheduleFetchedAt?.let(::formatExamCheckedTime),
+                                todayCourseCount = todayCourseCount,
                                 onRefresh = { viewModel.loadSchedule(force = true) }
                             )
                         }
@@ -821,13 +901,22 @@ fun ExamCenterScreen(
                                 )
                             }
 
+                            if (nextUpcomingCourse != null) {
+                                item(key = "schedule_next_course") {
+                                    NextCourseReminderCard(
+                                        nextCourse = nextUpcomingCourse,
+                                        onClick = { selectedScheduleEntryForDetail = nextUpcomingCourse.entry }
+                                    )
+                                }
+                            }
+
                             if (placedScheduleCourses.isEmpty()) {
                                 item(key = "schedule_empty_week") {
                                     ScheduleEmptyWeekCard(selectedWeek = effectiveSelectedWeek)
                                 }
                             } else {
                                 item(key = "schedule_week_grid") {
-                                    val todayWeekday = if (currentTeachingWeek == effectiveSelectedWeek) {
+                                    val todayWeekday = if (isViewingCurrentWeek) {
                                         todayIsoWeekday
                                     } else {
                                         null
@@ -836,6 +925,7 @@ fun ExamCenterScreen(
                                         placedCourses = placedScheduleCourses,
                                         maxSection = maxScheduleSection,
                                         todayWeekday = todayWeekday,
+                                        currentSectionPosition = currentSectionPosition,
                                         onCourseClick = { entry -> selectedScheduleEntryForDetail = entry }
                                     )
                                 }
@@ -1958,6 +2048,216 @@ private fun GradeStatCell(
     }
 }
 
+/**
+ * 成绩列表课程性质筛选项，按教务系统 `kcxzmc` 关键字匹配。
+ */
+internal enum class GradeCourseTypeFilter(val label: String) {
+    ALL("全部"),
+    REQUIRED("必修"),
+    ELECTIVE("选修"),
+    OPTIONAL("任选"),
+    PRACTICE("实践");
+
+    fun matches(courseType: String?): Boolean = when (this) {
+        ALL -> true
+        else -> courseType?.contains(label) == true
+    }
+}
+
+/**
+ * 绩点分档统计结果，用于极简堆叠分布条展示。
+ */
+internal data class GpaBucketCount(
+    val label: String,
+    val count: Int
+)
+
+/**
+ * 按 4.5-5.0 / 4.0-4.4 / 3.5-3.9 / 3.0-3.4 / 2.0-2.9 / <2.0 分档统计课程门数。
+ */
+internal fun computeGpaDistribution(grades: List<GradeItem>): List<GpaBucketCount> {
+    var tier45 = 0
+    var tier40 = 0
+    var tier35 = 0
+    var tier30 = 0
+    var tier20 = 0
+    var tierLow = 0
+    for (item in grades) {
+        val gpa = item.gpa
+        when {
+            gpa != null -> when {
+                gpa >= 4.5f -> tier45++
+                gpa >= 4.0f -> tier40++
+                gpa >= 3.5f -> tier35++
+                gpa >= 3.0f -> tier30++
+                gpa >= 2.0f -> tier20++
+                else -> tierLow++
+            }
+            isFailingGrade(item) -> tierLow++
+        }
+    }
+    return listOf(
+        GpaBucketCount("4.5-5.0", tier45),
+        GpaBucketCount("4.0-4.4", tier40),
+        GpaBucketCount("3.5-3.9", tier35),
+        GpaBucketCount("3.0-3.4", tier30),
+        GpaBucketCount("2.0-2.9", tier20),
+        GpaBucketCount("<2.0", tierLow)
+    )
+}
+
+/**
+ * 判断课程成绩是否不及格（百分制 < 60、绩点为 0 或文本为「不及格」）。
+ */
+internal fun isFailingGrade(item: GradeItem): Boolean {
+    val numeric = item.scoreNumeric ?: item.score?.trim()?.toFloatOrNull()
+    return (numeric != null && numeric < 60f) ||
+        (item.gpa != null && item.gpa == 0f) ||
+        item.score?.trim() == "不及格"
+}
+
+private val GPA_BUCKET_COLORS = listOf(
+    Color(0xFF2E7D32),
+    Color(0xFF558B2F),
+    Color(0xFF1E88E5),
+    Color(0xFFFB8C00),
+    Color(0xFFF4511E),
+    Color(0xFFD32F2F)
+)
+
+@Composable
+private fun GradeCourseTypeFilterRow(
+    selectedFilter: GradeCourseTypeFilter,
+    onSelectFilter: (GradeCourseTypeFilter) -> Unit
+) {
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(GradeCourseTypeFilter.entries, key = { it.name }) { filter ->
+            FilterChip(
+                selected = filter == selectedFilter,
+                onClick = { onSelectFilter(filter) },
+                label = { Text(filter.label) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun GpaDistributionCard(grades: List<GradeItem>) {
+    val buckets = remember(grades) { computeGpaDistribution(grades) }
+    val totalCount = buckets.sumOf { it.count }
+
+    OutlinedCard(
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "绩点分布",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "共 $totalCount 门",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (totalCount == 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                )
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(5.dp)),
+                    horizontalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    buckets.forEachIndexed { index, bucket ->
+                        if (bucket.count > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(bucket.count.toFloat())
+                                    .fillMaxHeight()
+                                    .background(GPA_BUCKET_COLORS[index])
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                buckets.chunked(3).forEachIndexed { rowIdx, rowBuckets ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowBuckets.forEachIndexed { colIdx, bucket ->
+                            val color = GPA_BUCKET_COLORS[rowIdx * 3 + colIdx]
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(color)
+                                )
+                                Text(
+                                    text = "${bucket.label}: ${bucket.count}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GradeFilteredEmptyCard(filterLabel: String) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        ),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = "当前筛选「$filterLabel」下暂无课程",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(16.dp)
+        )
+    }
+}
+
 @Composable
 private fun GradeEmptyCard() {
     Card(
@@ -2000,6 +2300,9 @@ private fun GradeSemesterGroupsSection(grades: List<GradeItem>) {
             val headerTitle = remember(semesterKey, items) {
                 formatSemesterTitle(items.firstOrNull(), semesterKey)
             }
+            val semesterGpa = remember(items) {
+                computeGradeOverview(items).weightedGpa
+            }
 
             OutlinedCard(
                 shape = RoundedCornerShape(16.dp),
@@ -2025,6 +2328,15 @@ private fun GradeSemesterGroupsSection(grades: List<GradeItem>) {
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.weight(1f)
                         )
+                        if (semesterGpa != null) {
+                            Text(
+                                text = "GPA ${formatDecimal(semesterGpa.toDouble(), 2)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
                         Text(
                             text = "${items.size} 门",
                             style = MaterialTheme.typography.labelMedium,
@@ -2066,9 +2378,8 @@ private fun GradeCourseRowCard(item: GradeItem) {
     val displayScore = item.scoreNumeric?.let(::formatCompactFloat)
         ?: item.score?.takeIf { it.isNotBlank() }
         ?: "--"
-    val isLowScore = (item.scoreNumeric != null && item.scoreNumeric < 60f) ||
-        (item.gpa != null && item.gpa == 0f) ||
-        item.score == "不及格"
+    val isFailed = isFailingGrade(item)
+    val errorAccentColor = MaterialTheme.colorScheme.error
 
     Card(
         colors = CardDefaults.cardColors(
@@ -2080,7 +2391,16 @@ private fun GradeCourseRowCard(item: GradeItem) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .drawBehind {
+                    if (isFailed) {
+                        drawRect(
+                            color = errorAccentColor,
+                            topLeft = Offset.Zero,
+                            size = Size(4.dp.toPx(), size.height)
+                        )
+                    }
+                }
+                .padding(start = if (isFailed) 14.dp else 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
@@ -2088,17 +2408,40 @@ private fun GradeCourseRowCard(item: GradeItem) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = item.courseName,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = item.courseName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f, fill = false),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (isFailed) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MaterialTheme.colorScheme.errorContainer)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "挂科",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = displayScore,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.ExtraBold,
-                    color = if (isLowScore) {
+                    color = if (isFailed) {
                         MaterialTheme.colorScheme.error
                     } else {
                         MaterialTheme.colorScheme.primary

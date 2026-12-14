@@ -1,9 +1,14 @@
 package com.xingheyuzhuan.shiguangschedule.data.api.exam
 
+import com.xingheyuzhuan.shiguangschedule.ui.exam.computeCurrentSectionLinePosition
+import com.xingheyuzhuan.shiguangschedule.ui.exam.countTodayWeekCourses
+import com.xingheyuzhuan.shiguangschedule.ui.exam.findNextUpcomingCourse
 import com.xingheyuzhuan.shiguangschedule.ui.exam.layoutJwglxtScheduleWeek
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -193,11 +198,68 @@ class JwglxtScheduleTest {
         assertEquals(2, placedA.subColumnCount)
         assertEquals(2, placedB.subColumnCount)
         assertEquals(setOf(0, 1), setOf(placedA.subColumnIndex, placedB.subColumnIndex))
+        assertTrue(placedA.hasConflict)
+        assertTrue(placedB.hasConflict)
 
         assertEquals(1, placedC.subColumnCount)
         assertEquals(0, placedC.subColumnIndex)
+        assertFalse(placedC.hasConflict)
 
         val week4Placed = layoutJwglxtScheduleWeek(listOf(entryA, entryB, entryC, entryWeek4Only), week = 4)
         assertEquals(listOf("仅第4周课程"), week4Placed.map { it.entry.courseName })
+    }
+
+    @Test
+    fun scheduleEnhancementHelpers_countTodayAndFindNextUpcomingAndSectionLine() {
+        val entries = listOf(
+            JwglxtScheduleEntry(
+                courseName = "高等数学",
+                classroom = "教3-201",
+                weekday = 2,
+                startSection = 1,
+                endSection = 2,
+                weeks = setOf(1, 2, 3),
+                weekText = "1-3周"
+            ),
+            JwglxtScheduleEntry(
+                courseName = "数据结构",
+                classroom = "教2-410",
+                weekday = 2,
+                startSection = 3,
+                endSection = 4,
+                weeks = setOf(2),
+                weekText = "2周"
+            ),
+            JwglxtScheduleEntry(
+                courseName = "大学物理",
+                classroom = "教1-101",
+                weekday = 2,
+                startSection = 6,
+                endSection = 7,
+                weeks = setOf(4),
+                weekText = "4周"
+            )
+        )
+
+        assertEquals(2, countTodayWeekCourses(entries, currentWeek = 2, todayWeekday = 2))
+        assertEquals(0, countTodayWeekCourses(entries, currentWeek = null, todayWeekday = 2))
+
+        // 08:20 时第 1 节已开始（08:00），下一节应为第 3 节（09:50），距开始 90 分钟
+        val next = findNextUpcomingCourse(
+            entries = entries,
+            currentWeek = 2,
+            todayWeekday = 2,
+            nowMinutes = 8 * 60 + 20
+        )
+        assertNotNull(next)
+        assertEquals("数据结构", next.entry.courseName)
+        assertEquals("09:50", next.startTimeText)
+        assertEquals(90, next.minutesUntilStart)
+
+        // 08:00-08:45 第 1 节中点应接近 0.5；非上课时间返回 null
+        val midSection1 = computeCurrentSectionLinePosition(nowMinutes = 8 * 60 + 22, maxSection = 12)
+        assertNotNull(midSection1)
+        assertTrue(midSection1 in 0.45f..0.55f)
+        assertNull(computeCurrentSectionLinePosition(nowMinutes = 23 * 60, maxSection = 12))
     }
 }

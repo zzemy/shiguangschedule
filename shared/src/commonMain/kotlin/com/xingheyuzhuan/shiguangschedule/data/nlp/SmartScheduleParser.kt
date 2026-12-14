@@ -60,7 +60,7 @@ object SmartScheduleParser {
         """(?:-+|－+|—+|–+|~+|～+|至|到)"""
 
     /** 南邮标准节次作息（分钟），索引 0 对应第 1 节。 */
-    private val SECTION_TIME_RANGES = listOf(
+    internal val SECTION_TIME_RANGES = listOf(
         8 * 60 to 8 * 60 + 45,          // 第 1 节 08:00-08:45
         8 * 60 + 50 to 9 * 60 + 35,     // 第 2 节 08:50-09:35
         9 * 60 + 50 to 10 * 60 + 35,    // 第 3 节 09:50-10:35
@@ -77,10 +77,10 @@ object SmartScheduleParser {
 
     private val WEEK_RANGE_REGEX = Regex(
         """(?:第\s*)?($NUMBER_TOKEN)\s*(?:周)?\s*$RANGE_CONNECTOR\s*""" +
-            """(?:第\s*)?($NUMBER_TOKEN)\s*周(?:次)?"""
+            """(?:第\s*)?($NUMBER_TOKEN)\s*周(?:次)?(?:\s*[（(]\s*[单双]\s*[)）]|\s*[单双]周?)?"""
     )
     private val WEEK_SINGLE_REGEX = Regex(
-        """(?:第\s*)?($NUMBER_TOKEN)\s*周(?:次)?"""
+        """(?:第\s*)?($NUMBER_TOKEN)\s*周(?:次)?(?:\s*[（(]\s*[单双]\s*[)）]|\s*[单双]周?)?"""
     )
     private val WEEKDAY_RANGE_REGEX = Regex(
         """(?:周|星期|礼拜)\s*[一二三四五六日天1-7]\s*$RANGE_CONNECTOR\s*""" +
@@ -105,7 +105,9 @@ object SmartScheduleParser {
     private val MONTH_DAY_REGEX = Regex("""(?<!\d)(\d{1,2})月(\d{1,2})[日号]""")
     private val NEXT_WEEK_REGEX = Regex("下(?:周|星期|礼拜)([一二三四五六日天])")
     private val WEEK_REGEX = Regex("(?:周|星期|礼拜)([一二三四五六日天])")
-    private val WEEKDAY_TOKEN_REGEX = Regex("""(?:周|星期|礼拜)\s*[一二三四五六日天1-7]""")
+    private val WEEKDAY_TOKEN_REGEX = Regex(
+        """(?:周|星期|礼拜)\s*(?:[一二三四五六日天]|[1-7](?!\s*(?:$RANGE_CONNECTOR|节|小节|周)))"""
+    )
 
     // 南邮大学特色口语化时段词：早八、下午两节、晚自习
     private val COLLOQUIAL_TIME_REGEX = Regex("(早八|下午两节|晚自习)")
@@ -134,8 +136,8 @@ object SmartScheduleParser {
         """(?:计算机|电子|光电|物联网|自动化|软件)?学科楼|自动化楼|软件楼|鼎山楼|中兴报告厅|大活|""" +
             """教[1-4一二三四]|教学[1-4一二三四]楼|实验[楼室]|通达馆|圆楼|文科楼|理科楼|安恒大厦|安恒|""" +
             """图书馆|体育馆|礼堂|食堂|会议室"""
-    // 房间号支持多间连写：405、407 / B201/B202 / 405, 407。
-    private const val ROOM_NUMBER = """[A-Za-z]?\d{2,4}"""
+    // 房间号支持多间连写：405、407 / B201/B202 / B-201 / 405, 407。
+    private const val ROOM_NUMBER = """(?:[A-Za-z]\s*[-－—]?)?\d{2,4}"""
     private val ROOM_LOCATION_REGEX = Regex(
         """(?:$NJUPT_BUILDING)\s*[-－—]?\s*$ROOM_NUMBER""" +
             """(?:\s*[、,，/]\s*$ROOM_NUMBER)*\s*(?:教室|室)?"""
@@ -180,10 +182,12 @@ object SmartScheduleParser {
         val removals = mutableListOf<IntRange>()
         var periodHint: TimePeriod? = null
 
-        val colloquialMatch = COLLOQUIAL_TIME_REGEX.find(text)
-        val sectionMatch = findSectionMatch(text, colloquialMatch?.range)
+        // 解析顺序：先剥离周次段，再处理日期/星期与时间/节次，再提取教室，再提取教师，最后剩余文本作为课程名。
         val weekInfo = findWeekInfo(text)
         weekInfo?.removalRanges?.forEach { removals += it }
+
+        val colloquialMatch = COLLOQUIAL_TIME_REGEX.find(text)
+        val sectionMatch = findSectionMatch(text, colloquialMatch?.range, removals)
 
         var date = today
         var hasExplicitDate = false
@@ -291,7 +295,7 @@ object SmartScheduleParser {
             }
             removals += colloquialMatch.range
         }
-        val locationMatch = findLocation(text)
+        val locationMatch = findLocation(text, removals)
         locationMatch?.removalRange?.let { removals += it }
 
         val teacherMatch = findTeacher(text, removals)
@@ -425,7 +429,11 @@ object SmartScheduleParser {
                 WEEKDAY_TOKEN_REGEX.findAll(text).map { it.range }
             ).toList()
         val validRanges = WEEK_RANGE_REGEX.findAll(text)
-            .filterNot { match -> weekdayRanges.any { overlaps(match.range, it) } }
+            .filterNot { match ->
+                weekdayRanges.any { weekdayRange ->
+                    overlaps(match.range, weekdayRange) && weekdayRange.first < match.range.last
+                }
+            }
             .mapNotNull { match ->
                 val start = parseNumber(match.groupValues[1]) ?: return@mapNotNull null
                 val end = parseNumber(match.groupValues[2]) ?: return@mapNotNull null
@@ -464,9 +472,14 @@ object SmartScheduleParser {
      * 提取“第1到2节”“3-4节”“第3节”等节次表达。
      * 与“下午两节”等口语化时段重叠时不视为节次。
      */
-    private fun findSectionMatch(text: String, colloquialRange: IntRange?): SectionMatch? {
+    private fun findSectionMatch(
+        text: String,
+        colloquialRange: IntRange?,
+        occupied: List<IntRange> = emptyList()
+    ): SectionMatch? {
         SECTION_RANGE_REGEX.findAll(text).forEach { match ->
             if (colloquialRange != null && overlaps(match.range, colloquialRange)) return@forEach
+            if (occupied.any { overlaps(match.range, it) }) return@forEach
             val start = parseNumber(match.groupValues[1]) ?: return@forEach
             val end = parseNumber(match.groupValues[2]) ?: return@forEach
             val low = minOf(start, end)
@@ -476,8 +489,10 @@ object SmartScheduleParser {
             }
         }
 
-        val single = SECTION_SINGLE_REGEX.find(text) ?: return null
-        if (colloquialRange != null && overlaps(single.range, colloquialRange)) return null
+        val single = SECTION_SINGLE_REGEX.findAll(text).firstOrNull { match ->
+            (colloquialRange == null || !overlaps(match.range, colloquialRange)) &&
+                occupied.none { overlaps(match.range, it) }
+        } ?: return null
         // 避免区间解析失败时把“第1到2节”的尾部误当成单节。
         if (text.getOrNull(single.range.first - 1) in setOf('到', '至', '-', '－', '—', '–', '~', '～')) {
             return null
@@ -598,41 +613,51 @@ object SmartScheduleParser {
         else -> null
     }
 
-    private fun findLocation(text: String): LocationMatch? {
-        ROOM_LOCATION_REGEX.find(text)?.let { match ->
-            val value = match.value.trim()
-            if (value.isNotBlank()) {
+    private fun findLocation(text: String, occupied: List<IntRange> = emptyList()): LocationMatch? {
+        ROOM_LOCATION_REGEX.findAll(text)
+            .firstOrNull { match -> occupied.none { overlaps(match.range, it) } }
+            ?.let { match ->
+                val value = match.value.trim()
+                if (value.isNotBlank()) {
+                    val prevChar = text.getOrNull(match.range.first - 1)
+                    val removal = when (prevChar) {
+                        '在' -> (match.range.first - 1)..match.range.last
+                        // 保留“去教三 206 上课”这类口语化动宾短语作为标题，避免剥离教室导致语义残缺。
+                        '去' -> null
+                        else -> match.range
+                    }
+                    return LocationMatch(value, removal)
+                }
+            }
+
+        ZAI_LOCATION_REGEX.findAll(text)
+            .firstOrNull { match -> occupied.none { overlaps(match.range, it) } }
+            ?.let { match ->
+                val value = match.groupValues[1].trim()
+                if (looksLikeLocation(value)) {
+                    return LocationMatch(value, match.range)
+                }
+            }
+
+        QU_LOCATION_REGEX.findAll(text)
+            .firstOrNull { match -> occupied.none { overlaps(match.range, it) } }
+            ?.let { match ->
+                val value = match.groupValues[1].trim()
+                if (looksLikeLocation(value)) {
+                    return LocationMatch(value, null)
+                }
+            }
+
+        PLAIN_LOCATION_REGEX.findAll(text)
+            .firstOrNull { match -> occupied.none { overlaps(match.range, it) } }
+            ?.let { match ->
                 val removal = if (match.range.first > 0 && text[match.range.first - 1] == '在') {
                     (match.range.first - 1)..match.range.last
                 } else {
                     null
                 }
-                return LocationMatch(value, removal)
+                return LocationMatch(match.value, removal)
             }
-        }
-
-        ZAI_LOCATION_REGEX.find(text)?.let { match ->
-            val value = match.groupValues[1].trim()
-            if (looksLikeLocation(value)) {
-                return LocationMatch(value, match.range)
-            }
-        }
-
-        QU_LOCATION_REGEX.find(text)?.let { match ->
-            val value = match.groupValues[1].trim()
-            if (looksLikeLocation(value)) {
-                return LocationMatch(value, null)
-            }
-        }
-
-        PLAIN_LOCATION_REGEX.find(text)?.let { match ->
-            val removal = if (match.range.first > 0 && text[match.range.first - 1] == '在') {
-                (match.range.first - 1)..match.range.last
-            } else {
-                null
-            }
-            return LocationMatch(match.value, removal)
-        }
 
         return null
     }

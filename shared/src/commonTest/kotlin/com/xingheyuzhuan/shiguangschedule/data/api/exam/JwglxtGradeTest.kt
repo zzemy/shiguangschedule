@@ -3,7 +3,10 @@ package com.xingheyuzhuan.shiguangschedule.data.api.exam
 import com.xingheyuzhuan.shiguangschedule.data.repository.GradeCacheSnapshot
 import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtGradeRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSession
+import com.xingheyuzhuan.shiguangschedule.ui.exam.GradeCourseTypeFilter
+import com.xingheyuzhuan.shiguangschedule.ui.exam.computeGpaDistribution
 import com.xingheyuzhuan.shiguangschedule.ui.exam.computeGradeOverview
+import com.xingheyuzhuan.shiguangschedule.ui.exam.isFailingGrade
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -258,5 +261,70 @@ class JwglxtGradeTest {
         assertEquals(JwglxtSession.SOURCE_WEBVPN, roundTrip.source)
         assertEquals("twfid=t1", roundTrip.webVpnCookies)
         assertEquals("https://vpn.njupt.edu.cn:8443/https/webvpn1234", roundTrip.webVpnBaseUrl)
+    }
+
+    @Test
+    fun gradeEnhancementHelpers_detectFailuresFilterTypesAndComputeGpaDistribution() {
+        val failedByScore = GradeItem(
+            courseName = "电路分析",
+            credit = 3.0f,
+            gpa = null,
+            score = "54",
+            scoreNumeric = 54f,
+            courseType = "学科基础必修",
+            semesterKey = "2025-2026-1"
+        )
+        val failedByText = GradeItem(
+            courseName = "程序设计实践",
+            credit = 1.0f,
+            gpa = null,
+            score = "不及格",
+            scoreNumeric = null,
+            courseType = "实践环节",
+            semesterKey = "2025-2026-1"
+        )
+        val passedHigh = GradeItem(
+            courseName = "数据结构",
+            credit = 4.0f,
+            gpa = 4.6f,
+            score = "96",
+            scoreNumeric = 96f,
+            courseType = "学科基础必修",
+            semesterKey = "2025-2026-2"
+        )
+        val passedMid = GradeItem(
+            courseName = "心理学导论",
+            credit = 2.0f,
+            gpa = 3.6f,
+            score = "86",
+            scoreNumeric = 86f,
+            courseType = "公共任选",
+            semesterKey = "2025-2026-2"
+        )
+        val passFailOnly = GradeItem(
+            courseName = "劳动教育",
+            credit = 1.0f,
+            gpa = null,
+            score = "合格",
+            semesterKey = "2025-2026-2"
+        )
+
+        assertTrue(isFailingGrade(failedByScore))
+        assertTrue(isFailingGrade(failedByText))
+        assertFalse(isFailingGrade(passedHigh))
+        assertFalse(isFailingGrade(passFailOnly))
+
+        val all = listOf(failedByScore, failedByText, passedHigh, passedMid, passFailOnly)
+        assertEquals(2, all.count { GradeCourseTypeFilter.REQUIRED.matches(it.courseType) })
+        assertEquals(1, all.count { GradeCourseTypeFilter.OPTIONAL.matches(it.courseType) })
+        assertEquals(1, all.count { GradeCourseTypeFilter.PRACTICE.matches(it.courseType) })
+
+        val dist = computeGpaDistribution(all).associate { it.label to it.count }
+        assertEquals(1, dist["4.5-5.0"])
+        assertEquals(0, dist["4.0-4.4"])
+        assertEquals(1, dist["3.5-3.9"])
+        assertEquals(0, dist["3.0-3.4"])
+        assertEquals(0, dist["2.0-2.9"])
+        assertEquals(2, dist["<2.0"])
     }
 }

@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -14,11 +15,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -55,6 +60,7 @@ import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtSchedule
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtScheduleEntry
 import com.xingheyuzhuan.shiguangschedule.data.model.ScheduleGridStyle
 import com.xingheyuzhuan.shiguangschedule.data.model.schedule_style.CourseTextColorModeProto
+import com.xingheyuzhuan.shiguangschedule.data.nlp.SmartScheduleParser
 import com.xingheyuzhuan.shiguangschedule.ui.theme.LocalIsDarkTheme
 import com.xingheyuzhuan.shiguangschedule.ui.theme.rememberCourseTextColors
 import org.jetbrains.compose.resources.painterResource
@@ -77,6 +83,24 @@ private val WEEKDAY_TITLES = listOf("周一", "周二", "周三", "周四", "周
 private val SCHEDULE_TIME_COLUMN_WIDTH = 36.dp
 private val SCHEDULE_DAY_HEADER_HEIGHT = 36.dp
 private val SCHEDULE_SECTION_HEIGHT = 48.dp
+// 复用 SmartScheduleParser 的南邮标准 1-12 节作息，并补充第 13 节兜底作息（与 CourseTableRepository 一致）。
+private val EXTRA_SECTION_13_RANGE = (21 * 60 + 10) to (21 * 60 + 55)
+
+/**
+ * 获取指定节次的开始/结束分钟数（0 点起算）。
+ */
+internal fun sectionTimeMinutes(section: Int): Pair<Int, Int>? = when {
+    section in 1..SmartScheduleParser.SECTION_TIME_RANGES.size ->
+        SmartScheduleParser.SECTION_TIME_RANGES[section - 1]
+    section == SmartScheduleParser.SECTION_TIME_RANGES.size + 1 -> EXTRA_SECTION_13_RANGE
+    else -> null
+}
+
+private fun formatMinutesOfDay(minutes: Int): String {
+    val h = (minutes / 60).toString().padStart(2, '0')
+    val m = (minutes % 60).toString().padStart(2, '0')
+    return "$h:$m"
+}
 
 /**
  * 教务课表周视图中完成横向分列排版后的单个课程块定位信息。
@@ -85,8 +109,89 @@ internal data class PlacedJwglxtCourse(
     val entry: JwglxtScheduleEntry,
     val columnIndex: Int,
     val subColumnIndex: Int,
-    val subColumnCount: Int
+    val subColumnCount: Int,
+    val hasConflict: Boolean = false
 )
+
+/**
+ * 今日下一节待上课程摘要，用于在本周周视图网格上方展示倒计时提示卡。
+ */
+internal data class NextJwglxtCourseInfo(
+    val entry: JwglxtScheduleEntry,
+    val startTimeText: String,
+    val minutesUntilStart: Int
+)
+
+/**
+ * 统计指定教学周且指定星期有课的条目数。
+ */
+internal fun countTodayWeekCourses(
+    entries: List<JwglxtScheduleEntry>,
+    currentWeek: Int?,
+    todayWeekday: Int
+): Int {
+    if (currentWeek == null) return 0
+    return entries.count { currentWeek in it.weeks && it.weekday == todayWeekday }
+}
+
+/**
+ * 查找本周今日尚未开始的最近一节课程。
+ */
+internal fun findNextUpcomingCourse(
+    entries: List<JwglxtScheduleEntry>,
+    currentWeek: Int,
+    todayWeekday: Int,
+    nowMinutes: Int
+): NextJwglxtCourseInfo? {
+    val candidates = entries
+        .filter { currentWeek in it.weeks && it.weekday == todayWeekday }
+        .mapNotNull { entry ->
+            val startMin = sectionTimeMinutes(entry.startSection)?.first ?: return@mapNotNull null
+            if (startMin > nowMinutes) entry to startMin else null
+        }
+        .sortedWith(
+            compareBy<Pair<JwglxtScheduleEntry, Int>> { it.second }
+                .thenBy { it.first.endSection }
+                .thenBy { it.first.courseName }
+        )
+    val (entry, startMin) = candidates.firstOrNull() ?: return null
+    return NextJwglxtCourseInfo(
+        entry = entry,
+        startTimeText = formatMinutesOfDay(startMin),
+        minutesUntilStart = startMin - nowMinutes
+    )
+}
+
+/**
+ * 计算当前时间在周视图纵轴上的节次浮点位置（仅在作息时段内返回非空，0f 对应第 1 节顶部）。
+ */
+internal fun computeCurrentSectionLinePosition(
+    nowMinutes: Int,
+    maxSection: Int
+): Float? {
+    val totalSections = minOf(maxSection, SmartScheduleParser.SECTION_TIME_RANGES.size + 1)
+    if (totalSections <= 0) return null
+    val firstStart = sectionTimeMinutes(1)?.first ?: return null
+    val lastEnd = sectionTimeMinutes(totalSections)?.second ?: return null
+    if (nowMinutes < firstStart || nowMinutes > lastEnd) return null
+
+    for (section in 1..totalSections) {
+        val (start, end) = sectionTimeMinutes(section) ?: continue
+        if (nowMinutes in start..end) {
+            val fraction = if (end > start) {
+                (nowMinutes - start).toFloat() / (end - start).toFloat()
+            } else {
+                0f
+            }
+            return (section - 1) + fraction
+        }
+        val nextStart = sectionTimeMinutes(section + 1)?.first
+        if (nextStart != null && nowMinutes > end && nowMinutes < nextStart) {
+            return section.toFloat()
+        }
+    }
+    return null
+}
 
 /**
  * 过滤出 [week] 周有课的条目，并为同一天同一时段冲突重叠的课程分配并排子列。
@@ -142,13 +247,20 @@ internal fun layoutJwglxtScheduleWeek(
             }
 
             val subColCount = columnEnds.size.coerceAtLeast(1)
-            for (entry in cluster) {
+            for (idx in cluster.indices) {
+                val entry = cluster[idx]
+                val hasConflict = cluster.indices.any { otherIdx ->
+                    otherIdx != idx &&
+                        entry.startSection <= cluster[otherIdx].endSection &&
+                        entry.endSection >= cluster[otherIdx].startSection
+                }
                 placed.add(
                     PlacedJwglxtCourse(
                         entry = entry,
                         columnIndex = weekday - 1,
                         subColumnIndex = entryToSubCol[entry] ?: 0,
-                        subColumnCount = subColCount
+                        subColumnCount = subColCount,
+                        hasConflict = hasConflict
                     )
                 )
             }
@@ -196,6 +308,7 @@ internal fun ScheduleOverviewCard(
     loading: Boolean,
     fetchedAt: Long?,
     updatedAtText: String?,
+    todayCourseCount: Int? = null,
     onRefresh: () -> Unit
 ) {
     val semesterLabel = remember(schedule?.xnm, schedule?.xqm) {
@@ -321,10 +434,16 @@ internal fun ScheduleOverviewCard(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "本学期 ${schedule.courseCount} 门课程",
+                            text = buildString {
+                                append("本学期 ${schedule.courseCount} 门课程")
+                                if (todayCourseCount != null) {
+                                    append(" · 今天 $todayCourseCount 节课")
+                                }
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1
                         )
                     }
                 }
@@ -363,87 +482,197 @@ internal fun ScheduleWeekSwitcherCard(
     onSelectWeek: (Int) -> Unit,
     onOpenWeekPicker: () -> Unit
 ) {
-    OutlinedCard(
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        OutlinedCard(
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = { if (selectedWeek > 1) onSelectWeek(selectedWeek - 1) },
+                    enabled = selectedWeek > 1
+                ) {
+                    Icon(
+                        painter = painterResource(Res.drawable.chevron_right_24px),
+                        contentDescription = "上一周",
+                        modifier = Modifier
+                            .size(22.dp)
+                            .rotate(180f)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onOpenWeekPicker)
+                        .padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "第 $selectedWeek 周",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Icon(
+                            painter = painterResource(Res.drawable.arrow_drop_down_24px),
+                            contentDescription = "选择周次",
+                            modifier = Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    if (currentTeachingWeek != null) {
+                        Text(
+                            text = if (selectedWeek == currentTeachingWeek) {
+                                "当前教学周"
+                            } else {
+                                "当前第${currentTeachingWeek}周"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (selectedWeek == currentTeachingWeek) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            fontWeight = if (selectedWeek == currentTeachingWeek) {
+                                FontWeight.Medium
+                            } else {
+                                FontWeight.Normal
+                            }
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = { if (selectedWeek < totalWeeks) onSelectWeek(selectedWeek + 1) },
+                    enabled = selectedWeek < totalWeeks
+                ) {
+                    Icon(
+                        painter = painterResource(Res.drawable.chevron_right_24px),
+                        contentDescription = "下一周",
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+
+        if (currentTeachingWeek != null) {
+            val isOnCurrentWeek = selectedWeek == currentTeachingWeek
+            FilledTonalButton(
+                onClick = { onSelectWeek(currentTeachingWeek.coerceIn(1, totalWeeks)) },
+                enabled = !isOnCurrentWeek,
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            ) {
+                Text(
+                    text = "回到本周",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 本周今日下节课提醒小卡：展示课程名、开始节次、教室及距离开课分钟数。
+ */
+@Composable
+internal fun NextCourseReminderCard(
+    nextCourse: NextJwglxtCourseInfo,
+    onClick: () -> Unit
+) {
+    val sectionLabel = if (nextCourse.entry.startSection == nextCourse.entry.endSection) {
+        "第${nextCourse.entry.startSection}节"
+    } else {
+        "第${nextCourse.entry.startSection}-${nextCourse.entry.endSection}节"
+    }
+    val subLine = buildString {
+        append("$sectionLabel（${nextCourse.startTimeText}）")
+        nextCourse.entry.classroom?.takeIf { it.isNotBlank() }?.let { room ->
+            append(" · $room")
+        }
+    }
+
+    Card(
+        onClick = onClick,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        ),
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            IconButton(
-                onClick = { if (selectedWeek > 1) onSelectWeek(selectedWeek - 1) },
-                enabled = selectedWeek > 1
-            ) {
-                Icon(
-                    painter = painterResource(Res.drawable.chevron_right_24px),
-                    contentDescription = "上一周",
-                    modifier = Modifier
-                        .size(22.dp)
-                        .rotate(180f)
-                )
-            }
-
             Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onOpenWeekPicker)
-                    .padding(vertical = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = "第 $selectedWeek 周",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Icon(
-                        painter = painterResource(Res.drawable.arrow_drop_down_24px),
-                        contentDescription = "选择周次",
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                if (currentTeachingWeek != null) {
-                    if (selectedWeek == currentTeachingWeek) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(MaterialTheme.colorScheme.primary)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
                         Text(
-                            text = "当前教学周",
+                            text = "下节课",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Medium
-                        )
-                    } else {
-                        Text(
-                            text = "回到本周（第${currentTeachingWeek}周）",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable { onSelectWeek(currentTeachingWeek.coerceIn(1, totalWeeks)) }
-                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimary
                         )
                     }
+                    Text(
+                        text = nextCourse.entry.courseName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-            }
-
-            IconButton(
-                onClick = { if (selectedWeek < totalWeeks) onSelectWeek(selectedWeek + 1) },
-                enabled = selectedWeek < totalWeeks
-            ) {
-                Icon(
-                    painter = painterResource(Res.drawable.chevron_right_24px),
-                    contentDescription = "下一周",
-                    modifier = Modifier.size(22.dp)
+                Text(
+                    text = subLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+            Text(
+                text = "距开始还有 ${nextCourse.minutesUntilStart} 分钟",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1
+            )
         }
     }
 }
@@ -494,6 +723,7 @@ internal fun JwglxtScheduleWeekGrid(
     placedCourses: List<PlacedJwglxtCourse>,
     maxSection: Int,
     todayWeekday: Int? = null,
+    currentSectionPosition: Float? = null,
     onCourseClick: (JwglxtScheduleEntry) -> Unit
 ) {
     val effectiveMaxSection = remember(maxSection) {
@@ -503,9 +733,13 @@ internal fun JwglxtScheduleWeekGrid(
     val pairCount = effectiveMaxSection / 2
     val totalGridHeight = SCHEDULE_SECTION_HEIGHT * effectiveMaxSection
     val gridLineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    val todayColumnBgColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
+    val currentSectionAccentColor = MaterialTheme.colorScheme.primary
     val density = LocalDensity.current
     val sectionHeightPx = with(density) { SCHEDULE_SECTION_HEIGHT.toPx() }
     val strokeWidthPx = 1f
+    val accentLineWidthPx = with(density) { 1.5.dp.toPx() }
+    val accentDotRadiusPx = with(density) { 3.dp.toPx() }
 
     OutlinedCard(
         shape = RoundedCornerShape(16.dp),
@@ -643,6 +877,7 @@ internal fun JwglxtScheduleWeekGrid(
                         placedCourses.forEach { item ->
                             JwglxtScheduleCourseBlock(
                                 entry = item.entry,
+                                hasConflict = item.hasConflict,
                                 onClick = { onCourseClick(item.entry) }
                             )
                         }
@@ -652,6 +887,14 @@ internal fun JwglxtScheduleWeekGrid(
                         .fillMaxHeight()
                         .drawBehind {
                             val cellWidth = size.width / 7f
+                            if (todayWeekday != null && todayWeekday in 1..7) {
+                                val todayIndex = todayWeekday - 1
+                                drawRect(
+                                    color = todayColumnBgColor,
+                                    topLeft = Offset(todayIndex * cellWidth, 0f),
+                                    size = Size(cellWidth, size.height)
+                                )
+                            }
                             for (day in 1..6) {
                                 val x = day * cellWidth
                                 drawLine(
@@ -669,6 +912,24 @@ internal fun JwglxtScheduleWeekGrid(
                                     end = Offset(size.width, y),
                                     strokeWidth = strokeWidthPx
                                 )
+                            }
+                            if (todayWeekday != null && currentSectionPosition != null) {
+                                val y = (currentSectionPosition * sectionHeightPx)
+                                    .coerceIn(0f, size.height)
+                                drawLine(
+                                    color = currentSectionAccentColor,
+                                    start = Offset(0f, y),
+                                    end = Offset(size.width, y),
+                                    strokeWidth = accentLineWidthPx
+                                )
+                                if (todayWeekday in 1..7) {
+                                    val dotX = (todayWeekday - 1) * cellWidth
+                                    drawCircle(
+                                        color = currentSectionAccentColor,
+                                        radius = accentDotRadiusPx,
+                                        center = Offset(dotX, y)
+                                    )
+                                }
                             }
                         }
                 ) { measurables, constraints ->
@@ -713,6 +974,7 @@ internal fun JwglxtScheduleWeekGrid(
 @Composable
 private fun JwglxtScheduleCourseBlock(
     entry: JwglxtScheduleEntry,
+    hasConflict: Boolean = false,
     onClick: () -> Unit
 ) {
     val isDarkTheme = LocalIsDarkTheme.current
@@ -741,10 +1003,11 @@ private fun JwglxtScheduleCourseBlock(
             .clip(shape)
             .background(blockColor)
             .clickable(onClick = onClick)
-            .padding(horizontal = 3.dp, vertical = 4.dp)
     ) {
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 3.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
@@ -776,6 +1039,17 @@ private fun JwglxtScheduleCourseBlock(
                     style = TextStyle(lineHeight = 1.1.em)
                 )
             }
+        }
+
+        if (hasConflict) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(2.dp)
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.error)
+            )
         }
     }
 }
