@@ -7,12 +7,15 @@ import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamImportItem
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamMatchState
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamMatcher
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamSyncException
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.GradeItem
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClient
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.NjuptJwcExamClient
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.computeExamDiff
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.computeGradeDiff
 import com.xingheyuzhuan.shiguangschedule.data.db.main.ScheduleEvent
 import com.xingheyuzhuan.shiguangschedule.data.repository.AppSettingsRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.CourseTableRepository
+import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtGradeRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.ScheduleEventRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -47,7 +50,8 @@ class ExamCenterViewModel(
     private val courseTableRepository: CourseTableRepository,
     private val scheduleEventRepository: ScheduleEventRepository,
     private val njuptJwcExamClient: NjuptJwcExamClient,
-    private val jwglxtClient: JwglxtClient
+    private val jwglxtClient: JwglxtClient,
+    private val jwglxtGradeRepository: JwglxtGradeRepository
 ) : ViewModel() {
 
     companion object {
@@ -98,6 +102,7 @@ class ExamCenterViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private var syncJob: Job? = null
+    private var gradeJob: Job? = null
 
     // 启动初始化时从持久化存储恢复教务会话，使重启 App 后保持登录态
     private val initialRestoreJob: Job = viewModelScope.launch {
@@ -134,6 +139,7 @@ class ExamCenterViewModel(
     fun loginJwglxt(studentId: String, password: String) {
         initialRestoreJob.cancel()
         syncJob?.cancel()
+        gradeJob?.cancel()
         syncJob = viewModelScope.launch {
             _syncState.value = _syncState.value.copy(
                 jwglxtBusy = true,
@@ -171,6 +177,7 @@ class ExamCenterViewModel(
     fun logoutJwglxt() {
         initialRestoreJob.cancel()
         syncJob?.cancel()
+        gradeJob?.cancel()
         _syncState.value = _syncState.value.copy(
             isQuerying = false,
             hasQueried = false,
@@ -184,10 +191,103 @@ class ExamCenterViewModel(
             jwglxtLoggedIn = false,
             jwglxtBusy = false,
             jwglxtError = null,
-            dataSourceMode = DATA_SOURCE_PUBLIC
+            dataSourceMode = DATA_SOURCE_PUBLIC,
+            grades = emptyList(),
+            gradesLoading = false,
+            gradesError = null,
+            gradesFetchedAt = null,
+            newGradeCount = 0
         )
         syncJob = viewModelScope.launch {
             jwglxtClient.logout()
+            jwglxtGradeRepository.clear()
+        }
+    }
+
+    /**
+     * 加载教务系统最近学期的个人成绩并计算学业概览与出分增量。
+     *
+     * 仅在已登录状态下执行；默认 4 小时内命中本地缓存则不发起网络请求，
+     * 传入 `force = true` 时强制刷新最新成绩并写入缓存。
+     */
+    fun loadGrades(force: Boolean = false) {
+        if (!force && gradeJob?.isActive == true) return
+        if (force) {
+            gradeJob?.cancel()
+        }
+
+        gradeJob = viewModelScope.launch {
+            initialRestoreJob.join()
+            if (!jwglxtClient.isLoggedIn()) return@launch
+
+            val cached = jwglxtGradeRepository.load()
+            val nowMillis = Clock.System.now().toEpochMilliseconds()
+
+            if (cached != null && _syncState.value.grades.isEmpty()) {
+                _syncState.value = _syncState.value.copy(
+                    grades = cached.grades,
+                    gradesFetchedAt = cached.fetchedAt
+                )
+            }
+
+            if (!force && cached != null && cached.isFresh(nowMillis)) {
+                _syncState.value = _syncState.value.copy(
+                    grades = cached.grades,
+                    gradesLoading = false,
+                    gradesError = null,
+                    gradesFetchedAt = cached.fetchedAt
+                )
+                return@launch
+            }
+
+            _syncState.value = _syncState.value.copy(
+                gradesLoading = true,
+                gradesError = null
+            )
+
+            try {
+                val freshGrades = jwglxtClient.fetchRecentGrades(semesterCount = 6)
+                val fetchedAt = Clock.System.now().toEpochMilliseconds()
+                val diff = cached?.let {
+                    withContext(Dispatchers.Default) {
+                        computeGradeDiff(it.grades, freshGrades)
+                    }
+                }
+                jwglxtGradeRepository.save(freshGrades, fetchedAt)
+
+                _syncState.value = _syncState.value.copy(
+                    grades = freshGrades,
+                    gradesLoading = false,
+                    gradesError = null,
+                    gradesFetchedAt = fetchedAt,
+                    newGradeCount = diff?.added?.size ?: 0,
+                    jwglxtLoggedIn = true,
+                    jwglxtError = null
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val stillLoggedIn = jwglxtClient.isLoggedIn()
+                val message = (e as? ExamSyncException)?.message
+                    ?: e.message?.takeIf { it.isNotBlank() }
+                    ?: "获取成绩失败，请检查网络连接后重试"
+
+                if (!stillLoggedIn) {
+                    _syncState.value = _syncState.value.copy(
+                        gradesLoading = false,
+                        gradesError = null,
+                        jwglxtLoggedIn = false,
+                        jwglxtBusy = false,
+                        jwglxtError = message,
+                        dataSourceMode = DATA_SOURCE_PUBLIC
+                    )
+                } else {
+                    _syncState.value = _syncState.value.copy(
+                        gradesLoading = false,
+                        gradesError = message
+                    )
+                }
+            }
         }
     }
 
@@ -835,5 +935,48 @@ data class ExamCenterSyncUiState(
     val jwglxtLoggedIn: Boolean = false,
     val jwglxtBusy: Boolean = false,
     val jwglxtError: String? = null,
-    val dataSourceMode: String = ExamCenterViewModel.DATA_SOURCE_PUBLIC
+    val dataSourceMode: String = ExamCenterViewModel.DATA_SOURCE_PUBLIC,
+    val grades: List<GradeItem> = emptyList(),
+    val gradesLoading: Boolean = false,
+    val gradesError: String? = null,
+    val gradesFetchedAt: Long? = null,
+    val newGradeCount: Int = 0
 )
+
+/**
+ * 成绩学业概览统计结果。
+ */
+data class GradeOverview(
+    val totalCredits: Float,
+    val weightedGpa: Float?,
+    val courseCount: Int
+)
+
+/**
+ * 计算总学分、按学分加权的平均绩点（仅计入存在绩点的课程）与已出分门数。
+ */
+fun computeGradeOverview(grades: List<GradeItem>): GradeOverview {
+    var totalCredits = 0.0
+    var gpaCreditSum = 0.0
+    var gpaWeightedSum = 0.0
+
+    for (item in grades) {
+        val credit = item.credit?.takeIf { it > 0f }?.toDouble() ?: continue
+        totalCredits += credit
+        val gpa = item.gpa?.toDouble() ?: continue
+        gpaCreditSum += credit
+        gpaWeightedSum += credit * gpa
+    }
+
+    val weightedGpa = if (gpaCreditSum > 0.0) {
+        (gpaWeightedSum / gpaCreditSum).toFloat()
+    } else {
+        null
+    }
+
+    return GradeOverview(
+        totalCredits = totalCredits.toFloat(),
+        weightedGpa = weightedGpa,
+        courseCount = grades.size
+    )
+}

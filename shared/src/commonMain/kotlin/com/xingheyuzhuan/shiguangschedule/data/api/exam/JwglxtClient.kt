@@ -75,6 +75,8 @@ class JwglxtClient(
         private const val PUBLIC_KEY_URL = "$BASE_URL/xtgl/login_getPublicKey.html"
         private const val EXAM_QUERY_URL = "$BASE_URL/kwgl/kscx_cxXsksxxIndex.html?doType=query&gnmkdm=N358105"
         private const val EXAM_REFERER_URL = "$BASE_URL/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105&layout=default"
+        private const val GRADE_QUERY_URL = "$BASE_URL/cjcx/cjcx_cxDgXscj.html?doType=query&gnmkdm=N305005"
+        private const val GRADE_REFERER_URL = "$BASE_URL/cjcx/cjcx_cxDgXscj.html?gnmkdm=N305005&layout=default"
         private const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         private const val SESSION_MAX_AGE_MILLIS = 12L * 60L * 60L * 1000L
@@ -319,24 +321,7 @@ class JwglxtClient(
                 }
                 updateCookiesLocked(response)
 
-                val statusCode = response.status.value
-                if (statusCode in 300..399 || statusCode == 401 || statusCode == 403) {
-                    clearSessionLocked()
-                    clearPersistedSessionSafely()
-                    throw ExamSyncException("登录已失效，请重新登录教务系统")
-                }
-                if (!response.status.isSuccess()) {
-                    throw ExamSyncException("查询个人考试失败（HTTP $statusCode）")
-                }
-
-                val bodyText = response.bodyAsText()
-                if (bodyText.trimStart().startsWith("<")) {
-                    // 会话过期时教务系统常返回 HTML 登录页而非 JSON
-                    clearSessionLocked()
-                    clearPersistedSessionSafely()
-                    throw ExamSyncException("登录已失效，请重新登录教务系统")
-                }
-
+                val bodyText = readAuthorizedBodyLocked(response, "查询个人考试失败")
                 parseExamsJson(bodyText)
             } catch (e: TimeoutCancellationException) {
                 throw ExamSyncException("网络失败：查询个人考试超时", e)
@@ -351,6 +336,140 @@ class JwglxtClient(
     }
 
     /**
+     * 查询指定学年的指定学期个人成绩。
+     *
+     * @param xnm 学年参数，例如 `"2025"`
+     * @param xqm 学期参数，`"3"` 表示第一学期（秋），`"12"` 表示第二学期（春）
+     * @throws ExamSyncException 未登录、会话失效、网络失败或数据解析异常时抛出
+     */
+    suspend fun fetchGrades(xnm: String, xqm: String): List<GradeItem> = withContext(Dispatchers.IO) {
+        if (!isLoggedIn()) {
+            throw ExamSyncException("请先登录教务系统")
+        }
+
+        sessionMutex.withLock {
+            if (!isLoggedIn()) {
+                throw ExamSyncException("请先登录教务系统")
+            }
+            fetchGradesLocked(xnm = xnm, xqm = xqm)
+        }
+    }
+
+    /**
+     * 按当前学期往前推 [semesterCount] 个学期逐个查询成绩并合并。
+     *
+     * 学期递推规则：`(xnm, xqm="3") -> (xnm-1, "12")`，`(xnm, xqm="12") -> (xnm, "3")`。
+     *
+     * @param semesterCount 需要向前查询的学期数，默认 6 个学期
+     * @throws ExamSyncException 未登录、会话失效、网络失败或数据解析异常时抛出
+     */
+    suspend fun fetchRecentGrades(semesterCount: Int = 6): List<GradeItem> = withContext(Dispatchers.IO) {
+        if (semesterCount <= 0) return@withContext emptyList()
+        if (!isLoggedIn()) {
+            throw ExamSyncException("请先登录教务系统")
+        }
+
+        sessionMutex.withLock {
+            if (!isLoggedIn()) {
+                throw ExamSyncException("请先登录教务系统")
+            }
+
+            val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+            val semesters = recentSemesters(today.year, today.month.number, semesterCount)
+            val merged = mutableListOf<GradeItem>()
+            for ((xnm, xqm) in semesters) {
+                merged += fetchGradesLocked(xnm = xnm, xqm = xqm)
+            }
+
+            merged
+                .distinctBy { item ->
+                    val code = item.courseCode?.trim()?.takeIf { it.isNotEmpty() } ?: item.courseName.trim()
+                    "${item.semesterKey}|$code|${item.score.orEmpty()}"
+                }
+                .sortedWith(
+                    compareByDescending<GradeItem> { it.semesterKey }
+                        .thenBy { it.courseName }
+                )
+        }
+    }
+
+    private suspend fun fetchGradesLocked(xnm: String, xqm: String): List<GradeItem> {
+        try {
+            val timestamp = Clock.System.now().toEpochMilliseconds().toString()
+            val response = httpClient.post(GRADE_QUERY_URL) {
+                header(HttpHeaders.UserAgent, USER_AGENT)
+                header("X-Requested-With", "XMLHttpRequest")
+                header("Referer", GRADE_REFERER_URL)
+                attachCookieHeaderLocked(this)
+                setBody(
+                    FormDataContent(
+                        Parameters.build {
+                            append("xnm", xnm)
+                            append("xqm", xqm)
+                            append("kksj", "")
+                            append("kcxz", "")
+                            append("kcmc", "")
+                            append("xsfs", "all")
+                            append("_search", "false")
+                            append("nd", timestamp)
+                            append("queryModel.showCount", "100")
+                            append("queryModel.currentPage", "1")
+                            append("queryModel.sortName", "")
+                            append("queryModel.sortOrder", "asc")
+                        }
+                    )
+                )
+            }
+            updateCookiesLocked(response)
+
+            val bodyText = readAuthorizedBodyLocked(response, "查询课程成绩失败")
+            return parseGradesJson(bodyText, queryXnm = xnm, queryXqm = xqm)
+        } catch (e: TimeoutCancellationException) {
+            throw ExamSyncException("网络失败：查询课程成绩超时", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ExamSyncException) {
+            throw e
+        } catch (e: Exception) {
+            throw ExamSyncException("网络失败：${classifyNetworkError(e)}", e)
+        }
+    }
+
+    /**
+     * 统一响应状态与会话失效校验。
+     *
+     * 当 HTTP 状态为重定向/未授权、正文为 HTML 登录页、或正文为 `"901"`（或以 `"901"` 开头）时，
+     * 清除内存与持久化会话并将 `loggedIn` 置为 `false`，抛出 [ExamSyncException]。
+     */
+    private suspend fun readAuthorizedBodyLocked(
+        response: HttpResponse,
+        failurePrefix: String
+    ): String {
+        val statusCode = response.status.value
+        if (statusCode in 300..399 || statusCode == 401 || statusCode == 403) {
+            clearSessionLocked()
+            clearPersistedSessionSafely()
+            throw ExamSyncException("教务系统会话已过期，请重新登录")
+        }
+        if (!response.status.isSuccess()) {
+            throw ExamSyncException("$failurePrefix（HTTP $statusCode）")
+        }
+
+        val bodyText = response.bodyAsText()
+        if (isSessionInvalidBody(bodyText)) {
+            clearSessionLocked()
+            clearPersistedSessionSafely()
+            throw ExamSyncException("教务系统会话已过期，请重新登录")
+        }
+        return bodyText
+    }
+
+    internal fun isSessionInvalidBody(bodyText: String): Boolean {
+        val trimmed = bodyText.trim()
+        return trimmed == "901" || trimmed.startsWith("901") || trimmed.startsWith("<")
+    }
+
+    /**
      * 根据当前年月计算正方教务系统学年参数 `(xnm, xqm)`。
      *
      * 规则：9 月 - 次年 1 月为第一学期（`xqm=3`），2 - 8 月为第二学期（`xqm=12`）。
@@ -360,6 +479,135 @@ class JwglxtClient(
         val xnm = if (month >= 9) year else year - 1
         val xqm = if (month >= 9 || month == 1) "3" else "12"
         return xnm.toString() to xqm
+    }
+
+    /**
+     * 计算指定 `(xnm, xqm)` 的上一学期。
+     *
+     * 规则：`xqm=3`（秋）→ 上一年 `xqm=12`（春）；`xqm=12`（春）→ 同年 `xqm=3`（秋）。
+     */
+    internal fun previousSemester(xnm: String, xqm: String): Pair<String, String> {
+        return if (xqm == "3") {
+            val prevYear = xnm.toIntOrNull()?.minus(1)?.toString() ?: xnm
+            prevYear to "12"
+        } else {
+            xnm to "3"
+        }
+    }
+
+    /**
+     * 从指定年月所在学期起，按时间倒序生成连续 [count] 个 `(xnm, xqm)` 参数对。
+     */
+    internal fun recentSemesters(year: Int, month: Int, count: Int): List<Pair<String, String>> {
+        if (count <= 0) return emptyList()
+        val result = ArrayList<Pair<String, String>>(count)
+        var current = calculateSemesterParams(year, month)
+        repeat(count) {
+            result.add(current)
+            current = previousSemester(current.first, current.second)
+        }
+        return result
+    }
+
+    /**
+     * 解析正方教务系统个人成绩 JSON 响应并映射为 [GradeItem] 列表。
+     */
+    internal fun parseGradesJson(
+        jsonText: String,
+        queryXnm: String = "",
+        queryXqm: String = ""
+    ): List<GradeItem> {
+        val root = try {
+            json.parseToJsonElement(jsonText).jsonObject
+        } catch (e: Exception) {
+            throw ExamSyncException("教务系统返回成绩数据格式异常", e)
+        }
+
+        val itemsArray = (root["items"] ?: root["rows"] ?: root["data"])?.jsonArray
+            ?: return emptyList()
+
+        val results = ArrayList<GradeItem>(itemsArray.size)
+        for (element in itemsArray) {
+            val obj = element as? JsonObject ?: continue
+            val item = mapJsonObjectToGradeItem(obj, queryXnm = queryXnm, queryXqm = queryXqm) ?: continue
+            results.add(item)
+        }
+        return results
+    }
+
+    /**
+     * 将单条成绩 JSON 对象映射为 [GradeItem]，兼容字符串数字、等级制成绩与空百分制字段。
+     */
+    internal fun mapJsonObjectToGradeItem(
+        obj: JsonObject,
+        queryXnm: String = "",
+        queryXqm: String = ""
+    ): GradeItem? {
+        val courseName = firstString(obj, "kcmc", "kc", "courseName") ?: return null
+        val credit = firstString(obj, "xf", "credit")?.toFloatOrNull()
+        val gpa = firstString(obj, "jd", "gpa")?.toFloatOrNull()
+        val score = firstString(obj, "cj", "score")
+        val scoreNumeric = firstString(obj, "bfzcj", "scoreNumeric")?.toFloatOrNull()
+
+        val khfsmc = firstString(obj, "khfsmc")
+        val ksxz = firstString(obj, "ksxz")
+        val xfjd = firstString(obj, "xfjd")
+        val scoreDetail = listOfNotNull(
+            khfsmc,
+            ksxz,
+            xfjd?.let { "学分绩点 $it" }
+        ).joinToString(" · ").ifBlank { null }
+
+        val courseType = firstString(obj, "kcxzmc", "kcxz", "courseType")
+        val teacherRaw = firstString(obj, "jsxm", "jsxx", "jsmc", "teacher")
+        val teacher = teacherRaw
+            ?.split(',', '，')
+            ?.map { part ->
+                val trimmed = part.trim()
+                if (trimmed.contains('/')) trimmed.substringAfter('/').trim().ifEmpty { trimmed } else trimmed
+            }
+            ?.filter { it.isNotEmpty() }
+            ?.joinToString(" / ")
+            ?.ifBlank { null }
+        val college = firstString(obj, "kkbmmc", "kkxy", "college")
+        val courseCode = firstString(obj, "kch", "kch_id", "kcdm", "courseCode")
+
+        val itemXnm = firstString(obj, "xnm") ?: queryXnm
+        val itemXqm = firstString(obj, "xqm") ?: queryXqm
+        val academicYear = firstString(obj, "xnmmc")
+            ?: itemXnm.toIntOrNull()?.let { "$it-${it + 1}" }
+            ?: itemXnm.ifBlank { null }
+        val semester = firstString(obj, "xqmmc")
+            ?: when (itemXqm) {
+                "3" -> "1"
+                "12" -> "2"
+                else -> itemXqm.ifBlank { null }
+            }
+        val termOrder = when (itemXqm) {
+            "3" -> "1"
+            "12" -> "2"
+            else -> semester.orEmpty()
+        }
+        val semesterKey = listOfNotNull(
+            academicYear?.takeIf { it.isNotBlank() },
+            termOrder.takeIf { it.isNotBlank() }
+        ).joinToString("-").ifBlank { "$itemXnm-$itemXqm" }
+
+        return GradeItem(
+            courseName = courseName,
+            credit = credit,
+            gpa = gpa,
+            score = score,
+            scoreNumeric = scoreNumeric,
+            scoreDetail = scoreDetail,
+            courseType = courseType,
+            teacher = teacher,
+            college = college,
+            courseCode = courseCode,
+            academicYear = academicYear,
+            semester = semester,
+            semesterKey = semesterKey
+        )
     }
 
     /**

@@ -1,5 +1,6 @@
 package com.xingheyuzhuan.shiguangschedule.ui.exam
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -54,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -65,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamDiff
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamImportItem
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamMatchState
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.GradeItem
 import com.xingheyuzhuan.shiguangschedule.data.db.main.ScheduleEvent
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.number
@@ -72,8 +75,12 @@ import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.compose.resources.painterResource
 import org.koin.compose.viewmodel.koinViewModel
 import shiguangschedule.shared.generated.resources.Res
+import shiguangschedule.shared.generated.resources.arrow_drop_down_24px
 import shiguangschedule.shared.generated.resources.close_24px
 import shiguangschedule.shared.generated.resources.delete_24px
+import shiguangschedule.shared.generated.resources.refresh_24px
+import kotlin.math.abs
+import kotlin.math.round
 import kotlin.time.Instant
 
 /**
@@ -91,8 +98,8 @@ private enum class JwglxtTab(
     ),
     GRADE(
         title = "成绩",
-        planTitle = "成绩查询",
-        planDescription = "即将上线：支持按学期查看课程成绩、学分与绩点统计，以及出分变动提醒。"
+        planTitle = "",
+        planDescription = ""
     ),
     SCHEDULE(
         title = "课表",
@@ -142,6 +149,12 @@ fun ExamCenterScreen(
 
     LaunchedEffect(Unit) {
         viewModel.checkUpdates()
+    }
+
+    LaunchedEffect(selectedTab, state.jwglxtLoggedIn) {
+        if (selectedTab == JwglxtTab.GRADE && state.jwglxtLoggedIn) {
+            viewModel.loadGrades()
+        }
     }
 
     LaunchedEffect(state.jwglxtLoggedIn) {
@@ -566,6 +579,77 @@ fun ExamCenterScreen(
                     )
                 }
             }
+                } else if (selectedTab == JwglxtTab.GRADE) {
+                    if (!state.jwglxtLoggedIn) {
+                        item(key = "grade_login_guide") {
+                            GradeLoginGuideCard()
+                        }
+                    } else {
+                        if (state.newGradeCount > 0) {
+                            item(key = "grade_new_banner") {
+                                NewGradeBannerCard(newGradeCount = state.newGradeCount)
+                            }
+                        }
+
+                        item(key = "grade_overview") {
+                            GradeOverviewCard(
+                                grades = state.grades,
+                                loading = state.gradesLoading,
+                                fetchedAt = state.gradesFetchedAt,
+                                onRefresh = { viewModel.loadGrades(force = true) }
+                            )
+                        }
+
+                        if (state.gradesLoading && state.grades.isEmpty()) {
+                            item(key = "grade_loading") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(120.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(36.dp),
+                                            strokeWidth = 3.dp
+                                        )
+                                        Text(
+                                            text = "正在获取课程成绩…",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.outline
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (state.gradesError != null && state.grades.isEmpty()) {
+                            item(key = "grade_error") {
+                                ExamSyncErrorCard(
+                                    message = state.gradesError!!,
+                                    onRetry = { viewModel.loadGrades(force = true) }
+                                )
+                            }
+                        } else if (state.grades.isEmpty()) {
+                            item(key = "grade_empty") {
+                                GradeEmptyCard()
+                            }
+                        } else {
+                            state.gradesError?.let { error ->
+                                item(key = "grade_error_with_cache") {
+                                    ExamSyncErrorCard(
+                                        message = error,
+                                        onRetry = { viewModel.loadGrades(force = true) }
+                                    )
+                                }
+                            }
+
+                            item(key = "grade_semester_list") {
+                                GradeSemesterGroupsSection(grades = state.grades)
+                            }
+                        }
+                    }
                 } else {
                     item(key = "coming_soon_${selectedTab.name}") {
                         JwglxtComingSoonCard(
@@ -660,7 +744,7 @@ private fun JwglxtAccountCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "已登录 · 个人考试数据源",
+                        text = "已登录 · 教务系统直连",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -683,7 +767,7 @@ private fun JwglxtAccountCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "用学号登录后直接读取你的个人考试与准确考场",
+                        text = "用学号登录后直接读取你的个人考试与成绩",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1282,4 +1366,394 @@ private fun formatExamCheckedTime(epochMillis: Long): String {
     val hour = localDateTime.hour.toString().padStart(2, '0')
     val minute = localDateTime.minute.toString().padStart(2, '0')
     return "${localDateTime.year}-$month-$day $hour:$minute"
+}
+
+@Composable
+private fun GradeLoginGuideCard() {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        ),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = "登录后查看个人成绩与绩点",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "请在上方输入学号和密码登录教务系统，登录后将自动同步最近学期成绩，并支持出分变更提醒。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun NewGradeBannerCard(newGradeCount: Int) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f),
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+        ),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = "本次新增 $newGradeCount 门成绩",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+        )
+    }
+}
+
+@Composable
+private fun GradeOverviewCard(
+    grades: List<GradeItem>,
+    loading: Boolean,
+    fetchedAt: Long?,
+    onRefresh: () -> Unit
+) {
+    val overview = remember(grades) { computeGradeOverview(grades) }
+    val updatedText = when {
+        loading -> "正在刷新…"
+        fetchedAt != null -> "上次更新：${formatExamCheckedTime(fetchedAt)}"
+        else -> "尚未更新"
+    }
+
+    OutlinedCard(
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "学业概览",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = updatedText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = onRefresh,
+                    enabled = !loading
+                ) {
+                    if (loading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            painter = painterResource(Res.drawable.refresh_24px),
+                            contentDescription = "刷新成绩",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                GradeStatCell(
+                    label = "总学分",
+                    value = formatCompactFloat(overview.totalCredits),
+                    modifier = Modifier.weight(1f)
+                )
+                GradeStatCell(
+                    label = "加权平均绩点",
+                    value = overview.weightedGpa?.let { formatDecimal(it.toDouble(), 2) } ?: "--",
+                    highlight = true,
+                    modifier = Modifier.weight(1f)
+                )
+                GradeStatCell(
+                    label = "已出分门数",
+                    value = "${overview.courseCount}",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Text(
+                text = "口径以教务系统为准，加权平均绩点仅统计有绩点课程",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.outline
+            )
+        }
+    }
+}
+
+@Composable
+private fun GradeStatCell(
+    label: String,
+    value: String,
+    highlight: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.ExtraBold,
+            color = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun GradeEmptyCard() {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        ),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = "本学期暂无成绩",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(16.dp)
+        )
+    }
+}
+
+@Composable
+private fun GradeSemesterGroupsSection(grades: List<GradeItem>) {
+    val groups = remember(grades) {
+        grades
+            .groupBy { it.semesterKey }
+            .entries
+            .sortedByDescending { it.key }
+    }
+    var collapsedKeys by remember { mutableStateOf(emptySet<String>()) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        groups.forEach { (semesterKey, items) ->
+            val expanded = semesterKey !in collapsedKeys
+            val headerTitle = remember(semesterKey, items) {
+                formatSemesterTitle(items.firstOrNull(), semesterKey)
+            }
+
+            OutlinedCard(
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                collapsedKeys = if (expanded) {
+                                    collapsedKeys + semesterKey
+                                } else {
+                                    collapsedKeys - semesterKey
+                                }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = headerTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "${items.size} 门",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            painter = painterResource(Res.drawable.arrow_drop_down_24px),
+                            contentDescription = if (expanded) "收起" else "展开",
+                            modifier = Modifier
+                                .size(20.dp)
+                                .rotate(if (expanded) 0f else -90f),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    AnimatedVisibility(visible = expanded) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            items.forEach { item ->
+                                GradeCourseRowCard(item = item)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GradeCourseRowCard(item: GradeItem) {
+    // 优先展示百分制成绩 bfzcj，其次展示文本/等级成绩 cj
+    val displayScore = item.scoreNumeric?.let(::formatCompactFloat)
+        ?: item.score?.takeIf { it.isNotBlank() }
+        ?: "--"
+    val isLowScore = (item.scoreNumeric != null && item.scoreNumeric < 60f) ||
+        (item.gpa != null && item.gpa == 0f) ||
+        item.score == "不及格"
+
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+        ),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = item.courseName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = displayScore,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (isLowScore) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
+                )
+            }
+
+            val metricParts = listOfNotNull(
+                item.credit?.let { "学分 ${formatCompactFloat(it)}" },
+                item.gpa?.let { "绩点 ${formatDecimal(it.toDouble(), 2)}" },
+                item.courseType?.takeIf { it.isNotBlank() }
+            )
+            if (metricParts.isNotEmpty()) {
+                Text(
+                    text = metricParts.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            val metaParts = listOfNotNull(
+                item.teacher?.takeIf { it.isNotBlank() }?.let { "教师：$it" },
+                item.score?.takeIf {
+                    it.isNotBlank() && item.scoreNumeric != null && it != formatCompactFloat(item.scoreNumeric)
+                }?.let { "原始成绩：$it" }
+            )
+            if (metaParts.isNotEmpty()) {
+                Text(
+                    text = metaParts.joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.outline,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+private fun formatSemesterTitle(sample: GradeItem?, fallbackKey: String): String {
+    val year = sample?.academicYear?.trim()?.takeIf { it.isNotEmpty() }
+    val sem = sample?.semester?.trim()?.takeIf { it.isNotEmpty() }
+    return when {
+        year != null && sem != null -> {
+            if (sem.all { it.isDigit() }) "$year 第${sem}学期" else "$year $sem"
+        }
+        year != null -> year
+        else -> fallbackKey
+    }
+}
+
+private fun formatCompactFloat(value: Float): String {
+    val scaled = round(value * 100f).toInt()
+    val sign = if (scaled < 0) "-" else ""
+    val absScaled = abs(scaled)
+    val intPart = absScaled / 100
+    val frac = absScaled % 100
+    return when {
+        frac == 0 -> "$sign$intPart"
+        frac % 10 == 0 -> "$sign$intPart.${frac / 10}"
+        else -> "$sign$intPart.${frac.toString().padStart(2, '0')}"
+    }
+}
+
+private fun formatDecimal(value: Double, decimals: Int = 2): String {
+    val factor = when (decimals) {
+        0 -> 1.0
+        1 -> 10.0
+        else -> 100.0
+    }
+    val rounded = round(value * factor).toLong()
+    val sign = if (rounded < 0) "-" else ""
+    val absRounded = abs(rounded)
+    val factorLong = factor.toLong()
+    val intPart = absRounded / factorLong
+    val fracPart = absRounded % factorLong
+    return if (decimals <= 0) {
+        "$sign$intPart"
+    } else {
+        "$sign$intPart.${fracPart.toString().padStart(decimals, '0')}"
+    }
 }
