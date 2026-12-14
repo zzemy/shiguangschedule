@@ -147,7 +147,10 @@ class NjuptJwcExamClient(
     }
 
     /**
-     * 按表头映射提取指定班级的考试条目（兼容学校组织「教室名称」与学院组织「考试教室」）。
+     * 按表头映射提取指定班级的考试条目。
+     *
+     * 教务处各表表头不统一：班级列可能是「班级名称」或「教学班组成」，
+     * 教室列可能是「教室名称」或「考试教室」，这里都做兼容。
      */
     internal fun parseTableForClass(
         rows: List<List<String>>,
@@ -155,7 +158,9 @@ class NjuptJwcExamClient(
     ): List<ExamImportItem> {
         val headerIndex = rows.indexOfFirst { row ->
             val headers = row.map(::normalizeHeader).toSet()
-            "课程名称" in headers && "班级名称" in headers && "考试时间" in headers
+            "课程名称" in headers &&
+                ("班级名称" in headers || "教学班组成" in headers) &&
+                "考试时间" in headers
         }
         if (headerIndex < 0) return emptyList()
 
@@ -170,7 +175,7 @@ class NjuptJwcExamClient(
 
         val campusCol = colMap["校区"]
         val courseCol = colMap["课程名称"] ?: return emptyList()
-        val classCol = colMap["班级名称"] ?: return emptyList()
+        val classCol = colMap["班级名称"] ?: colMap["教学班组成"] ?: return emptyList()
         val teacherCol = colMap["任课教师"]
         val timeCol = colMap["考试时间"] ?: return emptyList()
         val locationCol = colMap["考试教室"] ?: colMap["教室名称"]
