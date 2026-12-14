@@ -101,6 +101,31 @@ class JwglxtGradeTest {
     }
 
     @Test
+    fun parseGradesJson_treatsBlankDashAndZeroGpaAsNull() {
+        val mockJson = """
+            {
+              "items": [
+                {"kcmc": "空绩点", "xf": "2.0", "jd": "", "cj": "合格", "xnm": "2024", "xqm": "3"},
+                {"kcmc": "横线绩点", "xf": "1.5", "jd": "--", "cj": "免修", "xnm": "2024", "xqm": "3"},
+                {"kcmc": "零字符串", "xf": "3.0", "jd": "0", "cj": "通过", "xnm": "2024", "xqm": "3"},
+                {"kcmc": "零小数", "xf": "2.5", "jd": "0.0", "cj": "55", "xnm": "2024", "xqm": "3"},
+                {"kcmc": "有效绩点", "xf": "4.0", "jd": "3.77", "cj": "87.7", "xnm": "2024", "xqm": "3"}
+              ]
+            }
+        """.trimIndent()
+
+        val client = JwglxtClient()
+        val grades = client.parseGradesJson(mockJson, queryXnm = "2024", queryXqm = "3")
+
+        assertEquals(5, grades.size)
+        assertNull(grades[0].gpa)
+        assertNull(grades[1].gpa)
+        assertNull(grades[2].gpa)
+        assertNull(grades[3].gpa)
+        assertEquals(3.77f, grades[4].gpa)
+    }
+
+    @Test
     fun recentSemesters_stepsBackSixSemestersCorrectly() {
         val client = JwglxtClient()
         val semesters = client.recentSemesters(year = 2026, month = 12, count = 6)
@@ -116,6 +141,33 @@ class JwglxtGradeTest {
             ),
             semesters
         )
+    }
+
+    @Test
+    fun recentSemesters_stepsBackTwelveSemestersFrom2026FallCorrectly() {
+        val client = JwglxtClient()
+        assertEquals(12, JwglxtClient.DEFAULT_GRADE_SEMESTER_COUNT)
+        val semesters = client.recentSemesters(year = 2026, month = 12, count = 12)
+
+        assertEquals(
+            listOf(
+                "2026" to "3",
+                "2025" to "12",
+                "2025" to "3",
+                "2024" to "12",
+                "2024" to "3",
+                "2023" to "12",
+                "2023" to "3",
+                "2022" to "12",
+                "2022" to "3",
+                "2021" to "12",
+                "2021" to "3",
+                "2020" to "12"
+            ),
+            semesters
+        )
+        assertEquals("2024-2025 第1学期", JwglxtClient.formatSemesterLabel("2024", "3"))
+        assertEquals("2024-2025 第2学期", JwglxtClient.formatSemesterLabel("2024", "12"))
     }
 
     @Test
@@ -153,13 +205,16 @@ class JwglxtGradeTest {
         val grades = listOf(
             GradeItem(courseName = "数据结构", credit = 4.0f, gpa = 4.0f, semesterKey = "2025-2026-2"),
             GradeItem(courseName = "大学英语", credit = 2.0f, gpa = 3.1f, semesterKey = "2025-2026-2"),
-            // 无绩点课程计入总学分与门数，但不拉低或参与加权平均绩点
-            GradeItem(courseName = "军事理论", credit = 2.0f, gpa = null, score = "合格", semesterKey = "2025-2026-1")
+            // 无绩点或 0 绩点课程计入总学分与门数，但不拉低或参与加权平均绩点
+            GradeItem(courseName = "军事理论", credit = 2.0f, gpa = null, score = "合格", semesterKey = "2025-2026-1"),
+            GradeItem(courseName = "形势与政策", credit = 1.0f, gpa = 0f, score = "通过", semesterKey = "2024-2025-2")
         )
 
         val overview = computeGradeOverview(grades)
-        assertEquals(8.0f, overview.totalCredits)
-        assertEquals(3, overview.courseCount)
+        assertEquals(9.0f, overview.totalCredits)
+        assertEquals(4, overview.courseCount)
+        assertEquals(2, overview.gpaCourseCount)
+        assertEquals(3, overview.semesterCount)
         val weightedGpa = assertNotNull(overview.weightedGpa)
         // (4.0 * 4.0 + 2.0 * 3.1) / (4.0 + 2.0) = 22.2 / 6.0 = 3.7
         assertEquals(3.7f, weightedGpa, 0.0001f)

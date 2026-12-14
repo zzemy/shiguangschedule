@@ -146,4 +146,79 @@ class JwglxtParseTempTest {
         }
         assertEquals("请先登录教务系统", ex.message)
     }
+
+    @Test
+    fun fetchGradesForSemesters_continuesOnSingleSemesterFailureAndRecordsDiagnostics() = runBlocking {
+        val client = JwglxtClient()
+        val semesters = listOf(
+            "2025" to "12",
+            "2024" to "3",
+            "2024" to "12"
+        )
+        val (grades, results) = client.fetchGradesForSemesters(
+            semesters = semesters,
+            isSessionStillValid = { true }
+        ) { xnm, xqm ->
+            when (xnm to xqm) {
+                "2025" to "12" -> listOf(
+                    GradeItem(
+                        courseName = "编译原理",
+                        credit = 3.5f,
+                        gpa = 4.0f,
+                        academicYear = "2025-2026",
+                        semester = "2",
+                        semesterKey = "2025-2026-2"
+                    )
+                )
+                "2024" to "3" -> throw ExamSyncException("网络超时")
+                "2024" to "12" -> listOf(
+                    GradeItem(
+                        courseName = "线性代数",
+                        credit = 2.5f,
+                        gpa = 3.5f,
+                        academicYear = "2024-2025",
+                        semester = "2",
+                        semesterKey = "2024-2025-2"
+                    )
+                )
+                else -> emptyList()
+            }
+        }
+
+        assertEquals(listOf("编译原理", "线性代数"), grades.map { it.courseName })
+        assertEquals(3, results.size)
+        assertEquals(
+            GradeSemesterResult(xnm = "2025", xqm = "12", label = "2025-2026 第2学期", count = 1, error = null),
+            results[0]
+        )
+        assertEquals(
+            GradeSemesterResult(xnm = "2024", xqm = "3", label = "2024-2025 第1学期", count = 0, error = "网络超时"),
+            results[1]
+        )
+        assertEquals(
+            GradeSemesterResult(xnm = "2024", xqm = "12", label = "2024-2025 第2学期", count = 1, error = null),
+            results[2]
+        )
+    }
+
+    @Test
+    fun fetchGradesForSemesters_abortsWhenSessionBecomesInvalid() = runBlocking {
+        val client = JwglxtClient()
+        var sessionValid = true
+        var calls = 0
+
+        val ex = assertFailsWith<ExamSyncException> {
+            client.fetchGradesForSemesters(
+                semesters = listOf("2025" to "12", "2025" to "3"),
+                isSessionStillValid = { sessionValid }
+            ) { _, _ ->
+                calls++
+                sessionValid = false
+                throw ExamSyncException("教务系统会话已过期，请重新登录")
+            }
+        }
+
+        assertEquals("教务系统会话已过期，请重新登录", ex.message)
+        assertEquals(1, calls)
+    }
 }

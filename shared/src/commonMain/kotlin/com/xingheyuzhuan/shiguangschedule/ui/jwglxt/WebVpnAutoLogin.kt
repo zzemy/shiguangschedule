@@ -316,7 +316,7 @@ internal fun buildClickGenericSsoScript(): String {
 }
 
 /**
- * 构建进入教务系统后在当前 WebView 会话中串行抓取考试与最近 4 个学期成绩的单行异步脚本。
+ * 构建进入教务系统后在当前 WebView 会话中串行抓取考试与最近若干学期成绩的单行异步脚本。
  *
  * 每步结果与完成/超时状态均通过 `SGJwglxt.onMessage` 回传给原生。
  */

@@ -8,13 +8,16 @@ import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamMatchState
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamMatcher
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamSyncException
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.GradeItem
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.GradeSemesterResult
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClient
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.NjuptJwcExamClient
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.computeExamDiff
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.computeGradeDiff
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.semesterSortPair
 import com.xingheyuzhuan.shiguangschedule.data.db.main.ScheduleEvent
 import com.xingheyuzhuan.shiguangschedule.data.repository.AppSettingsRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.CourseTableRepository
+import com.xingheyuzhuan.shiguangschedule.data.repository.GradeCacheSnapshot
 import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtGradeRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSession
 import com.xingheyuzhuan.shiguangschedule.data.repository.ScheduleEventRepository
@@ -206,6 +209,8 @@ class ExamCenterViewModel(
             gradesLoading = false,
             gradesError = null,
             gradesFetchedAt = null,
+            gradeSemesterResults = emptyList(),
+            missingGradeSemesters = emptyList(),
             newGradeCount = 0,
             syncStatusMessage = null
         )
@@ -263,17 +268,34 @@ class ExamCenterViewModel(
 
         val parsedGrades = mutableListOf<GradeItem>()
         val gradeErrors = mutableListOf<String>()
+        val gradeSemesterResults = mutableListOf<GradeSemesterResult>()
         var gradeSuccessCount = 0
 
         for (msg in gradeMessages) {
+            val semesterLabel = JwglxtClient.formatSemesterLabel(msg.xnm, msg.xqm)
             if (!msg.ok) {
                 val err = msg.body
                     .takeIf { it.isNotBlank() && !it.trimStart().startsWith("<") }
                     ?: "读取成绩失败（${msg.xnm}-${msg.xqm}）"
                 gradeErrors += err
+                gradeSemesterResults += GradeSemesterResult(
+                    xnm = msg.xnm,
+                    xqm = msg.xqm,
+                    label = semesterLabel,
+                    count = 0,
+                    error = err
+                )
             } else if (jwglxtClient.isSessionInvalidBody(msg.body)) {
                 sessionInvalid = true
-                gradeErrors += "教务系统会话已失效或尚未登录"
+                val err = "教务系统会话已失效或尚未登录"
+                gradeErrors += err
+                gradeSemesterResults += GradeSemesterResult(
+                    xnm = msg.xnm,
+                    xqm = msg.xqm,
+                    label = semesterLabel,
+                    count = 0,
+                    error = err
+                )
             } else {
                 try {
                     val items = withContext(Dispatchers.Default) {
@@ -281,8 +303,23 @@ class ExamCenterViewModel(
                     }
                     parsedGrades += items
                     gradeSuccessCount++
+                    gradeSemesterResults += GradeSemesterResult(
+                        xnm = msg.xnm,
+                        xqm = msg.xqm,
+                        label = semesterLabel,
+                        count = items.size,
+                        error = null
+                    )
                 } catch (e: ExamSyncException) {
-                    gradeErrors += (e.message ?: "成绩数据格式异常")
+                    val err = e.message ?: "成绩数据格式异常"
+                    gradeErrors += err
+                    gradeSemesterResults += GradeSemesterResult(
+                        xnm = msg.xnm,
+                        xqm = msg.xqm,
+                        label = semesterLabel,
+                        count = 0,
+                        error = err
+                    )
                 }
             }
         }
@@ -315,7 +352,11 @@ class ExamCenterViewModel(
                         "${item.semesterKey}|$code|${item.score.orEmpty()}"
                     }
                     .sortedWith(
-                        compareByDescending<GradeItem> { it.semesterKey }
+                        compareByDescending<GradeItem> {
+                            semesterSortPair(it.academicYear, it.semester, it.semesterKey).first
+                        }.thenByDescending {
+                            semesterSortPair(it.academicYear, it.semester, it.semesterKey).second
+                        }.thenByDescending { it.semesterKey }
                             .thenBy { it.courseName }
                     )
             }
@@ -350,7 +391,7 @@ class ExamCenterViewModel(
                         computeGradeDiff(it.grades, mergedGrades)
                     }
                 }
-                jwglxtGradeRepository.save(mergedGrades, nowMillis)
+                jwglxtGradeRepository.save(mergedGrades, nowMillis, gradeSemesterResults)
                 diff
             } else {
                 null
@@ -377,6 +418,12 @@ class ExamCenterViewModel(
             gradesLoading = false,
             gradesError = null,
             gradesFetchedAt = if (mergedGrades != null) nowMillis else _syncState.value.gradesFetchedAt,
+            gradeSemesterResults = if (gradeMessages.isNotEmpty()) gradeSemesterResults else _syncState.value.gradeSemesterResults,
+            missingGradeSemesters = if (gradeMessages.isNotEmpty()) {
+                gradeSemesterResults.filter { it.error != null }
+            } else {
+                _syncState.value.missingGradeSemesters
+            },
             newGradeCount = gradeDiff?.added?.size ?: _syncState.value.newGradeCount,
             syncStatusMessage = "已通过 WebVPN 同步"
         )
@@ -405,16 +452,24 @@ class ExamCenterViewModel(
             if (cached != null && _syncState.value.grades.isEmpty()) {
                 _syncState.value = _syncState.value.copy(
                     grades = cached.grades,
-                    gradesFetchedAt = cached.fetchedAt
+                    gradesFetchedAt = cached.fetchedAt,
+                    gradeSemesterResults = cached.semesterResults,
+                    missingGradeSemesters = cached.semesterResults.filter { it.error != null }
                 )
             }
 
-            if (!force && cached != null && cached.isFresh(nowMillis)) {
+            if (!force &&
+                cached != null &&
+                cached.isFresh(nowMillis) &&
+                cached.version >= GradeCacheSnapshot.CURRENT_VERSION
+            ) {
                 _syncState.value = _syncState.value.copy(
                     grades = cached.grades,
                     gradesLoading = false,
                     gradesError = null,
-                    gradesFetchedAt = cached.fetchedAt
+                    gradesFetchedAt = cached.fetchedAt,
+                    gradeSemesterResults = cached.semesterResults,
+                    missingGradeSemesters = cached.semesterResults.filter { it.error != null }
                 )
                 return@launch
             }
@@ -425,20 +480,37 @@ class ExamCenterViewModel(
             )
 
             try {
-                val freshGrades = jwglxtClient.fetchRecentGrades(semesterCount = 6)
+                val (freshGrades, semesterResults) = jwglxtClient.fetchRecentGradesDetailed(
+                    semesterCount = JwglxtClient.DEFAULT_GRADE_SEMESTER_COUNT
+                )
+                val missingSemesters = semesterResults.filter { it.error != null }
+                if (semesterResults.isNotEmpty() && missingSemesters.size == semesterResults.size) {
+                    val message = missingSemesters.firstNotNullOfOrNull { it.error }
+                        ?: "获取成绩失败，请检查网络连接后重试"
+                    _syncState.value = _syncState.value.copy(
+                        gradesLoading = false,
+                        gradesError = message,
+                        gradeSemesterResults = semesterResults,
+                        missingGradeSemesters = missingSemesters
+                    )
+                    return@launch
+                }
+
                 val fetchedAt = Clock.System.now().toEpochMilliseconds()
                 val diff = cached?.let {
                     withContext(Dispatchers.Default) {
                         computeGradeDiff(it.grades, freshGrades)
                     }
                 }
-                jwglxtGradeRepository.save(freshGrades, fetchedAt)
+                jwglxtGradeRepository.save(freshGrades, fetchedAt, semesterResults)
 
                 _syncState.value = _syncState.value.copy(
                     grades = freshGrades,
                     gradesLoading = false,
                     gradesError = null,
                     gradesFetchedAt = fetchedAt,
+                    gradeSemesterResults = semesterResults,
+                    missingGradeSemesters = missingSemesters,
                     newGradeCount = diff?.added?.size ?: 0,
                     jwglxtLoggedIn = true,
                     jwglxtError = null
@@ -1128,6 +1200,8 @@ data class ExamCenterSyncUiState(
     val gradesLoading: Boolean = false,
     val gradesError: String? = null,
     val gradesFetchedAt: Long? = null,
+    val gradeSemesterResults: List<GradeSemesterResult> = emptyList(),
+    val missingGradeSemesters: List<GradeSemesterResult> = emptyList(),
     val newGradeCount: Int = 0,
     val syncStatusMessage: String? = null
 )
@@ -1138,23 +1212,32 @@ data class ExamCenterSyncUiState(
 data class GradeOverview(
     val totalCredits: Float,
     val weightedGpa: Float?,
-    val courseCount: Int
+    val courseCount: Int,
+    val gpaCourseCount: Int = 0,
+    val semesterCount: Int = 0
 )
 
 /**
- * 计算总学分、按学分加权的平均绩点（仅计入存在绩点的课程）与已出分门数。
+ * 计算总学分、按学分加权的平均绩点（仅计入 `gpa != null && gpa > 0` 的课程）、
+ * 已出分门数、有绩点课程数与统计学期数。
  */
 fun computeGradeOverview(grades: List<GradeItem>): GradeOverview {
     var totalCredits = 0.0
     var gpaCreditSum = 0.0
     var gpaWeightedSum = 0.0
+    var gpaCourseCount = 0
+    val semesterKeys = HashSet<String>()
 
     for (item in grades) {
+        if (item.semesterKey.isNotBlank()) {
+            semesterKeys.add(item.semesterKey)
+        }
         val credit = item.credit?.takeIf { it > 0f }?.toDouble() ?: continue
         totalCredits += credit
-        val gpa = item.gpa?.toDouble() ?: continue
+        val gpa = item.gpa?.takeIf { it > 0f }?.toDouble() ?: continue
         gpaCreditSum += credit
         gpaWeightedSum += credit * gpa
+        gpaCourseCount++
     }
 
     val weightedGpa = if (gpaCreditSum > 0.0) {
@@ -1166,6 +1249,8 @@ fun computeGradeOverview(grades: List<GradeItem>): GradeOverview {
     return GradeOverview(
         totalCredits = totalCredits.toFloat(),
         weightedGpa = weightedGpa,
-        courseCount = grades.size
+        courseCount = grades.size,
+        gpaCourseCount = gpaCourseCount,
+        semesterCount = semesterKeys.size
     )
 }

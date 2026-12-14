@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.GradeItem
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.GradeSemesterResult
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -20,8 +21,15 @@ import org.koin.core.annotation.Single
 @Serializable
 data class GradeCacheSnapshot(
     val fetchedAt: Long,
-    val grades: List<GradeItem>
+    val grades: List<GradeItem>,
+    val semesterResults: List<GradeSemesterResult> = emptyList(),
+    val version: Int = 1
 ) {
+    companion object {
+        /** 当前缓存数据结构版本号；低于此版本的旧缓存触发一次刷新以补齐学期与新绩点口径。 */
+        const val CURRENT_VERSION = 2
+    }
+
     /**
      * 判断缓存在指定时间点是否仍在 4 小时有效期内。
      */
@@ -51,10 +59,16 @@ class JwglxtGradeRepository(
     /**
      * 保存成绩列表及抓取时间戳到本地缓存。
      */
-    suspend fun save(grades: List<GradeItem>, fetchedAt: Long) {
+    suspend fun save(
+        grades: List<GradeItem>,
+        fetchedAt: Long,
+        semesterResults: List<GradeSemesterResult> = emptyList()
+    ) {
         val snapshot = GradeCacheSnapshot(
             fetchedAt = fetchedAt,
-            grades = grades
+            grades = grades,
+            semesterResults = semesterResults,
+            version = GradeCacheSnapshot.CURRENT_VERSION
         )
         val serialized = json.encodeToString(snapshot)
         dataStore.edit { prefs ->

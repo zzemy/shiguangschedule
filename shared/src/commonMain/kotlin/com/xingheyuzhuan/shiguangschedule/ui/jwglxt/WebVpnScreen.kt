@@ -225,7 +225,11 @@ fun WebVpnScreen(
         {
             val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
             val (examXnm, examXqm) = JwglxtClient.calculateSemesterParams(today.year, today.month.number)
-            val gradeSemesters = JwglxtClient.recentSemesters(today.year, today.month.number, 4)
+            val gradeSemesters = JwglxtClient.recentSemesters(
+                today.year,
+                today.month.number,
+                JwglxtClient.DEFAULT_GRADE_SEMESTER_COUNT
+            )
             bridgeEvents.trySend(WebVpnBridgeEvent.ResetBuffer)
             controller.evaluate(
                 buildFetchExamAndGradeScript(

@@ -89,6 +89,9 @@ class JwglxtClient(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         private const val SESSION_MAX_AGE_MILLIS = 12L * 60L * 60L * 1000L
 
+        /** 默认向前查询的学期数量（覆盖入学至今）。 */
+        const val DEFAULT_GRADE_SEMESTER_COUNT = 12
+
         private val json = Json {
             ignoreUnknownKeys = true
             isLenient = true
@@ -160,6 +163,24 @@ class JwglxtClient(
                 current = previousSemester(current.first, current.second)
             }
             return result
+        }
+
+        /**
+         * 将 `(xnm, xqm)` 格式化为展示用学期名称（如 `"2024-2025 第1学期"`）。
+         */
+        internal fun formatSemesterLabel(xnm: String, xqm: String): String {
+            val trimmedXnm = xnm.trim()
+            val trimmedXqm = xqm.trim()
+            val yearRange = trimmedXnm.toIntOrNull()?.let { "$it-${it + 1}" } ?: trimmedXnm
+            val termText = when (trimmedXqm) {
+                "3" -> "第1学期"
+                "12" -> "第2学期"
+                else -> trimmedXqm.takeIf { it.isNotEmpty() }?.let { "第${it}学期" }
+            }
+            return listOfNotNull(
+                yearRange.takeIf { it.isNotEmpty() },
+                termText
+            ).joinToString(" ")
         }
 
         /**
@@ -510,12 +531,25 @@ class JwglxtClient(
      * 按当前学期往前推 [semesterCount] 个学期逐个查询成绩并合并。
      *
      * 学期递推规则：`(xnm, xqm="3") -> (xnm-1, "12")`，`(xnm, xqm="12") -> (xnm, "3")`。
+     * 单个学期请求失败不会中断其余学期的查询。
      *
-     * @param semesterCount 需要向前查询的学期数，默认 6 个学期
-     * @throws ExamSyncException 未登录、会话失效、网络失败或数据解析异常时抛出
+     * @param semesterCount 需要向前查询的学期数，默认 12 个学期
+     * @throws ExamSyncException 未登录或会话失效时抛出
      */
-    suspend fun fetchRecentGrades(semesterCount: Int = 6): List<GradeItem> = withContext(Dispatchers.IO) {
-        if (semesterCount <= 0) return@withContext emptyList()
+    suspend fun fetchRecentGrades(
+        semesterCount: Int = DEFAULT_GRADE_SEMESTER_COUNT
+    ): List<GradeItem> = fetchRecentGradesDetailed(semesterCount).first
+
+    /**
+     * 按当前学期往前推 [semesterCount] 个学期逐个查询成绩，并返回合并结果及每个学期的查询诊断信息。
+     *
+     * 单个学期请求失败时记录在 [GradeSemesterResult.error] 中并继续查询其余学期；
+     * 若会话失效则立即中止并抛出 [ExamSyncException]。
+     */
+    suspend fun fetchRecentGradesDetailed(
+        semesterCount: Int = DEFAULT_GRADE_SEMESTER_COUNT
+    ): Pair<List<GradeItem>, List<GradeSemesterResult>> = withContext(Dispatchers.IO) {
+        if (semesterCount <= 0) return@withContext emptyList<GradeItem>() to emptyList()
         if (!isLoggedIn()) {
             throw ExamSyncException("请先登录教务系统")
         }
@@ -527,21 +561,66 @@ class JwglxtClient(
 
             val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
             val semesters = recentSemesters(today.year, today.month.number, semesterCount)
-            val merged = mutableListOf<GradeItem>()
-            for ((xnm, xqm) in semesters) {
-                merged += fetchGradesLocked(xnm = xnm, xqm = xqm)
+            fetchGradesForSemesters(semesters) { xnm, xqm ->
+                fetchGradesLocked(xnm = xnm, xqm = xqm)
             }
-
-            merged
-                .distinctBy { item ->
-                    val code = item.courseCode?.trim()?.takeIf { it.isNotEmpty() } ?: item.courseName.trim()
-                    "${item.semesterKey}|$code|${item.score.orEmpty()}"
-                }
-                .sortedWith(
-                    compareByDescending<GradeItem> { it.semesterKey }
-                        .thenBy { it.courseName }
-                )
         }
+    }
+
+    internal suspend fun fetchGradesForSemesters(
+        semesters: List<Pair<String, String>>,
+        isSessionStillValid: () -> Boolean = ::isLoggedIn,
+        fetcher: suspend (xnm: String, xqm: String) -> List<GradeItem>
+    ): Pair<List<GradeItem>, List<GradeSemesterResult>> {
+        val merged = mutableListOf<GradeItem>()
+        val results = ArrayList<GradeSemesterResult>(semesters.size)
+
+        for ((xnm, xqm) in semesters) {
+            val label = formatSemesterLabel(xnm, xqm)
+            try {
+                val items = fetcher(xnm, xqm)
+                merged += items
+                results += GradeSemesterResult(
+                    xnm = xnm,
+                    xqm = xqm,
+                    label = label,
+                    count = items.size,
+                    error = null
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isSessionStillValid()) {
+                    throw e
+                }
+                val message = (e as? ExamSyncException)?.message
+                    ?: e.message?.takeIf { it.isNotBlank() }
+                    ?: "查询失败"
+                results += GradeSemesterResult(
+                    xnm = xnm,
+                    xqm = xqm,
+                    label = label,
+                    count = 0,
+                    error = message
+                )
+            }
+        }
+
+        val sortedGrades = merged
+            .distinctBy { item ->
+                val code = item.courseCode?.trim()?.takeIf { it.isNotEmpty() } ?: item.courseName.trim()
+                "${item.semesterKey}|$code|${item.score.orEmpty()}"
+            }
+            .sortedWith(
+                compareByDescending<GradeItem> {
+                    semesterSortPair(it.academicYear, it.semester, it.semesterKey).first
+                }.thenByDescending {
+                    semesterSortPair(it.academicYear, it.semester, it.semesterKey).second
+                }.thenByDescending { it.semesterKey }
+                    .thenBy { it.courseName }
+            )
+
+        return sortedGrades to results
     }
 
     private suspend fun fetchGradesLocked(xnm: String, xqm: String): List<GradeItem> {
@@ -667,7 +746,12 @@ class JwglxtClient(
     ): GradeItem? {
         val courseName = firstString(obj, "kcmc", "kc", "courseName") ?: return null
         val credit = firstString(obj, "xf", "credit")?.toFloatOrNull()
-        val gpa = firstString(obj, "jd", "gpa")?.toFloatOrNull()
+        // jd 为空、"--"、"0" 或 "0.0" 时统一按无绩点处理
+        val gpa = firstString(obj, "jd", "gpa")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() && it != "--" }
+            ?.toFloatOrNull()
+            ?.takeIf { it > 0f }
         val score = firstString(obj, "cj", "score")
         val scoreNumeric = firstString(obj, "bfzcj", "scoreNumeric")?.toFloatOrNull()
 

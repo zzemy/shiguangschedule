@@ -72,6 +72,8 @@ import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamDiff
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamImportItem
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamMatchState
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.GradeItem
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.GradeSemesterResult
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.semesterSortPair
 import com.xingheyuzhuan.shiguangschedule.data.db.main.ScheduleEvent
 import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSession
 import kotlinx.datetime.TimeZone
@@ -620,6 +622,18 @@ fun ExamCenterScreen(
                             GradeLoginGuideCard()
                         }
                     } else {
+                        if (state.missingGradeSemesters.isNotEmpty() &&
+                            !(state.gradesError != null && state.grades.isEmpty())
+                        ) {
+                            item(key = "grade_missing_semesters_banner") {
+                                MissingGradeSemestersBannerCard(
+                                    missingSemesters = state.missingGradeSemesters,
+                                    loading = state.gradesLoading,
+                                    onRetry = { viewModel.loadGrades(force = true) }
+                                )
+                            }
+                        }
+
                         if (state.newGradeCount > 0) {
                             item(key = "grade_new_banner") {
                                 NewGradeBannerCard(newGradeCount = state.newGradeCount)
@@ -1511,6 +1525,52 @@ private fun GradeLoginGuideCard() {
 }
 
 @Composable
+private fun MissingGradeSemestersBannerCard(
+    missingSemesters: List<GradeSemesterResult>,
+    loading: Boolean,
+    onRetry: () -> Unit
+) {
+    val previewLabels = if (missingSemesters.size <= 3) {
+        missingSemesters.joinToString("、") { it.label }
+    } else {
+        missingSemesters.take(3).joinToString("、") { it.label } + " 等"
+    }
+    val firstError = missingSemesters.firstNotNullOfOrNull { it.error?.takeIf(String::isNotBlank) }
+
+    Card(
+        onClick = onRetry,
+        enabled = !loading,
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+        ),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = "${missingSemesters.size} 个学期未获取：$previewLabels（可点重试）",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (firstError != null) {
+                Text(
+                    text = "失败原因：$firstError",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun NewGradeBannerCard(newGradeCount: Int) {
     Card(
         colors = CardDefaults.cardColors(
@@ -1616,6 +1676,11 @@ private fun GradeOverviewCard(
             }
 
             Text(
+                text = "统计 ${overview.semesterCount} 个学期 · ${overview.gpaCourseCount} 门有绩点",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
                 text = "口径以教务系统为准，加权平均绩点仅统计有绩点课程",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.outline
@@ -1681,7 +1746,15 @@ private fun GradeSemesterGroupsSection(grades: List<GradeItem>) {
         grades
             .groupBy { it.semesterKey }
             .entries
-            .sortedByDescending { it.key }
+            .sortedWith(
+                compareByDescending<Map.Entry<String, List<GradeItem>>> { entry ->
+                    val sample = entry.value.firstOrNull()
+                    semesterSortPair(sample?.academicYear, sample?.semester, entry.key).first
+                }.thenByDescending { entry ->
+                    val sample = entry.value.firstOrNull()
+                    semesterSortPair(sample?.academicYear, sample?.semester, entry.key).second
+                }.thenByDescending { it.key }
+            )
     }
     var collapsedKeys by remember { mutableStateOf(emptySet<String>()) }
 
@@ -1797,9 +1870,10 @@ private fun GradeCourseRowCard(item: GradeItem) {
                 )
             }
 
+            val gpaText = item.gpa?.let { formatDecimal(it.toDouble(), 2) } ?: "—"
             val metricParts = listOfNotNull(
                 item.credit?.let { "学分 ${formatCompactFloat(it)}" },
-                item.gpa?.let { "绩点 ${formatDecimal(it.toDouble(), 2)}" },
+                "绩点 $gpaText",
                 item.courseType?.takeIf { it.isNotBlank() }
             )
             if (metricParts.isNotEmpty()) {
