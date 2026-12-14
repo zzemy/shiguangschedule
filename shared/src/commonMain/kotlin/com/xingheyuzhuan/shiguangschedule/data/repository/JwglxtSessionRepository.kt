@@ -36,11 +36,12 @@ class JwglxtSessionRepository(
 ) {
     private val KEY_ENCRYPTED_SESSION = stringPreferencesKey("jwglxt_encrypted_session")
     private val KEY_CRYPTO_IV = stringPreferencesKey("jwglxt_session_iv")
+    private val KEY_SAVED_STUDENT_ID = stringPreferencesKey("jwglxt_saved_student_id")
 
     private val json = Json { ignoreUnknownKeys = true }
 
     /**
-     * 加密并保存教务系统会话。
+     * 加密并保存教务系统会话，同时记录最近使用的学号。
      */
     suspend fun save(session: JwglxtSession) {
         val serialized = json.encodeToString(session)
@@ -48,7 +49,31 @@ class JwglxtSessionRepository(
         dataStore.edit { prefs ->
             prefs[KEY_ENCRYPTED_SESSION] = cryptoResult.encryptedData
             prefs[KEY_CRYPTO_IV] = cryptoResult.iv
+            val trimmedId = session.studentId.trim()
+            if (trimmedId.isNotEmpty()) {
+                prefs[KEY_SAVED_STUDENT_ID] = trimmedId
+            }
         }
+    }
+
+    /**
+     * 单独保存学号（仅保存非敏感的学号标识，不包含密码）。
+     */
+    suspend fun saveStudentId(studentId: String) {
+        val trimmed = studentId.trim()
+        if (trimmed.isEmpty()) return
+        dataStore.edit { prefs ->
+            prefs[KEY_SAVED_STUDENT_ID] = trimmed
+        }
+    }
+
+    /**
+     * 读取已保存的学号；优先读取独立学号键，若为空则回退读取有效会话中的学号。
+     */
+    suspend fun loadStudentId(): String? {
+        val prefs = dataStore.data.first()
+        val saved = prefs[KEY_SAVED_STUDENT_ID]?.trim()?.takeIf { it.isNotEmpty() }
+        return saved ?: load()?.studentId?.trim()?.takeIf { it.isNotEmpty() }
     }
 
     /**

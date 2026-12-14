@@ -261,6 +261,7 @@ fun ExamCenterScreen(
                             password = ""
                             viewModel.logoutJwglxt()
                         },
+                        onOpenWebVpn = { onNavigate(Destination.JwglxtWebVpn) },
                         onOpenVpnGuide = openVpnGuide
                     )
                 }
@@ -741,6 +742,7 @@ private fun JwglxtAccountCard(
     onPasswordChange: (String) -> Unit,
     onLogin: () -> Unit,
     onLogout: () -> Unit,
+    onOpenWebVpn: () -> Unit,
     onOpenVpnGuide: () -> Unit
 ) {
     OutlinedCard(
@@ -886,6 +888,14 @@ private fun JwglxtAccountCard(
                             fontWeight = FontWeight.Bold
                         )
                     }
+                }
+
+                TextButton(
+                    onClick = onOpenWebVpn,
+                    enabled = !busy,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Text("校外？通过 WebVPN 登录")
                 }
 
                 VpnGuideHintRow(onOpenVpnGuide = onOpenVpnGuide)

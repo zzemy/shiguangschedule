@@ -1,0 +1,603 @@
+package com.xingheyuzhuan.shiguangschedule.ui.jwglxt
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSessionRepository
+import com.xingheyuzhuan.shiguangschedule.data.repository.WebVpnCredentialRepository
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
+import org.jetbrains.compose.resources.vectorResource
+import org.koin.compose.koinInject
+import shiguangschedule.shared.generated.resources.Res
+import shiguangschedule.shared.generated.resources.a11y_back
+import shiguangschedule.shared.generated.resources.arrow_back_24px
+import shiguangschedule.shared.generated.resources.arrow_drop_down_24px
+
+private const val NJUPT_WEBVPN_ENTRY_URL = "https://vpn.njupt.edu.cn:8443/"
+private const val AUTO_LOGIN_STAGE_TIMEOUT_MILLIS = 20_000L
+private val JWGLXT_PATH_MARKERS = listOf("kscx", "cjcx", "xtgl", "kbcx")
+
+/**
+ * 校外通过 WebVPN 登录教务系统的浏览页。
+ *
+ * 顶部提供可折叠的「自动登录」卡片，用户输入学号密码后自动驱动 WebView 完成
+ * WebVPN SSO、统一身份认证与教务系统入口跳转；同时保留下方 WebView 的随时手动操作能力。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WebVpnScreen(
+    onBack: () -> Unit,
+    onEnteredJwglxt: (String) -> Unit,
+    sessionRepository: JwglxtSessionRepository = koinInject(),
+    credentialRepository: WebVpnCredentialRepository = koinInject()
+) {
+    val controller = remember { WebVpnController() }
+    val scope = rememberCoroutineScope()
+
+    var currentUrl by remember { mutableStateOf(NJUPT_WEBVPN_ENTRY_URL) }
+    var hasEnteredJwglxt by remember { mutableStateOf(false) }
+
+    var studentId by rememberSaveable { mutableStateOf("") }
+    var password by rememberSaveable { mutableStateOf("") }
+    var rememberPassword by rememberSaveable { mutableStateOf(false) }
+    var credentialInitialized by rememberSaveable { mutableStateOf(false) }
+    var cardExpanded by rememberSaveable { mutableStateOf(true) }
+
+    var stage by rememberSaveable(stateSaver = AutoLoginStage.Saver) {
+        mutableStateOf(AutoLoginStage.Idle)
+    }
+    var attemptId by rememberSaveable { mutableIntStateOf(0) }
+    var hasSubmittedCredentialsInAttempt by rememberSaveable { mutableStateOf(false) }
+
+    // 首次进入页面时预填已保存学号（以及用户曾勾选记住的加密密码）
+    LaunchedEffect(Unit) {
+        if (credentialInitialized) return@LaunchedEffect
+        val savedCredential = runCatching { credentialRepository.load() }.getOrNull()
+        val savedStudentId = runCatching { sessionRepository.loadStudentId() }.getOrNull()
+        if (studentId.isBlank()) {
+            studentId = savedStudentId?.takeIf { it.isNotBlank() }
+                ?: savedCredential?.studentId.orEmpty()
+        }
+        if (password.isEmpty() && savedCredential != null) {
+            password = savedCredential.password
+            rememberPassword = true
+        }
+        credentialInitialized = true
+    }
+
+    // 20 秒内若仍停留在同一自动登录阶段，则切为 Failed 并提示手动操作
+    LaunchedEffect(stage, attemptId) {
+        if (stage.isRunning) {
+            delay(AUTO_LOGIN_STAGE_TIMEOUT_MILLIS)
+            if (stage.isRunning) {
+                stage = AutoLoginStage.Failed(DEFAULT_AUTO_LOGIN_FAILURE_MESSAGE)
+            }
+        }
+    }
+
+    val completeJwglxtEntry: (String) -> Unit = remember(
+        onEnteredJwglxt,
+        sessionRepository,
+        credentialRepository
+    ) {
+        { url ->
+            if (!hasEnteredJwglxt) {
+                hasEnteredJwglxt = true
+                stage = AutoLoginStage.Done
+                cardExpanded = false
+                val trimmedId = studentId.trim()
+                val currentPassword = password
+                val shouldRemember = rememberPassword
+                scope.launch {
+                    withContext(NonCancellable) {
+                        if (trimmedId.isNotEmpty()) {
+                            runCatching { sessionRepository.saveStudentId(trimmedId) }
+                        }
+                        if (shouldRemember && trimmedId.isNotEmpty() && currentPassword.isNotEmpty()) {
+                            runCatching { credentialRepository.save(trimmedId, currentPassword) }
+                        } else if (!shouldRemember) {
+                            runCatching { credentialRepository.clear() }
+                        }
+                    }
+                    onEnteredJwglxt(url)
+                }
+            }
+        }
+    }
+
+    val dispatchAutoLoginForUrl: (String, Boolean) -> Unit = { url, fromPageFinished ->
+        if (isJwglxtWebVpnUrl(url)) {
+            completeJwglxtEntry(url)
+        } else if (stage.isRunning) {
+            when {
+                isEnlinkSsoLoginUrl(url) -> {
+                    stage = AutoLoginStage.SendingSso
+                    controller.evaluate(buildClickEnlinkSsoScript())
+                }
+
+                isUserLoginUrl(url) -> {
+                    // 同一轮尝试已在登录页提交过一次表单且页面再次完成加载，说明可能账号密码有误或需人工确认，避免死循环重复提交
+                    if (!(stage == AutoLoginStage.FillingCredentials && hasSubmittedCredentialsInAttempt && fromPageFinished)) {
+                        stage = AutoLoginStage.FillingCredentials
+                        hasSubmittedCredentialsInAttempt = true
+                        controller.evaluate(buildFillCredentialsScript(studentId.trim(), password))
+                    }
+                }
+
+                isPortalUrl(url) -> {
+                    stage = AutoLoginStage.EnteringPortal
+                    controller.evaluate(buildClickJwglxtEntryScript())
+                }
+
+                fromPageFinished -> {
+                    stage = AutoLoginStage.EnteringJwglxt
+                    controller.evaluate(buildClickGenericSsoScript())
+                }
+            }
+        }
+    }
+
+    val startAutoLogin: () -> Unit = {
+        val trimmedId = studentId.trim()
+        if (trimmedId.isNotEmpty() && password.isNotEmpty()) {
+            studentId = trimmedId
+            hasSubmittedCredentialsInAttempt = false
+            attemptId += 1
+            stage = AutoLoginStage.SendingSso
+            if (!rememberPassword) {
+                scope.launch {
+                    runCatching { credentialRepository.clear() }
+                }
+            }
+            dispatchAutoLoginForUrl(currentUrl, true)
+        }
+    }
+
+    val handleUrlChanged: (String) -> Unit = { url ->
+        currentUrl = url
+        if (!hasEnteredJwglxt && isJwglxtWebVpnUrl(url)) {
+            completeJwglxtEntry(url)
+        } else if (stage.isRunning && url.contains("#/") && isPortalUrl(url) && stage != AutoLoginStage.EnteringPortal) {
+            // 兼容 enlink/#/client/app 等单页路由切换（可能不触发 onPageFinished）
+            dispatchAutoLoginForUrl(url, false)
+        }
+    }
+
+    val handlePageFinished: (String) -> Unit = { url ->
+        currentUrl = url
+        dispatchAutoLoginForUrl(url, true)
+    }
+
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val bannerContainerColor = if (hasEnteredJwglxt) {
+        if (isDarkTheme) Color(0xFF1E3A2A) else Color(0xFFE6F4EA)
+    } else {
+        MaterialTheme.colorScheme.secondaryContainer
+    }
+    val bannerContentColor = if (hasEnteredJwglxt) {
+        if (isDarkTheme) Color(0xFF81C995) else Color(0xFF137333)
+    } else {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = "WebVPN · 校外访问",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = vectorResource(Res.drawable.arrow_back_24px),
+                            contentDescription = stringResource(Res.string.a11y_back)
+                        )
+                    }
+                },
+                actions = {
+                    TextButton(onClick = onBack) {
+                        Text("返回教务页")
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .imePadding()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(bannerContainerColor)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = stageBannerText(stage, hasEnteredJwglxt),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = if (hasEnteredJwglxt) FontWeight.SemiBold else FontWeight.Medium,
+                    color = bannerContentColor
+                )
+                Text(
+                    text = formatShortWebVpnPath(currentUrl),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = bannerContentColor.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            AutoLoginCard(
+                expanded = cardExpanded,
+                onToggleExpanded = { cardExpanded = !cardExpanded },
+                studentId = studentId,
+                onStudentIdChange = { studentId = it },
+                password = password,
+                onPasswordChange = { password = it },
+                rememberPassword = rememberPassword,
+                onRememberPasswordChange = { checked ->
+                    rememberPassword = checked
+                    if (!checked) {
+                        scope.launch { runCatching { credentialRepository.clear() } }
+                    }
+                },
+                stage = stage,
+                onStartAutoLogin = startAutoLogin
+            )
+
+            HorizontalDivider()
+
+            JwglxtWebVpnView(
+                url = NJUPT_WEBVPN_ENTRY_URL,
+                controller = controller,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                onUrlChanged = handleUrlChanged,
+                onPageFinished = handlePageFinished
+            )
+        }
+    }
+}
+
+@Composable
+private fun AutoLoginCard(
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    studentId: String,
+    onStudentIdChange: (String) -> Unit,
+    password: String,
+    onPasswordChange: (String) -> Unit,
+    rememberPassword: Boolean,
+    onRememberPasswordChange: (Boolean) -> Unit,
+    stage: AutoLoginStage,
+    onStartAutoLogin: () -> Unit
+) {
+    val isRunning = stage.isRunning
+    val canSubmit = !isRunning && studentId.isNotBlank() && password.isNotEmpty()
+
+    OutlinedCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpanded)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = "自动登录",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (isRunning) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp
+                        )
+                    }
+                    stageBadgeText(stage)?.let { badge ->
+                        Text(
+                            text = badge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (stage is AutoLoginStage.Failed) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Icon(
+                    painter = painterResource(Res.drawable.arrow_drop_down_24px),
+                    contentDescription = if (expanded) "收起" else "展开",
+                    modifier = Modifier.rotate(if (expanded) 180f else 0f)
+                )
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = studentId,
+                        onValueChange = onStudentIdChange,
+                        label = { Text("学号") },
+                        placeholder = { Text("请输入学号 / 统一身份认证账号") },
+                        singleLine = true,
+                        enabled = !isRunning,
+                        shape = RoundedCornerShape(10.dp),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Characters,
+                            keyboardType = KeyboardType.Text,
+                            imeAction = ImeAction.Next
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = onPasswordChange,
+                        label = { Text("密码") },
+                        placeholder = { Text("请输入统一身份认证密码") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        enabled = !isRunning,
+                        shape = RoundedCornerShape(10.dp),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                if (canSubmit) {
+                                    onStartAutoLogin()
+                                }
+                            }
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !isRunning) {
+                                onRememberPasswordChange(!rememberPassword)
+                            },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = rememberPassword,
+                            onCheckedChange = onRememberPasswordChange,
+                            enabled = !isRunning
+                        )
+                        Text(
+                            text = "记住密码（加密保存在本地）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    if (stage is AutoLoginStage.Failed) {
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = stage.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                OutlinedButton(
+                                    onClick = onStartAutoLogin,
+                                    enabled = canSubmit
+                                ) {
+                                    Text("重试自动登录")
+                                }
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = onStartAutoLogin,
+                        enabled = canSubmit,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                    ) {
+                        if (isRunning) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stageProgressButtonText(stage),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        } else {
+                            Text(
+                                text = "一键登录教务系统",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "密码仅用于本次登录，不会上传",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun stageBannerText(stage: AutoLoginStage, hasEnteredJwglxt: Boolean): String {
+    if (hasEnteredJwglxt || stage == AutoLoginStage.Done) {
+        return "已进入教务系统"
+    }
+    return when (stage) {
+        AutoLoginStage.Idle -> "可输入学号密码一键登录，或在下方页面手动完成 SSO 登录"
+        AutoLoginStage.SendingSso -> "正在跳转统一身份认证…"
+        AutoLoginStage.FillingCredentials -> "正在填写学号与密码并登录…"
+        AutoLoginStage.EnteringPortal -> "正在进入本科教务系统…"
+        AutoLoginStage.EnteringJwglxt -> "正在完成教务系统 SSO 认证…"
+        AutoLoginStage.Done -> "已进入教务系统"
+        is AutoLoginStage.Failed -> stage.message
+    }
+}
+
+private fun stageBadgeText(stage: AutoLoginStage): String? = when (stage) {
+    AutoLoginStage.Idle -> null
+    AutoLoginStage.SendingSso -> "跳转认证中"
+    AutoLoginStage.FillingCredentials -> "填写凭据中"
+    AutoLoginStage.EnteringPortal -> "进入门户中"
+    AutoLoginStage.EnteringJwglxt -> "进入教务中"
+    AutoLoginStage.Done -> "已进入教务系统"
+    is AutoLoginStage.Failed -> "未完成"
+}
+
+private fun stageProgressButtonText(stage: AutoLoginStage): String = when (stage) {
+    AutoLoginStage.SendingSso -> "正在跳转认证…"
+    AutoLoginStage.FillingCredentials -> "正在提交登录…"
+    AutoLoginStage.EnteringPortal -> "正在打开教务入口…"
+    AutoLoginStage.EnteringJwglxt -> "正在进入教务系统…"
+    else -> "自动登录中…"
+}
+
+/**
+ * 判断 URL 是否已经通过 WebVPN 进入教务系统核心路径。
+ */
+internal fun isJwglxtWebVpnUrl(url: String): Boolean {
+    if (!url.contains("/http/webvpn", ignoreCase = true)) return false
+    val pathWithoutQuery = url
+        .substringAfter("://", url)
+        .substringAfter("/", "")
+        .substringBefore("?")
+        .substringBefore("#")
+    return JWGLXT_PATH_MARKERS.any { marker ->
+        pathWithoutQuery.contains(marker, ignoreCase = true)
+    }
+}
+
+/**
+ * 提取并折叠 WebVPN URL 中的超长编码主机段，便于状态栏展示简短路径。
+ */
+internal fun formatShortWebVpnPath(url: String): String {
+    if (url.isBlank()) return "/"
+    val withoutScheme = url.substringAfter("://", url)
+    val slashIndex = withoutScheme.indexOf('/')
+    val rawPath = if (slashIndex >= 0) {
+        withoutScheme.substring(slashIndex).substringBefore("#")
+    } else {
+        "/"
+    }
+    val webVpnIdx = rawPath.indexOf("/http/webvpn", ignoreCase = true)
+    if (webVpnIdx >= 0) {
+        val afterPrefix = rawPath.substring(webVpnIdx + "/http/webvpn".length)
+        val nextSlash = afterPrefix.indexOf('/')
+        if (nextSlash >= 0) {
+            return "/http/webvpn…" + afterPrefix.substring(nextSlash)
+        }
+    }
+    return rawPath.ifBlank { "/" }
+}

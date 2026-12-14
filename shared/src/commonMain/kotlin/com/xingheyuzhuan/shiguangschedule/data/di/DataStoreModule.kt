@@ -81,4 +81,14 @@ class DataStoreModule {
             produceFile = { filesDir / "datastore" / "jwglxt_grade.preferences_pb" }
         )
     }
+
+    @Single
+    @Named("WebVpnCredential")
+    fun provideWebVpnCredentialDataStore(
+        @Named("FilesDir") filesDir: Path
+    ): DataStore<Preferences> {
+        return PreferenceDataStoreFactory.createWithPath(
+            produceFile = { filesDir / "datastore" / "webvpn_credential.preferences_pb" }
+        )
+    }
 }

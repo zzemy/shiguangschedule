@@ -17,7 +17,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.IntOffset
@@ -31,6 +33,7 @@ import com.xingheyuzhuan.shiguangschedule.data.model.StartScreen
 import com.xingheyuzhuan.shiguangschedule.tool.ExternalFileManager
 import com.xingheyuzhuan.shiguangschedule.ui.components.AdaptiveNavigationScaffold
 import com.xingheyuzhuan.shiguangschedule.ui.exam.ExamCenterScreen
+import com.xingheyuzhuan.shiguangschedule.ui.jwglxt.WebVpnScreen
 import com.xingheyuzhuan.shiguangschedule.ui.schedule.WeeklyScheduleScreen
 import com.xingheyuzhuan.shiguangschedule.ui.schoolselection.list.AdapterSelectionScreen
 import com.xingheyuzhuan.shiguangschedule.ui.schoolselection.list.SchoolSelectionListScreen
@@ -93,6 +96,7 @@ fun AppNavigation(startDestination: Destination) {
     val currentDestination = backStack.lastOrNull() as? Destination ?: startDestination
 
     var navHideFraction by remember { mutableFloatStateOf(0f) }
+    var pendingWebVpnUrl by rememberSaveable { mutableStateOf<String?>(null) }
 
     val pendingFile by ExternalFileManager.pendingFile.collectAsState()
 
@@ -193,7 +197,13 @@ fun AppNavigation(startDestination: Destination) {
                         targetDest = destination,
                         onNavigate = onNavigate,
                         onBack = onBack,
-                        onNavHideFractionChanged = { navHideFraction = it }
+                        onNavHideFractionChanged = { navHideFraction = it },
+                        onWebVpnEntered = { url ->
+                            pendingWebVpnUrl = url
+                            if (backStack.lastOrNull() == Destination.JwglxtWebVpn) {
+                                onBack()
+                            }
+                        }
                     )
                 }
             }
@@ -218,7 +228,8 @@ fun ScreenContent(
     targetDest: Destination,
     onNavigate: (Destination) -> Unit,
     onBack: () -> Unit,
-    onNavHideFractionChanged: (Float) -> Unit
+    onNavHideFractionChanged: (Float) -> Unit,
+    onWebVpnEntered: (String) -> Unit = {}
 ) {
     when (targetDest) {
         Destination.CourseSchedule -> WeeklyScheduleScreen(
@@ -250,6 +261,10 @@ fun ScreenContent(
         Destination.LanguageSettings -> LanguageSettingScreen(onBack)
         Destination.WidgetStyleSettings -> WidgetStyleSettingsScreen(onBack)
         Destination.HolidayManagement -> HolidayManagementScreen(onBack = onBack)
+        Destination.JwglxtWebVpn -> WebVpnScreen(
+            onBack = onBack,
+            onEnteredJwglxt = onWebVpnEntered
+        )
 
         Destination.TimeScheduleManagement -> TimeScheduleManagementScreen(
             onBack = onBack,
