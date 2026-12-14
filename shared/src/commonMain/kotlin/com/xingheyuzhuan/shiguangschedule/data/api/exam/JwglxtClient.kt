@@ -3,8 +3,10 @@ package com.xingheyuzhuan.shiguangschedule.data.api.exam
 import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSession
 import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSessionRepository
 import io.ktor.client.HttpClient
+import io.ktor.client.network.sockets.ConnectTimeoutException
 import io.ktor.client.network.sockets.SocketTimeoutException
 import io.ktor.client.plugins.HttpRequestTimeoutException
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.forms.FormDataContent
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -118,6 +120,11 @@ class JwglxtClient(
             HttpClient {
                 expectSuccess = false
                 followRedirects = false
+                install(HttpTimeout) {
+                    requestTimeoutMillis = 60_000
+                    connectTimeoutMillis = 20_000
+                    socketTimeoutMillis = 30_000
+                }
             }
         }
     }
@@ -262,6 +269,9 @@ class JwglxtClient(
             } catch (e: TimeoutCancellationException) {
                 clearSessionLocked()
                 throw ExamSyncException("网络失败：连接教务系统超时", e)
+            } catch (e: HttpRequestTimeoutException) {
+                clearSessionLocked()
+                throw ExamSyncException("网络失败：${classifyFetchError(e)}", e)
             } catch (e: CancellationException) {
                 clearSessionLocked()
                 throw e
@@ -270,7 +280,7 @@ class JwglxtClient(
                 throw e
             } catch (e: Exception) {
                 clearSessionLocked()
-                throw ExamSyncException("网络失败：${classifyNetworkError(e)}", e)
+                throw ExamSyncException("网络失败：${classifyFetchError(e)}", e)
             }
         }
     }
@@ -325,12 +335,14 @@ class JwglxtClient(
                 parseExamsJson(bodyText)
             } catch (e: TimeoutCancellationException) {
                 throw ExamSyncException("网络失败：查询个人考试超时", e)
+            } catch (e: HttpRequestTimeoutException) {
+                throw ExamSyncException("网络失败：${classifyFetchError(e)}", e)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ExamSyncException) {
                 throw e
             } catch (e: Exception) {
-                throw ExamSyncException("网络失败：${classifyNetworkError(e)}", e)
+                throw ExamSyncException("网络失败：${classifyFetchError(e)}", e)
             }
         }
     }
@@ -426,12 +438,14 @@ class JwglxtClient(
             return parseGradesJson(bodyText, queryXnm = xnm, queryXqm = xqm)
         } catch (e: TimeoutCancellationException) {
             throw ExamSyncException("网络失败：查询课程成绩超时", e)
+        } catch (e: HttpRequestTimeoutException) {
+            throw ExamSyncException("网络失败：${classifyFetchError(e)}", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: ExamSyncException) {
             throw e
         } catch (e: Exception) {
-            throw ExamSyncException("网络失败：${classifyNetworkError(e)}", e)
+            throw ExamSyncException("网络失败：${classifyFetchError(e)}", e)
         }
     }
 
@@ -821,7 +835,10 @@ class JwglxtClient(
         return if (colon == 1) "0$hhmm" else hhmm
     }
 
-    private fun classifyNetworkError(e: Throwable): String {
+    /**
+     * 将教务系统请求异常归类为可展示给用户的简短中文原因。
+     */
+    private fun classifyFetchError(e: Throwable): String {
         val chain = buildList {
             var current: Throwable? = e
             var depth = 0
@@ -831,20 +848,55 @@ class JwglxtClient(
                 depth++
             }
         }
-        for (t in chain) {
-            val name = t::class.simpleName.orEmpty()
-            when {
-                t is HttpRequestTimeoutException ||
-                    t is SocketTimeoutException ||
-                    t is TimeoutCancellationException ||
-                    name == "SocketTimeoutException" ||
-                    name == "ConnectTimeoutException" ||
-                    name == "HttpRequestTimeoutException" -> return "教务系统响应超时"
-                name == "UnknownHostException" -> return "无法连接教务系统，请检查校园网或 VPN"
-                name == "ConnectException" -> return "无法连接教务系统服务器"
+        return when {
+            chain.any(::isConnectTimeoutError) -> "连接教务系统超时（网络较慢或被拦截）"
+            chain.any(::isSocketTimeoutError) -> "教务系统响应超时"
+            chain.any(::isUnknownHostError) -> "无法解析教务系统域名（检查 DNS 或校园网/VPN）"
+            chain.any(::isSslError) -> "HTTPS 握手失败"
+            chain.any { it::class.simpleName == "ConnectException" } -> "无法连接教务系统服务器"
+            else -> {
+                val msg = e.message?.replace(WHITESPACE_REGEX, " ")?.trim().orEmpty()
+                if (msg.isNotEmpty()) msg.take(80) else (e::class.simpleName ?: "请求异常")
             }
         }
-        val msg = e.message?.replace(WHITESPACE_REGEX, " ")?.trim().orEmpty()
-        return if (msg.isNotEmpty()) msg.take(80) else (e::class.simpleName ?: "请求异常")
+    }
+
+    private fun isConnectTimeoutError(t: Throwable): Boolean {
+        if (t is ConnectTimeoutException) return true
+        val simpleName = t::class.simpleName.orEmpty()
+        if (simpleName == "ConnectTimeoutException") return true
+        if (t is SocketTimeoutException || simpleName == "SocketTimeoutException") {
+            val msg = t.message.orEmpty()
+            if (msg.contains("connect", ignoreCase = true)) return true
+        }
+        return false
+    }
+
+    private fun isSocketTimeoutError(t: Throwable): Boolean {
+        if (t is HttpRequestTimeoutException ||
+            t is SocketTimeoutException ||
+            t is TimeoutCancellationException
+        ) {
+            return true
+        }
+        val simpleName = t::class.simpleName.orEmpty()
+        return simpleName == "SocketTimeoutException" ||
+            simpleName == "HttpRequestTimeoutException" ||
+            simpleName == "TimeoutCancellationException"
+    }
+
+    private fun isUnknownHostError(t: Throwable): Boolean {
+        val simpleName = t::class.simpleName.orEmpty()
+        if (simpleName == "UnknownHostException") return true
+        val msg = t.message.orEmpty()
+        return msg.contains("Unable to resolve host", ignoreCase = true) ||
+            msg.contains("UnknownHostException", ignoreCase = true)
+    }
+
+    private fun isSslError(t: Throwable): Boolean {
+        val simpleName = t::class.simpleName.orEmpty()
+        return (simpleName.contains("SSL", ignoreCase = true) && simpleName.endsWith("Exception")) ||
+            simpleName == "CertificateException" ||
+            simpleName == "CertPathValidatorException"
     }
 }
