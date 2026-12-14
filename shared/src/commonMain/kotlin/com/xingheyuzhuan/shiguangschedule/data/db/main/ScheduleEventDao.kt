@@ -51,6 +51,12 @@ interface ScheduleEventDao {
     fun getUpcomingExamsFlow(courseTableId: String, fromDate: String): Flow<List<ScheduleEvent>>
 
     /**
+     * 获取指定课表的全部考试日程（包含已过期与未来的考试），用于导入去重。
+     */
+    @Query("SELECT * FROM schedule_events WHERE courseTableId = :courseTableId AND type = 'EXAM'")
+    suspend fun getAllExams(courseTableId: String): List<ScheduleEvent>
+
+    /**
      * 获取指定课表在指定日期之后尚未完成的每日待办，按日期和开始时间排序。
      */
     @Query(

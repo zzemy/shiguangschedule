@@ -42,6 +42,13 @@ class ScheduleEventRepository(
     }
 
     /**
+     * 获取指定课表的全部考试日程（包含已过期与未来的考试）。
+     */
+    suspend fun getAllExams(courseTableId: String): List<ScheduleEvent> {
+        return scheduleEventDao.getAllExams(courseTableId)
+    }
+
+    /**
      * 获取指定课表从指定日期之后开始的未完成每日待办。
      */
     fun getUpcomingTodosFlow(courseTableId: String, today: String): Flow<List<ScheduleEvent>> {

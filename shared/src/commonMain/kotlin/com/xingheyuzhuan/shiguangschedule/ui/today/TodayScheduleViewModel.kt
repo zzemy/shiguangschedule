@@ -218,8 +218,8 @@ class TodayScheduleViewModel(
         viewModelScope.launch {
             val settings = appSettingsRepository.getAppSettings().first()
             val tableId = settings.currentCourseTableId
-            val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date.toString()
-            val existingExams = scheduleEventRepository.getUpcomingExamsFlow(tableId, today).first()
+            // 查询当前课表的全部考试（含已过期）进行去重，避免历史考试重复导入
+            val existingExams = scheduleEventRepository.getAllExams(tableId)
             val existingByKey = existingExams.associateBy { event ->
                 ExamDedupKey(
                     normalizedCourseName = ExamMatcher.normalizeCourseName(event.title),
