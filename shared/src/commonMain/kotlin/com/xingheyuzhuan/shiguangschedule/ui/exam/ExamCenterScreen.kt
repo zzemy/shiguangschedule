@@ -417,11 +417,11 @@ private fun ExamSyncCard(
     onClassCodeChange: (String) -> Unit,
     onSync: () -> Unit,
     isQuerying: Boolean,
-    source: String?,
+    source: String,
     lastCheckedAt: Long?,
     diff: ExamDiff?
 ) {
-    val sourceLabel = source ?: "教务处"
+    val sourceLabel = source.ifBlank { "教务处" }
     val checkedLabel = lastCheckedAt?.let(::formatExamCheckedTime) ?: "尚未检查"
 
     OutlinedCard(
@@ -713,7 +713,7 @@ private fun ExamSyncErrorCard(
 ) {
     Card(
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
+            containerColor = MaterialTheme.colorScheme.errorContainer,
             contentColor = MaterialTheme.colorScheme.onErrorContainer
         ),
         shape = RoundedCornerShape(16.dp),

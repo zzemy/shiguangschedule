@@ -1970,7 +1970,7 @@ fun NjuptExamSyncBottomSheet(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
-                val sourceLabel = state.source ?: "教务处"
+                val sourceLabel = state.source.ifBlank { "教务处" }
                 val checkedLabel = state.lastCheckedAt?.let(::formatExamCheckedTime) ?: "尚未检查"
                 Text(
                     text = "数据来源：$sourceLabel · 上次检查：$checkedLabel",
@@ -1980,7 +1980,7 @@ fun NjuptExamSyncBottomSheet(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "输入班级代码，优先从教务处直连同步（失败自动回退 StuDev）",
+                    text = "输入班级代码，从教务处直连同步考试安排",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.outline
                 )

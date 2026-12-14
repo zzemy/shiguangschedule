@@ -6,7 +6,6 @@ import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamDiff
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamImportItem
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamMatcher
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamSyncException
-import com.xingheyuzhuan.shiguangschedule.data.api.exam.NjuptExamSyncClient
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.NjuptJwcExamClient
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.computeExamDiff
 import com.xingheyuzhuan.shiguangschedule.data.db.main.ScheduleEvent
@@ -35,7 +34,7 @@ import kotlin.uuid.Uuid
 /**
  * 独立「考试」一级页面的 ViewModel。
  *
- * 负责班级代码读写、南邮考试直连与兜底同步、6 小时节流增量检查、
+ * 负责班级代码读写、南邮教务处直连考试同步、6 小时节流增量检查、
  * 课表课程匹配、去重导入以及已导入考试列表的管理与删除。
  */
 @KoinViewModel
@@ -43,14 +42,12 @@ class ExamCenterViewModel(
     private val appSettingsRepository: AppSettingsRepository,
     private val courseTableRepository: CourseTableRepository,
     private val scheduleEventRepository: ScheduleEventRepository,
-    private val njuptJwcExamClient: NjuptJwcExamClient,
-    private val njuptExamSyncClient: NjuptExamSyncClient
+    private val njuptJwcExamClient: NjuptJwcExamClient
 ) : ViewModel() {
 
     companion object {
         const val DEFAULT_NJUPT_CLASS_CODE = "B000000"
         private const val EXAM_SOURCE_JWC = "教务处"
-        private const val EXAM_SOURCE_STUDEV = "StuDev"
         private const val EXAM_CHECK_INTERVAL_MILLIS = 6L * 60L * 60L * 1000L
     }
 
@@ -93,7 +90,7 @@ class ExamCenterViewModel(
     }
 
     /**
-     * 查询并同步考试安排（优先直连教务处，失败或结果为空时回退 StuDev）。
+     * 查询并从教务处直连同步考试安排。
      */
     fun syncExams(classCode: String) {
         val normalizedCode = classCode.filterNot { it.isWhitespace() }.uppercase()
@@ -101,7 +98,10 @@ class ExamCenterViewModel(
             _syncState.value = _syncState.value.copy(
                 isQuerying = false,
                 hasQueried = true,
-                errorMessage = "请输入班级代码"
+                exams = emptyList(),
+                errorMessage = "请输入班级代码",
+                diff = null,
+                myCoursesLoaded = false
             )
             return
         }
@@ -116,7 +116,7 @@ class ExamCenterViewModel(
             )
 
             try {
-                val (exams, source) = fetchExamsWithFallback(normalizedCode)
+                val exams = njuptJwcExamClient.fetchExams(normalizedCode)
                 val nowMillis = Clock.System.now().toEpochMilliseconds()
                 appSettingsRepository.saveNjuptExamLastCheckedAt(nowMillis)
 
@@ -126,7 +126,7 @@ class ExamCenterViewModel(
                         hasQueried = true,
                         exams = emptyList(),
                         errorMessage = "未查询到该班级的考试安排",
-                        source = source,
+                        source = EXAM_SOURCE_JWC,
                         lastCheckedAt = nowMillis,
                         diff = null,
                         importMessage = null,
@@ -136,7 +136,7 @@ class ExamCenterViewModel(
                     val previousSnapshot = appSettingsRepository.getNjuptExamSnapshot(normalizedCode)
                     val diff = previousSnapshot?.let { computeExamDiff(it, exams) }
                     appSettingsRepository.saveNjuptExamSnapshot(normalizedCode, exams)
-                    appSettingsRepository.saveNjuptExamSource(source)
+                    appSettingsRepository.saveNjuptExamSource(EXAM_SOURCE_JWC)
 
                     val (matchedExams, myCoursesLoaded) = matchExamsWithCurrentCourses(exams)
                     _syncState.value = _syncState.value.copy(
@@ -144,7 +144,7 @@ class ExamCenterViewModel(
                         hasQueried = true,
                         exams = matchedExams,
                         errorMessage = null,
-                        source = source,
+                        source = EXAM_SOURCE_JWC,
                         lastCheckedAt = nowMillis,
                         diff = diff,
                         importMessage = null,
@@ -157,8 +157,12 @@ class ExamCenterViewModel(
                 _syncState.value = _syncState.value.copy(
                     isQuerying = false,
                     hasQueried = true,
+                    exams = emptyList(),
                     errorMessage = (e as? ExamSyncException)?.message
-                        ?: "网络连接失败，请检查网络后重试"
+                        ?: e.message?.takeIf { it.isNotBlank() }
+                        ?: "网络连接失败，请检查网络后重试",
+                    diff = null,
+                    myCoursesLoaded = false
                 )
             }
         }
@@ -179,7 +183,6 @@ class ExamCenterViewModel(
                 .filterNot { it.isWhitespace() }
                 .uppercase()
             val lastCheckedAt = appSettingsRepository.getNjuptExamLastCheckedAt().first()
-            val savedSource = appSettingsRepository.getNjuptExamSourceOnce()
             val cachedSnapshot = if (savedCode.isNotEmpty() && savedCode != DEFAULT_NJUPT_CLASS_CODE) {
                 appSettingsRepository.getNjuptExamSnapshot(savedCode)
             } else {
@@ -188,7 +191,7 @@ class ExamCenterViewModel(
             val matchedCached = cachedSnapshot?.let { matchExamsWithCurrentCourses(it) }
 
             _syncState.value = _syncState.value.copy(
-                source = savedSource ?: _syncState.value.source,
+                source = EXAM_SOURCE_JWC,
                 lastCheckedAt = lastCheckedAt.takeIf { it > 0L },
                 exams = matchedCached?.first ?: _syncState.value.exams,
                 hasQueried = cachedSnapshot != null || _syncState.value.hasQueried,
@@ -203,25 +206,25 @@ class ExamCenterViewModel(
             }
 
             try {
-                val (exams, source) = fetchExamsWithFallback(savedCode)
+                val exams = njuptJwcExamClient.fetchExams(savedCode)
                 appSettingsRepository.saveNjuptExamLastCheckedAt(nowMillis)
 
                 if (exams.isEmpty()) {
                     _syncState.value = _syncState.value.copy(
-                        source = source,
+                        source = EXAM_SOURCE_JWC,
                         lastCheckedAt = nowMillis
                     )
                 } else {
                     val diff = cachedSnapshot?.let { computeExamDiff(it, exams) }
                     appSettingsRepository.saveNjuptExamSnapshot(savedCode, exams)
-                    appSettingsRepository.saveNjuptExamSource(source)
+                    appSettingsRepository.saveNjuptExamSource(EXAM_SOURCE_JWC)
                     val (matchedExams, myCoursesLoaded) = matchExamsWithCurrentCourses(exams)
 
                     _syncState.value = _syncState.value.copy(
                         hasQueried = true,
                         exams = matchedExams,
                         errorMessage = null,
-                        source = source,
+                        source = EXAM_SOURCE_JWC,
                         lastCheckedAt = nowMillis,
                         diff = diff,
                         myCoursesLoaded = myCoursesLoaded
@@ -354,26 +357,6 @@ class ExamCenterViewModel(
         return ExamMatcher.match(exams, myCourses) to myCourses.isNotEmpty()
     }
 
-    /**
-     * 优先从教务处直连获取考试数据；失败或结果为空时自动回退 StuDev。
-     */
-    private suspend fun fetchExamsWithFallback(normalizedCode: String): Pair<List<ExamImportItem>, String> {
-        val jwcExams = try {
-            njuptJwcExamClient.fetchExams(normalizedCode)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            emptyList()
-        }
-
-        if (jwcExams.isNotEmpty()) {
-            return jwcExams to EXAM_SOURCE_JWC
-        }
-
-        val studevExams = njuptExamSyncClient.fetchExams(normalizedCode)
-        return studevExams to EXAM_SOURCE_STUDEV
-    }
-
     private data class ExamDedupKey(
         val normalizedCourseName: String,
         val date: String,
@@ -389,7 +372,7 @@ data class ExamCenterSyncUiState(
     val hasQueried: Boolean = false,
     val exams: List<ExamImportItem> = emptyList(),
     val errorMessage: String? = null,
-    val source: String? = null,
+    val source: String = "教务处",
     val lastCheckedAt: Long? = null,
     val diff: ExamDiff? = null,
     val showOnlyMyCourses: Boolean = true,

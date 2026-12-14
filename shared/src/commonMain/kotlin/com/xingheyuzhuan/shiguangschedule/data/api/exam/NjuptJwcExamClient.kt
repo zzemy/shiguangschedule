@@ -2,12 +2,16 @@ package com.xingheyuzhuan.shiguangschedule.data.api.exam
 
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.network.sockets.SocketTimeoutException
+import io.ktor.client.plugins.HttpRequestTimeoutException
+import io.ktor.client.plugins.ResponseException
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.http.HttpHeaders
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import org.koin.core.annotation.Single
 
@@ -15,7 +19,7 @@ import org.koin.core.annotation.Single
  * 南邮教务处直连考试安排同步客户端。
  *
  * 直接抓取教务处通知公告页中的最新《考试安排表》文章及其 `.xlsx` 附件，
- * 在本地解压解析后按班级代码过滤，作为优先数据源（失败或无数据时回退 StuDev）。
+ * 在本地解压解析后按班级代码过滤，作为唯一在线数据源。
  */
 @Single
 class NjuptJwcExamClient(
@@ -40,6 +44,7 @@ class NjuptJwcExamClient(
             Regex("""\bhref\s*=\s*["']([^"']*?\.xlsx(?:\?[^"']*)?)["']""", RegexOption.IGNORE_CASE)
         private val EXAM_TIME_REGEX =
             Regex("""(\d{4}-\d{2}-\d{2})\s*[(\（]\s*(\d{1,2}:\d{2})\s*[-~—–]\s*(\d{1,2}:\d{2})\s*[)\）]""")
+        private val WHITESPACE_REGEX = Regex("""\s+""")
 
         val defaultHttpClient by lazy {
             HttpClient {
@@ -88,13 +93,77 @@ class NjuptJwcExamClient(
                         .thenBy { it.startTime ?: "99:99" }
                         .thenBy { it.courseName }
                 )
+        } catch (e: TimeoutCancellationException) {
+            throw ExamSyncException(classifyFetchError(e), e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: ExamSyncException) {
             throw e
         } catch (e: Exception) {
-            throw ExamSyncException("教务处考试数据获取失败，请检查网络后重试", e)
+            throw ExamSyncException(classifyFetchError(e), e)
         }
+    }
+
+    /**
+     * 将教务处请求或解析失败的异常归类为可展示给用户的简短原因。
+     */
+    private fun classifyFetchError(e: Throwable): String {
+        val chain = buildList {
+            var current: Throwable? = e
+            var depth = 0
+            while (current != null && depth < 10) {
+                add(current)
+                current = current.cause
+                depth++
+            }
+        }
+
+        for (t in chain) {
+            if (t is ResponseException) {
+                return "教务处返回 HTTP ${t.response.status.value}"
+            }
+        }
+        for (t in chain) {
+            when {
+                isTimeoutError(t) -> return "教务处响应超时"
+                isUnknownHostError(t) -> return "无法解析教务处域名"
+                isSslError(t) -> return "HTTPS 握手失败"
+            }
+        }
+
+        val className = e::class.simpleName ?: "Exception"
+        val message = e.message?.replace(WHITESPACE_REGEX, " ")?.trim().orEmpty()
+        return if (message.isNotEmpty()) {
+            "$className: ${message.take(80)}"
+        } else {
+            className
+        }
+    }
+
+    private fun isTimeoutError(t: Throwable): Boolean {
+        if (t is HttpRequestTimeoutException ||
+            t is SocketTimeoutException ||
+            t is TimeoutCancellationException
+        ) {
+            return true
+        }
+        val simpleName = t::class.simpleName.orEmpty()
+        return simpleName == "SocketTimeoutException" ||
+            simpleName == "ConnectTimeoutException" ||
+            simpleName == "HttpRequestTimeoutException" ||
+            simpleName == "TimeoutCancellationException"
+    }
+
+    private fun isUnknownHostError(t: Throwable): Boolean {
+        val simpleName = t::class.simpleName.orEmpty()
+        return simpleName == "UnknownHostException"
+    }
+
+    private fun isSslError(t: Throwable): Boolean {
+        val simpleName = t::class.simpleName.orEmpty()
+        return (simpleName.contains("SSL") && simpleName.endsWith("Exception")) ||
+            simpleName == "CertificateException" ||
+            simpleName == "CertPathValidatorException"
     }
 
     private suspend fun fetchText(url: String): String =

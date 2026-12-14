@@ -148,7 +148,7 @@ class AppSettingsRepository(
     }
 
     /**
-     * 获取最近一次南邮考试同步的数据来源（如 `"教务处"` / `"StuDev"`）。
+     * 获取最近一次南邮考试同步的数据来源（目前固定为「教务处」）。
      */
     suspend fun getNjuptExamSourceOnce(): String? =
         dataStore.data.first()[NJUPT_EXAM_SOURCE_KEY]?.takeIf { it.isNotBlank() }
