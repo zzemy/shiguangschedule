@@ -1,5 +1,7 @@
 package com.xingheyuzhuan.shiguangschedule.data.api.exam
 
+import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSession
+import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSessionRepository
 import io.ktor.client.HttpClient
 import io.ktor.client.network.sockets.SocketTimeoutException
 import io.ktor.client.plugins.HttpRequestTimeoutException
@@ -40,8 +42,16 @@ import kotlin.time.Clock
  */
 @Single
 class JwglxtClient(
+    private val sessionRepository: JwglxtSessionRepository?,
     private val httpClient: HttpClient = defaultHttpClient
 ) {
+    /**
+     * 仅用于无会话持久化依赖的单元测试构造。
+     */
+    internal constructor(httpClient: HttpClient = defaultHttpClient) : this(
+        sessionRepository = null,
+        httpClient = httpClient
+    )
     /**
      * 解析后的考试时间结构。
      */
@@ -67,6 +77,7 @@ class JwglxtClient(
         private const val EXAM_REFERER_URL = "$BASE_URL/kwgl/kscx_cxXsksxxIndex.html?gnmkdm=N358105&layout=default"
         private const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        private const val SESSION_MAX_AGE_MILLIS = 12L * 60L * 60L * 1000L
 
         private val json = Json {
             ignoreUnknownKeys = true
@@ -121,6 +132,31 @@ class JwglxtClient(
     suspend fun logout() {
         sessionMutex.withLock {
             clearSessionLocked()
+            sessionRepository?.clear()
+        }
+    }
+
+    /**
+     * 从本地持久化存储恢复教务系统会话到内存。
+     *
+     * 若会话不存在、解密失败或保存时间超过 12 小时，则清除持久化会话并返回 false。
+     */
+    suspend fun restoreSession(): Boolean = withContext(Dispatchers.IO) {
+        sessionMutex.withLock {
+            if (isLoggedIn()) {
+                return@withLock true
+            }
+            val repo = sessionRepository ?: return@withLock false
+            val session = repo.load() ?: return@withLock false
+            val now = Clock.System.now().toEpochMilliseconds()
+            if (session.jsessionId.isBlank() || now - session.savedAt > SESSION_MAX_AGE_MILLIS) {
+                repo.clear()
+                clearSessionLocked()
+                return@withLock false
+            }
+            cookieStore = mapOf("JSESSIONID" to session.jsessionId)
+            loggedIn = true
+            true
         }
     }
 
@@ -196,10 +232,20 @@ class JwglxtClient(
                     if (location.contains("index_initMenu", ignoreCase = true) ||
                         (location.isNotBlank() && !location.contains("login_slogin", ignoreCase = true))
                     ) {
-                        if (!cookieStore.keys.any { it.equals("JSESSIONID", ignoreCase = true) }) {
-                            throw ExamSyncException("登录异常：未获取到会话 Cookie")
-                        }
+                        val jsessionId = cookieStore.entries
+                            .firstOrNull { it.key.equals("JSESSIONID", ignoreCase = true) }
+                            ?.value
+                            ?.takeIf { it.isNotBlank() }
+                            ?: throw ExamSyncException("登录异常：未获取到会话 Cookie")
                         loggedIn = true
+                        val now = Clock.System.now().toEpochMilliseconds()
+                        savePersistedSessionSafely(
+                            JwglxtSession(
+                                jsessionId = jsessionId,
+                                studentId = trimmedId,
+                                savedAt = now
+                            )
+                        )
                         return@withLock
                     }
                     throw ExamSyncException("账号或密码错误")
@@ -276,6 +322,7 @@ class JwglxtClient(
                 val statusCode = response.status.value
                 if (statusCode in 300..399 || statusCode == 401 || statusCode == 403) {
                     clearSessionLocked()
+                    clearPersistedSessionSafely()
                     throw ExamSyncException("登录已失效，请重新登录教务系统")
                 }
                 if (!response.status.isSuccess()) {
@@ -286,6 +333,7 @@ class JwglxtClient(
                 if (bodyText.trimStart().startsWith("<")) {
                     // 会话过期时教务系统常返回 HTML 登录页而非 JSON
                     clearSessionLocked()
+                    clearPersistedSessionSafely()
                     throw ExamSyncException("登录已失效，请重新登录教务系统")
                 }
 
@@ -452,6 +500,26 @@ class JwglxtClient(
     private fun clearSessionLocked() {
         loggedIn = false
         cookieStore = emptyMap()
+    }
+
+    private suspend fun savePersistedSessionSafely(session: JwglxtSession) {
+        try {
+            sessionRepository?.save(session)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // 持久化写入失败时保留当前内存会话
+        }
+    }
+
+    private suspend fun clearPersistedSessionSafely() {
+        try {
+            sessionRepository?.clear()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // 忽略清理异常，避免覆盖业务失效提示
+        }
     }
 
     private fun updateCookiesLocked(response: HttpResponse) {

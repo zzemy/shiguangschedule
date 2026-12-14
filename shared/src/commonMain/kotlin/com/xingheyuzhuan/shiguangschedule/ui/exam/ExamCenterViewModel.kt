@@ -99,6 +99,18 @@ class ExamCenterViewModel(
 
     private var syncJob: Job? = null
 
+    // 启动初始化时从持久化存储恢复教务会话，使重启 App 后保持登录态
+    private val initialRestoreJob: Job = viewModelScope.launch {
+        if (jwglxtClient.restoreSession()) {
+            _syncState.value = _syncState.value.copy(
+                jwglxtLoggedIn = true,
+                dataSourceMode = DATA_SOURCE_PERSONAL,
+                source = EXAM_SOURCE_JWGLXT,
+                tableHasClassColumn = false
+            )
+        }
+    }
+
     /**
      * 切换考试列表是否只显示当前课表匹配到的课程。
      *
@@ -120,6 +132,7 @@ class ExamCenterViewModel(
      * 注意：密码仅在内存参数中用于当次 RSA 加密提交，禁止落盘或输出日志。
      */
     fun loginJwglxt(studentId: String, password: String) {
+        initialRestoreJob.cancel()
         syncJob?.cancel()
         syncJob = viewModelScope.launch {
             _syncState.value = _syncState.value.copy(
@@ -156,6 +169,7 @@ class ExamCenterViewModel(
      * 退出教务系统登录，清空当前考试列表与登录状态。
      */
     fun logoutJwglxt() {
+        initialRestoreJob.cancel()
         syncJob?.cancel()
         _syncState.value = _syncState.value.copy(
             isQuerying = false,
@@ -183,6 +197,7 @@ class ExamCenterViewModel(
     fun refreshPersonalExams() {
         syncJob?.cancel()
         syncJob = viewModelScope.launch {
+            initialRestoreJob.join()
             syncPersonalExams()
         }
     }
@@ -409,6 +424,7 @@ class ExamCenterViewModel(
         if (syncJob?.isActive == true) return
 
         syncJob = viewModelScope.launch {
+            initialRestoreJob.join()
             val lastCheckedAt = appSettingsRepository.getNjuptExamLastCheckedAt().first()
 
             if (jwglxtClient.isLoggedIn()) {

@@ -38,6 +38,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -47,6 +49,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,7 +77,37 @@ import shiguangschedule.shared.generated.resources.delete_24px
 import kotlin.time.Instant
 
 /**
- * 独立「考试」一级页面。
+ * 教务聚合页顶部分栏。
+ */
+private enum class JwglxtTab(
+    val title: String,
+    val planTitle: String,
+    val planDescription: String
+) {
+    EXAM(
+        title = "考试",
+        planTitle = "",
+        planDescription = ""
+    ),
+    GRADE(
+        title = "成绩",
+        planTitle = "成绩查询",
+        planDescription = "即将上线：支持按学期查看课程成绩、学分与绩点统计，以及出分变动提醒。"
+    ),
+    SCHEDULE(
+        title = "课表",
+        planTitle = "课表对比",
+        planDescription = "即将上线：支持拉取教务系统个人课表，并与本地课表差异对比、按需同步。"
+    ),
+    EMPTY_ROOM(
+        title = "空教室",
+        planTitle = "空教室查询",
+        planDescription = "即将上线：支持按校区、日期、节次与教学楼查询当前空闲教室。"
+    )
+}
+
+/**
+ * 独立「教务」一级页面（聚合考试、成绩、课表与空教室）。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,6 +118,9 @@ fun ExamCenterScreen(
     val state by viewModel.syncState.collectAsState()
     val savedClassCode by viewModel.njuptExamClassCode.collectAsState()
     val importedExams by viewModel.importedExams.collectAsState()
+
+    var selectedTabIndex by rememberSaveable { mutableStateOf(0) }
+    val selectedTab = JwglxtTab.entries.getOrElse(selectedTabIndex) { JwglxtTab.EXAM }
 
     var classCode by remember(savedClassCode) {
         mutableStateOf(savedClassCode.ifBlank { ExamCenterViewModel.DEFAULT_NJUPT_CLASS_CODE })
@@ -149,7 +185,7 @@ fun ExamCenterScreen(
             CenterAlignedTopAppBar(
                 title = {
                     Text(
-                        text = "考试",
+                        text = "教务",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.ExtraBold
                     )
@@ -158,35 +194,57 @@ fun ExamCenterScreen(
             )
         }
     ) { innerPadding ->
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(
-                top = 12.dp,
-                bottom = 88.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            item(key = "jwglxt_card") {
-                JwglxtAccountCard(
-                    loggedIn = state.jwglxtLoggedIn,
-                    busy = state.jwglxtBusy,
-                    errorMessage = state.jwglxtError,
-                    studentId = studentId,
-                    onStudentIdChange = { studentId = it.filterNot { ch -> ch.isWhitespace() } },
-                    password = password,
-                    onPasswordChange = { password = it },
-                    onLogin = { viewModel.loginJwglxt(studentId, password) },
-                    onLogout = {
-                        password = ""
-                        viewModel.logoutJwglxt()
-                    }
-                )
+            SecondaryTabRow(selectedTabIndex = selectedTabIndex) {
+                JwglxtTab.entries.forEachIndexed { index, tab ->
+                    Tab(
+                        selected = selectedTabIndex == index,
+                        onClick = { selectedTabIndex = index },
+                        text = {
+                            Text(
+                                text = tab.title,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = if (selectedTabIndex == index) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
+                    )
+                }
             }
 
-            item(key = "sync_card") {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+                contentPadding = PaddingValues(
+                    top = 12.dp,
+                    bottom = 88.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                item(key = "jwglxt_card") {
+                    JwglxtAccountCard(
+                        loggedIn = state.jwglxtLoggedIn,
+                        busy = state.jwglxtBusy,
+                        errorMessage = state.jwglxtError,
+                        studentId = studentId,
+                        onStudentIdChange = { studentId = it.filterNot { ch -> ch.isWhitespace() } },
+                        password = password,
+                        onPasswordChange = { password = it },
+                        onLogin = { viewModel.loginJwglxt(studentId, password) },
+                        onLogout = {
+                            password = ""
+                            viewModel.logoutJwglxt()
+                        }
+                    )
+                }
+
+                if (selectedTab == JwglxtTab.EXAM) {
+                    item(key = "sync_card") {
                 if (state.jwglxtLoggedIn) {
                     PersonalExamSyncCard(
                         onSync = { viewModel.refreshPersonalExams() },
@@ -508,6 +566,62 @@ fun ExamCenterScreen(
                     )
                 }
             }
+                } else {
+                    item(key = "coming_soon_${selectedTab.name}") {
+                        JwglxtComingSoonCard(
+                            tabTitle = selectedTab.planTitle,
+                            description = selectedTab.planDescription
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun JwglxtComingSoonCard(
+    tabTitle: String,
+    description: String
+) {
+    OutlinedCard(
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = tabTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.secondaryContainer)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "即将上线",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+            }
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

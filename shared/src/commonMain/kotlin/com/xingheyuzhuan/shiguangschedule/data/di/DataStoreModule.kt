@@ -61,4 +61,14 @@ class DataStoreModule {
             produceFile = { filesDir / "datastore" / "api_config.preferences_pb" }
         )
     }
+
+    @Single
+    @Named("JwglxtSession")
+    fun provideJwglxtSessionDataStore(
+        @Named("FilesDir") filesDir: Path
+    ): DataStore<Preferences> {
+        return PreferenceDataStoreFactory.createWithPath(
+            produceFile = { filesDir / "datastore" / "jwglxt_session.preferences_pb" }
+        )
+    }
 }
