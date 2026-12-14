@@ -268,7 +268,7 @@ class JwglxtClient(
                 throw ExamSyncException("教务系统登录失败（HTTP $statusCode）")
             } catch (e: TimeoutCancellationException) {
                 clearSessionLocked()
-                throw ExamSyncException("网络失败：连接教务系统超时", e)
+                throw ExamSyncException("网络失败：连接教务系统超时，教务系统仅对校园网或学校 VPN 开放", e)
             } catch (e: HttpRequestTimeoutException) {
                 clearSessionLocked()
                 throw ExamSyncException("网络失败：${classifyFetchError(e)}", e)
@@ -334,7 +334,7 @@ class JwglxtClient(
                 val bodyText = readAuthorizedBodyLocked(response, "查询个人考试失败")
                 parseExamsJson(bodyText)
             } catch (e: TimeoutCancellationException) {
-                throw ExamSyncException("网络失败：查询个人考试超时", e)
+                throw ExamSyncException("网络失败：查询个人考试超时，请确认已连接校园网或学校 VPN", e)
             } catch (e: HttpRequestTimeoutException) {
                 throw ExamSyncException("网络失败：${classifyFetchError(e)}", e)
             } catch (e: CancellationException) {
@@ -437,7 +437,7 @@ class JwglxtClient(
             val bodyText = readAuthorizedBodyLocked(response, "查询课程成绩失败")
             return parseGradesJson(bodyText, queryXnm = xnm, queryXqm = xqm)
         } catch (e: TimeoutCancellationException) {
-            throw ExamSyncException("网络失败：查询课程成绩超时", e)
+            throw ExamSyncException("网络失败：查询课程成绩超时，请确认已连接校园网或学校 VPN", e)
         } catch (e: HttpRequestTimeoutException) {
             throw ExamSyncException("网络失败：${classifyFetchError(e)}", e)
         } catch (e: CancellationException) {
@@ -849,11 +849,11 @@ class JwglxtClient(
             }
         }
         return when {
-            chain.any(::isConnectTimeoutError) -> "连接教务系统超时（网络较慢或被拦截）"
-            chain.any(::isSocketTimeoutError) -> "教务系统响应超时"
-            chain.any(::isUnknownHostError) -> "无法解析教务系统域名（检查 DNS 或校园网/VPN）"
+            chain.any(::isConnectTimeoutError) -> "连接教务系统超时，教务系统仅对校园网或学校 VPN 开放"
+            chain.any(::isSocketTimeoutError) -> "教务系统无响应，请确认已连接校园网或学校 VPN"
+            chain.any(::isUnknownHostError) -> "无法解析教务系统域名，教务系统仅对校园网或学校 VPN 开放"
             chain.any(::isSslError) -> "HTTPS 握手失败"
-            chain.any { it::class.simpleName == "ConnectException" } -> "无法连接教务系统服务器"
+            chain.any { it::class.simpleName == "ConnectException" } -> "无法连接教务系统服务器，请确认已连接校园网或学校 VPN"
             else -> {
                 val msg = e.message?.replace(WHITESPACE_REGEX, " ")?.trim().orEmpty()
                 if (msg.isNotEmpty()) msg.take(80) else (e::class.simpleName ?: "请求异常")

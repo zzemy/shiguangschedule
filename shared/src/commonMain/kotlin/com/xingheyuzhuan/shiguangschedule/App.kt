@@ -228,7 +228,10 @@ fun ScreenContent(
         )
         Destination.Settings -> SettingsScreen(onNavigate, onBack)
         Destination.TodaySchedule -> TodayScheduleScreen(onNavigate, onBack)
-        Destination.ExamCenter -> ExamCenterScreen(onBack = onBack)
+        Destination.ExamCenter -> ExamCenterScreen(
+            onNavigate = onNavigate,
+            onBack = onBack
+        )
         Destination.ManageCourseTables -> ManageCourseTablesScreen(onBack)
         Destination.SchoolSelectionListScreen -> SchoolSelectionListScreen(onNavigate, onBack)
         Destination.CourseTableConversion -> CourseTableConversionScreen(onNavigate, onBack)

@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -64,6 +65,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.xingheyuzhuan.shiguangschedule.Destination
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamDiff
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamImportItem
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamMatchState
@@ -113,15 +115,21 @@ private enum class JwglxtTab(
     )
 }
 
+private const val NJUPT_VPN_GUIDE_URL = "https://xxb.njupt.edu.cn/9076/list.htm"
+
 /**
  * 独立「教务」一级页面（聚合考试、成绩、课表与空教室）。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExamCenterScreen(
+    onNavigate: (Destination) -> Unit = {},
     onBack: () -> Unit = {},
     viewModel: ExamCenterViewModel = koinViewModel()
 ) {
+    val openVpnGuide: () -> Unit = remember(onNavigate) {
+        { onNavigate(Destination.WebView(initialUrl = NJUPT_VPN_GUIDE_URL)) }
+    }
     val state by viewModel.syncState.collectAsState()
     val savedClassCode by viewModel.njuptExamClassCode.collectAsState()
     val importedExams by viewModel.importedExams.collectAsState()
@@ -252,7 +260,8 @@ fun ExamCenterScreen(
                         onLogout = {
                             password = ""
                             viewModel.logoutJwglxt()
-                        }
+                        },
+                        onOpenVpnGuide = openVpnGuide
                     )
                 }
 
@@ -307,14 +316,18 @@ fun ExamCenterScreen(
                 }
             } else if (state.errorMessage != null) {
                 item(key = "error") {
+                    val error = state.errorMessage!!
                     ExamSyncErrorCard(
-                        message = state.errorMessage!!,
+                        message = error,
                         onRetry = {
                             if (state.jwglxtLoggedIn) {
                                 viewModel.refreshPersonalExams()
                             } else {
                                 viewModel.syncExams(classCode)
                             }
+                        },
+                        onOpenVpnGuide = openVpnGuide.takeIf {
+                            isVpnRelatedError(error, state.jwglxtLoggedIn)
                         }
                     )
                 }
@@ -626,9 +639,13 @@ fun ExamCenterScreen(
                             }
                         } else if (state.gradesError != null && state.grades.isEmpty()) {
                             item(key = "grade_error") {
+                                val error = state.gradesError!!
                                 ExamSyncErrorCard(
-                                    message = state.gradesError!!,
-                                    onRetry = { viewModel.loadGrades(force = true) }
+                                    message = error,
+                                    onRetry = { viewModel.loadGrades(force = true) },
+                                    onOpenVpnGuide = openVpnGuide.takeIf {
+                                        isVpnRelatedError(error, state.jwglxtLoggedIn)
+                                    }
                                 )
                             }
                         } else if (state.grades.isEmpty()) {
@@ -640,7 +657,10 @@ fun ExamCenterScreen(
                                 item(key = "grade_error_with_cache") {
                                     ExamSyncErrorCard(
                                         message = error,
-                                        onRetry = { viewModel.loadGrades(force = true) }
+                                        onRetry = { viewModel.loadGrades(force = true) },
+                                        onOpenVpnGuide = openVpnGuide.takeIf {
+                                            isVpnRelatedError(error, state.jwglxtLoggedIn)
+                                        }
                                     )
                                 }
                             }
@@ -720,7 +740,8 @@ private fun JwglxtAccountCard(
     password: String,
     onPasswordChange: (String) -> Unit,
     onLogin: () -> Unit,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    onOpenVpnGuide: () -> Unit
 ) {
     OutlinedCard(
         shape = RoundedCornerShape(16.dp),
@@ -866,8 +887,38 @@ private fun JwglxtAccountCard(
                         )
                     }
                 }
+
+                VpnGuideHintRow(onOpenVpnGuide = onOpenVpnGuide)
             }
         }
+    }
+}
+
+@Composable
+private fun VpnGuideHintRow(
+    onOpenVpnGuide: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "校外需先连接学校 VPN（vpn.njupt.edu.cn:8443）",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = "查看 VPN 说明",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(onClick = onOpenVpnGuide)
+                .padding(horizontal = 6.dp, vertical = 4.dp)
+        )
     }
 }
 
@@ -1308,7 +1359,8 @@ private fun EmptyNewTableNoCoursesCard() {
 @Composable
 private fun ExamSyncErrorCard(
     message: String,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    onOpenVpnGuide: (() -> Unit)? = null
 ) {
     Card(
         colors = CardDefaults.cardColors(
@@ -1326,12 +1378,39 @@ private fun ExamSyncErrorCard(
                 text = message,
                 style = MaterialTheme.typography.bodyMedium
             )
-            OutlinedButton(onClick = onRetry) {
-                Text("重试")
+            if (onOpenVpnGuide != null) {
+                Text(
+                    text = "请连接校园网或学校 VPN（vpn.njupt.edu.cn:8443）",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(onClick = onRetry) {
+                    Text("重试")
+                }
+                if (onOpenVpnGuide != null) {
+                    TextButton(
+                        onClick = onOpenVpnGuide,
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    ) {
+                        Text("查看说明")
+                    }
+                }
             }
         }
     }
 }
+
+private fun isVpnRelatedError(message: String, jwglxtLoggedIn: Boolean): Boolean =
+    message.contains("校园网") ||
+        message.contains("VPN", ignoreCase = true) ||
+        (jwglxtLoggedIn && message.contains("网络"))
 
 private fun ExamImportItem.scheduleLine(): String {
     val timeRange = when {
