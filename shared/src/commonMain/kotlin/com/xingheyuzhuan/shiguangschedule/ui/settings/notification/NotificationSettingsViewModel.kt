@@ -30,6 +30,8 @@ sealed interface NotificationDialogType {
  * @property dndPermissionStatus 系统勿扰权限允许状态
  * @property autoModeEnabled 自动模式（勿扰/静音）开关
  * @property autoControlMode 自动控制模式类型
+ * @property autoModeStartOffsetMinutes 自动模式提前进入分钟数
+ * @property autoModeEndOffsetMinutes 自动模式延后退出分钟数
  * @property compatWearableSync 穿戴设备兼容同步开关
  * @property activeDialog 当前展示的弹窗类型
  */
@@ -42,6 +44,8 @@ data class NotificationSettingsUiState(
     val notificationPermissionStatus: Boolean = true,
     val autoModeEnabled: Boolean = false,
     val autoControlMode: AutoControlMode = AutoControlMode.DND,
+    val autoModeStartOffsetMinutes: Int = 0,
+    val autoModeEndOffsetMinutes: Int = 0,
     val compatWearableSync: Boolean = false,
     val activeDialog: NotificationDialogType = NotificationDialogType.None
 )
@@ -74,6 +78,8 @@ class NotificationSettingsViewModel(
                     remindBeforeMinutes = settings.remindBeforeMinutes,
                     autoModeEnabled = settings.autoModeEnabled,
                     autoControlMode = settings.autoControlMode,
+                    autoModeStartOffsetMinutes = settings.autoModeOffset.start,
+                    autoModeEndOffsetMinutes = settings.autoModeOffset.end,
                     compatWearableSync = settings.compatWearableSync
                 )
             }
@@ -159,6 +165,34 @@ class NotificationSettingsViewModel(
                 )
             )
             dismissDialog()
+        }
+    }
+
+    /**
+     * 更新自动模式提前进入分钟数
+     */
+    fun updateAutoModeStartOffset(minutes: Int) {
+        viewModelScope.launch {
+            val currentSettings = appSettingsRepository.getAppSettings().first()
+            appSettingsRepository.insertOrUpdateAppSettings(
+                currentSettings.copy(
+                    autoModeOffset = currentSettings.autoModeOffset.copy(start = minutes.coerceIn(0, 60))
+                )
+            )
+        }
+    }
+
+    /**
+     * 更新自动模式延后退出分钟数
+     */
+    fun updateAutoModeEndOffset(minutes: Int) {
+        viewModelScope.launch {
+            val currentSettings = appSettingsRepository.getAppSettings().first()
+            appSettingsRepository.insertOrUpdateAppSettings(
+                currentSettings.copy(
+                    autoModeOffset = currentSettings.autoModeOffset.copy(end = minutes.coerceIn(0, 60))
+                )
+            )
         }
     }
 }

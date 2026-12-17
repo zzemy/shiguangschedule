@@ -1,6 +1,8 @@
 package com.xingheyuzhuan.shiguangschedule.data.sync
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
 import android.util.Log
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
@@ -58,11 +60,29 @@ class SyncManager(
     }
 
     private fun triggerNotificationWorker() {
-        val workRequest = OneTimeWorkRequestBuilder<CourseNotificationWorker>().build()
-        WorkManager.getInstance(appContext).enqueueUniqueWork(
-            "CourseNotificationWorker_Sync_Update",
-            ExistingWorkPolicy.REPLACE,
-            workRequest
-        )
+        enqueueCourseNotificationWorker(appContext)
+    }
+}
+
+/** 重新入队课程提醒 Worker，供 SyncManager 与开机恢复共用。 */
+internal fun enqueueCourseNotificationWorker(context: Context) {
+    val workRequest = OneTimeWorkRequestBuilder<CourseNotificationWorker>().build()
+    WorkManager.getInstance(context).enqueueUniqueWork(
+        "CourseNotificationWorker_Sync_Update",
+        ExistingWorkPolicy.REPLACE,
+        workRequest
+    )
+}
+
+/**
+ * 开机广播接收器：设备重启后系统会清空所有 AlarmManager 闹钟，
+ * 这里重新入队课程提醒与自动模式调度 Worker 以恢复闹钟。
+ */
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        Log.d("BootReceiver", "收到开机广播，重新调度课程提醒与自动模式闹钟。")
+        enqueueCourseNotificationWorker(context)
+        DndSchedulerWorker.enqueueWork(context)
     }
 }

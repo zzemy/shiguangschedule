@@ -126,9 +126,14 @@ class WidgetDataSynchronizer(
         // 2. 监听通知/自动化配置变更，同样触发同步通知（以便各平台调度 WorkManager/系统闹钟/DND 任务）
         appSettingsRepository.getAppSettings()
             .map { settings ->
+                // 元组中同时包含自动模式偏移（autoModeOffset），确保修改偏移分钟数也会触发重新调度
                 Triple(
                     settings.reminderEnabled to settings.remindBeforeMinutes,
-                    settings.autoModeEnabled to settings.autoControlMode,
+                    Triple(
+                        settings.autoModeEnabled to settings.autoControlMode,
+                        settings.autoModeOffset.start,
+                        settings.autoModeOffset.end
+                    ),
                     settings.compatWearableSync
                 )
             }

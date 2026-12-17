@@ -8,9 +8,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -22,11 +25,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.xingheyuzhuan.shiguangschedule.data.model.AutoControlMode
 import org.jetbrains.compose.resources.stringResource
+import org.jetbrains.compose.resources.vectorResource
 import shiguangschedule.shared.generated.resources.Res
+import shiguangschedule.shared.generated.resources.a11y_decrease
+import shiguangschedule.shared.generated.resources.a11y_increase
+import shiguangschedule.shared.generated.resources.add_24px
+import shiguangschedule.shared.generated.resources.desc_auto_mode_end_offset
+import shiguangschedule.shared.generated.resources.desc_auto_mode_start_offset
 import shiguangschedule.shared.generated.resources.desc_compat_wearable_sync
 import shiguangschedule.shared.generated.resources.item_auto_mode
+import shiguangschedule.shared.generated.resources.item_auto_mode_end_offset
+import shiguangschedule.shared.generated.resources.item_auto_mode_start_offset
 import shiguangschedule.shared.generated.resources.item_background_and_autostart
 import shiguangschedule.shared.generated.resources.item_compat_wearable_sync
 import shiguangschedule.shared.generated.resources.item_course_reminder
@@ -35,6 +48,7 @@ import shiguangschedule.shared.generated.resources.item_exact_alarm_permission
 import shiguangschedule.shared.generated.resources.item_ignore_battery_optimization
 import shiguangschedule.shared.generated.resources.item_remind_time_before
 import shiguangschedule.shared.generated.resources.remind_time_minutes_format
+import shiguangschedule.shared.generated.resources.remove_24px
 import shiguangschedule.shared.generated.resources.section_title_general
 import shiguangschedule.shared.generated.resources.status_authorized
 import shiguangschedule.shared.generated.resources.status_disabled
@@ -54,6 +68,8 @@ fun GeneralSettingsCard(
     onReminderToggle: (Boolean) -> Unit,
     onCompatWearableToggle: (Boolean) -> Unit,
     onAutoModeClick: () -> Unit,
+    onAutoModeStartOffsetChange: (Int) -> Unit,
+    onAutoModeEndOffsetChange: (Int) -> Unit,
     onRemindTimeClick: () -> Unit,
     onNotificationPermissionClick: () -> Unit = {},
     onAppSettingsClick: () -> Unit,
@@ -161,6 +177,24 @@ fun GeneralSettingsCard(
                     )
                 }
 
+                // 3.1 自动模式时间偏移（仅在开启且模式为勿扰时可用）
+                if (uiState.autoModeEnabled && uiState.autoControlMode == AutoControlMode.DND) {
+                    HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
+                    AutoModeOffsetStepper(
+                        title = stringResource(Res.string.item_auto_mode_start_offset),
+                        subtitle = stringResource(Res.string.desc_auto_mode_start_offset),
+                        value = uiState.autoModeStartOffsetMinutes,
+                        onValueChange = onAutoModeStartOffsetChange
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
+                    AutoModeOffsetStepper(
+                        title = stringResource(Res.string.item_auto_mode_end_offset),
+                        subtitle = stringResource(Res.string.desc_auto_mode_end_offset),
+                        value = uiState.autoModeEndOffsetMinutes,
+                        onValueChange = onAutoModeEndOffsetChange
+                    )
+                }
+
                 HorizontalDivider()
 
                 // 4. 提前提醒时间
@@ -245,6 +279,75 @@ fun GeneralSettingsCard(
     if (showExactAlarmDialog) {
         ExactAlarmPermissionGuideDialog(
             onDismiss = { showExactAlarmDialog = false }
+        )
+    }
+}
+
+/**
+ * 自动模式时间偏移的数字步进器（仅 Android 端使用）。
+ *
+ * @param value 当前分钟数
+ * @param onValueChange 值变更回调，已自动夹紧到 [minValue]..[maxValue]
+ */
+@Composable
+private fun AutoModeOffsetStepper(
+    title: String,
+    subtitle: String,
+    value: Int,
+    onValueChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    minValue: Int = 0,
+    maxValue: Int = 60,
+    step: Int = 5
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp, bottom = 8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                FilledTonalIconButton(
+                    onClick = { onValueChange((value - step).coerceIn(minValue, maxValue)) },
+                    enabled = value > minValue
+                ) {
+                    Icon(
+                        imageVector = vectorResource(Res.drawable.remove_24px),
+                        contentDescription = stringResource(Res.string.a11y_decrease)
+                    )
+                }
+                Text(
+                    text = value.toString(),
+                    style = MaterialTheme.typography.titleMedium,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .widthIn(min = 40.dp)
+                        .padding(horizontal = 4.dp)
+                )
+                FilledTonalIconButton(
+                    onClick = { onValueChange((value + step).coerceIn(minValue, maxValue)) },
+                    enabled = value < maxValue
+                ) {
+                    Icon(
+                        imageVector = vectorResource(Res.drawable.add_24px),
+                        contentDescription = stringResource(Res.string.a11y_increase)
+                    )
+                }
+            }
+        }
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.padding(top = 4.dp)
         )
     }
 }

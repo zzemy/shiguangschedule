@@ -290,6 +290,8 @@ class AppSettingsRepository(
             prefs[AppSettingsModel.KEY_HOLIDAYS_JSON] = Json.encodeToString(newSettings.holidays)
             prefs[AppSettingsModel.KEY_AUTO_MODE_ENABLED] = newSettings.autoModeEnabled
             prefs[AppSettingsModel.KEY_AUTO_CONTROL_MODE] = newSettings.autoControlMode.value
+            prefs[AppSettingsModel.KEY_AUTO_MODE_START_OFFSET_MINUTES] = newSettings.autoModeOffset.start
+            prefs[AppSettingsModel.KEY_AUTO_MODE_END_OFFSET_MINUTES] = newSettings.autoModeOffset.end
             prefs[AppSettingsModel.KEY_COMPAT_WEARABLE_SYNC] = newSettings.compatWearableSync
             prefs[AppSettingsModel.KEY_SHOW_NON_CURRENT_WEEK_COURSES] = newSettings.showNonCurrentWeekCourses
             prefs[AppSettingsModel.KEY_START_SCREEN] = newSettings.startScreen.value

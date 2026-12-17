@@ -5,6 +5,10 @@
     <!-- 通用按鈕和提示資訊 -->
     <string name="action_confirm">確定</string>
     <string name="action_cancel">取消</string>
+    <string name="action_previous_week">上一週</string>
+    <string name="action_next_week">下一週</string>
+    <string name="action_select_date">選擇日期</string>
+    <string name="action_jump_to_today">回到今天</string>
     <string name="a11y_save">儲存</string>
     <string name="a11y_delete">刪除</string>
     <string name="a11y_edit">編輯</string>
@@ -80,7 +84,7 @@
     <string name="label_courses_overlap">%1$d門重疊</string>
     <string name="course_time_sections_count">(%1$s節)</string>
     <string name="title_select_week">選擇週次</string>
-    <string name="title_current_week">第 %1$s 週</string>
+    <string name="title_current_week">第%1$s週</string>
     <string name="title_vacation">假期中</string>
     <string name="status_semester_ended">學期已結束 %1$d 天</string>
     <string name="status_week_calc_error">週次計算錯誤</string>
@@ -178,6 +182,12 @@
     <string name="auto_mode_off">關閉</string>
     <string name="auto_mode_dnd">勿擾模式 (DND)</string>
     <string name="auto_mode_silent">靜音模式 (SILENT)</string>
+    <string name="a11y_decrease">減少</string>
+    <string name="a11y_increase">增加</string>
+    <string name="item_auto_mode_start_offset">提前進入（分鐘）</string>
+    <string name="desc_auto_mode_start_offset">課程開始前多少分鐘進入自動模式，0 表示不提前</string>
+    <string name="item_auto_mode_end_offset">延後退出（分鐘）</string>
+    <string name="desc_auto_mode_end_offset">課程結束後多少分鐘退出自動模式，0 表示不延後</string>
     <string name="dialog_title_view_skipped_dates">跳過的提醒日期</string>
     <string name="text_no_skipped_dates">沒有設定跳過的日期。</string>
     <string name="action_close">關閉</string>

@@ -5,6 +5,10 @@
     <!-- Common Buttons and Messages -->
     <string name="action_confirm">Confirm</string>
     <string name="action_cancel">Cancel</string>
+    <string name="action_previous_week">Previous week</string>
+    <string name="action_next_week">Next week</string>
+    <string name="action_select_date">Select date</string>
+    <string name="action_jump_to_today">Jump to today</string>
     <string name="a11y_save">Save</string>
     <string name="a11y_delete">Delete</string>
     <string name="a11y_edit">Edit</string>
@@ -179,6 +183,12 @@
     <string name="auto_mode_off">Off</string>
     <string name="auto_mode_dnd">Do not disturb (DND)</string>
     <string name="auto_mode_silent">Silent mode</string>
+    <string name="a11y_decrease">Decrease</string>
+    <string name="a11y_increase">Increase</string>
+    <string name="item_auto_mode_start_offset">Enter earlier (min)</string>
+    <string name="desc_auto_mode_start_offset">Minutes before class starts to enter auto mode, 0 for none</string>
+    <string name="item_auto_mode_end_offset">Exit later (min)</string>
+    <string name="desc_auto_mode_end_offset">Minutes after class ends to exit auto mode, 0 for none</string>
     <string name="dialog_title_view_skipped_dates">Skipped reminder dates</string>
     <string name="text_no_skipped_dates">No skipped dates set.</string>
     <string name="action_close">Close</string>

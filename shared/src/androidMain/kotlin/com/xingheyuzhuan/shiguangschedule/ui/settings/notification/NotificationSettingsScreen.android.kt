@@ -95,6 +95,12 @@ actual fun PlatformGeneralSettingsSection(
                 ToastManager.show(enableReminderToast)
             }
         },
+        onAutoModeStartOffsetChange = { minutes ->
+            viewModel.updateAutoModeStartOffset(minutes)
+        },
+        onAutoModeEndOffsetChange = { minutes ->
+            viewModel.updateAutoModeEndOffset(minutes)
+        },
         onRemindTimeClick = { viewModel.showDialog(NotificationDialogType.EditRemindMinutes) },
         onNotificationPermissionClick = { openAppSettings(context) },
         onAppSettingsClick = { openAppSettings(context) },

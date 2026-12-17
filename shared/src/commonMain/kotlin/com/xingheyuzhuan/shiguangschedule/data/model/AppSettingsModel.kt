@@ -102,6 +102,17 @@ enum class AppThemeMode(val value: String, val labelRes: StringResource) {
 }
 
 /**
+ * 自动模式偏移分钟（正数向外，负数向内）。
+ *
+ * @property start 开始偏移：上课开始的偏移分钟数，正值表示提前进入模式（向外）
+ * @property end 结束偏移：课程结束的偏移分钟数，正值表示延后退出模式（向外）
+ */
+data class AutoModeOffset(
+    val start: Int = 0,
+    val end: Int = 0
+)
+
+/**
  * 应用全局设置业务模型（DataStore 专用）
  * 集中管理业务字段、存储键 (Keys) 以及默认值。
  */
@@ -123,6 +134,9 @@ data class AppSettingsModel(
 
     /** 自动化控制的具体模式，限定为 [AutoControlMode] */
     val autoControlMode: AutoControlMode = AutoControlMode.DND,
+
+    /** 自动模式时间偏移（提前进入 / 延后退出） */
+    val autoModeOffset: AutoModeOffset = AutoModeOffset(),
 
     /**
      * 兼容穿戴设备同步通知的开关
@@ -176,6 +190,10 @@ data class AppSettingsModel(
         val KEY_AUTO_MODE_ENABLED = booleanPreferencesKey("auto_mode_enabled")
         /** 自动化控制具体模式的存储键 */
         val KEY_AUTO_CONTROL_MODE = stringPreferencesKey("auto_control_mode")
+        /** 自动模式开始偏移分钟数的存储键 */
+        val KEY_AUTO_MODE_START_OFFSET_MINUTES = intPreferencesKey("auto_mode_start_offset_minutes")
+        /** 自动模式结束偏移分钟数的存储键 */
+        val KEY_AUTO_MODE_END_OFFSET_MINUTES = intPreferencesKey("auto_mode_end_offset_minutes")
         /** 兼容穿戴设备同步通知开关的存储键 */
         val KEY_COMPAT_WEARABLE_SYNC = booleanPreferencesKey("compat_wearable_sync")
         /** 是否显示非本周课程的存储键 */
@@ -231,6 +249,10 @@ data class AppSettingsModel(
                 holidays = parsedHolidays,
                 autoModeEnabled = prefs[KEY_AUTO_MODE_ENABLED] ?: d.autoModeEnabled,
                 autoControlMode = AutoControlMode.fromString(prefs[KEY_AUTO_CONTROL_MODE]),
+                autoModeOffset = AutoModeOffset(
+                    start = prefs[KEY_AUTO_MODE_START_OFFSET_MINUTES] ?: d.autoModeOffset.start,
+                    end = prefs[KEY_AUTO_MODE_END_OFFSET_MINUTES] ?: d.autoModeOffset.end
+                ),
                 compatWearableSync = prefs[KEY_COMPAT_WEARABLE_SYNC] ?: d.compatWearableSync,
                 showNonCurrentWeekCourses = prefs[KEY_SHOW_NON_CURRENT_WEEK_COURSES] ?: d.showNonCurrentWeekCourses,
                 startScreen = prefs[KEY_START_SCREEN]?.let { StartScreen.fromString(it) } ?: d.startScreen,
