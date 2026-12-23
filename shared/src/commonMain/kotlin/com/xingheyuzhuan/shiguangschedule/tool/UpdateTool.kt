@@ -121,6 +121,12 @@ class UpdateChecker(
         }
     }
 
+    private data class EndpointCandidate(
+        val endpoint: GitHubEndpoint,
+        val response: ApiReleaseResponse,
+        val normalizedVersion: String
+    )
+
     suspend fun checkUpdate(
         platform: UpdatePlatform,
         currentVersionName: String
@@ -133,7 +139,10 @@ class UpdateChecker(
             UpdatePlatform.GITHUB -> GITHUB_ENDPOINTS
         }
 
+        val currentVersion = normalizeVersion(currentVersionName)
+        var bestCandidate: EndpointCandidate? = null
         var lastFailure: Exception? = null
+
         for (endpoint in endpoints) {
             try {
                 val response = fetchLatestRelease(endpoint.apiUrl)
@@ -142,29 +151,15 @@ class UpdateChecker(
                     continue
                 }
 
-                val latestVersion = response.tagName.removePrefix("v").removePrefix("V").trim()
-                val currentVersion = currentVersionName.removePrefix("v").removePrefix("V").trim()
-
-                if (!isNewerVersion(latestVersion, currentVersion)) {
-                    return@withContext UpdateStatus.Latest(currentVersionName)
+                val candidateVersion = normalizeVersion(response.tagName)
+                val currentBest = bestCandidate
+                if (currentBest == null || isNewerVersion(candidateVersion, currentBest.normalizedVersion)) {
+                    bestCandidate = EndpointCandidate(
+                        endpoint = endpoint,
+                        response = response,
+                        normalizedVersion = candidateVersion
+                    )
                 }
-
-                val directDownloadUrl = PlatformUpdateStrategy.parseTargetUrl(response)
-                val releaseTagUrl =
-                    "https://github.com/$GITHUB_REPO/releases/tag/${response.tagName}"
-
-                val (targetUrl, isDirectDownload) = if (!directDownloadUrl.isNullOrEmpty()) {
-                    Pair(endpoint.proxy(directDownloadUrl), true)
-                } else {
-                    Pair(endpoint.proxy(releaseTagUrl), false)
-                }
-
-                return@withContext UpdateStatus.Found(
-                    versionName = response.tagName,
-                    changelog = response.body,
-                    targetUrl = targetUrl,
-                    isDirectDownload = isDirectDownload
-                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -172,8 +167,33 @@ class UpdateChecker(
             }
         }
 
-        UpdateStatus.Error(friendlyFailureMessage(lastFailure))
+        val candidate = bestCandidate
+            ?: return@withContext UpdateStatus.Error(friendlyFailureMessage(lastFailure))
+
+        if (!isNewerVersion(candidate.normalizedVersion, currentVersion)) {
+            return@withContext UpdateStatus.Latest(currentVersionName)
+        }
+
+        val directDownloadUrl = PlatformUpdateStrategy.parseTargetUrl(candidate.response)
+        val releaseTagUrl =
+            "https://github.com/$GITHUB_REPO/releases/tag/${candidate.response.tagName}"
+
+        val (targetUrl, isDirectDownload) = if (!directDownloadUrl.isNullOrEmpty()) {
+            Pair(candidate.endpoint.proxy(directDownloadUrl), true)
+        } else {
+            Pair(candidate.endpoint.proxy(releaseTagUrl), false)
+        }
+
+        UpdateStatus.Found(
+            versionName = candidate.response.tagName,
+            changelog = candidate.response.body,
+            targetUrl = targetUrl,
+            isDirectDownload = isDirectDownload
+        )
     }
+
+    private fun normalizeVersion(versionName: String): String =
+        versionName.removePrefix("v").removePrefix("V").trim()
 
     private suspend fun fetchLatestRelease(apiUrl: String): ApiReleaseResponse {
         val response = httpClient.get(apiUrl) {
