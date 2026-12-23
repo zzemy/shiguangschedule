@@ -69,5 +69,4 @@
 ## 📄 开源与致谢
 
 - 本项目基于 [ShiGuangSchedule/shiguangschedule](https://github.com/ShiGuangSchedule/shiguangschedule)（拾光课程表）遵循 **Apache-2.0** 协议进行二次开发，原版权归 **XingHeYuZhuan**（Copyright (C) 2025 XingHeYuZhuan）所有；
-- 考务数据同步算法借鉴了 [NJUPT-CS-StuDev/studev](https://github.com/NJUPT-CS-StuDev/studev) 的开源实现；
 - 感谢原项目团队及南邮开源社区的贡献。

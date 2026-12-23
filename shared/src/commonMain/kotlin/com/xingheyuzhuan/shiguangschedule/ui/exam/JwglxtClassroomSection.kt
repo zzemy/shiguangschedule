@@ -59,6 +59,8 @@ import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClassroomQuery
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClient
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtSchedule
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtScheduleEntry
+import com.xingheyuzhuan.shiguangschedule.data.db.main.TimeSlot
+import com.xingheyuzhuan.shiguangschedule.data.nlp.SmartScheduleParser
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.vectorResource
 import shiguangschedule.shared.generated.resources.Res
@@ -101,7 +103,12 @@ internal data class ClassroomNowStatus(
 ) {
     val periodTitle: String
         get() = if (period != null) {
-            "第 ${period.periodNumber} 大节（${period.startSection}-${period.endSection} 节 · ${period.startTimeText}）"
+            val sectionText = if (period.startSection == period.endSection) {
+                "第 ${period.startSection} 节"
+            } else {
+                "${period.startSection}-${period.endSection} 节"
+            }
+            "第 ${period.periodNumber} 大节（$sectionText · ${period.startTimeText}）"
         } else {
             "当前非上课时段"
         }
@@ -121,20 +128,121 @@ internal data class ClassroomNowStatus(
         }
 }
 
-private val MAJOR_PERIOD_SLOTS = listOf(
-    CurrentMajorPeriod(1, 1, 2, "08:00", 8 * 60, 9 * 60 + 45),
-    CurrentMajorPeriod(2, 3, 4, "10:00", 10 * 60, 11 * 60 + 45),
-    CurrentMajorPeriod(3, 5, 6, "13:30", 13 * 60 + 30, 15 * 60 + 15),
-    CurrentMajorPeriod(4, 7, 8, "15:30", 15 * 60 + 30, 17 * 60 + 15),
-    CurrentMajorPeriod(5, 9, 10, "18:30", 18 * 60 + 30, 20 * 60 + 10),
-    CurrentMajorPeriod(6, 11, 12, "20:20", 20 * 60 + 20, 21 * 60 + 55)
+private val MAJOR_PERIOD_SECTION_GROUPS = listOf(
+    1..2,
+    3..4,
+    5..5,
+    6..7,
+    8..9,
+    10..11,
+    12..12
 )
+
+private data class ParsedSectionTime(
+    val number: Int,
+    val startMinutes: Int,
+    val endMinutes: Int,
+    val startTimeText: String
+)
+
+private fun parseSectionMinutes(timeText: String): Int? {
+    val parts = timeText.trim().split(':')
+    if (parts.size != 2) return null
+    val hour = parts[0].toIntOrNull() ?: return null
+    val minute = parts[1].toIntOrNull() ?: return null
+    if (hour !in 0..23 || minute !in 0..59) return null
+    return hour * 60 + minute
+}
+
+private fun formatSectionMinutes(minutes: Int): String {
+    val h = (minutes / 60).toString().padStart(2, '0')
+    val m = (minutes % 60).toString().padStart(2, '0')
+    return "$h:$m"
+}
+
+private val MAJOR_PERIOD_SLOTS: List<CurrentMajorPeriod> = buildMajorPeriodSlotsFromParsed(
+    SmartScheduleParser.SECTION_TIME_RANGES.mapIndexed { index, (startMinutes, endMinutes) ->
+        ParsedSectionTime(
+            number = index + 1,
+            startMinutes = startMinutes,
+            endMinutes = endMinutes,
+            startTimeText = formatSectionMinutes(startMinutes)
+        )
+    }
+)
+
+private fun buildMajorPeriodSlotsFromParsed(
+    sections: List<ParsedSectionTime>
+): List<CurrentMajorPeriod> {
+    if (sections.isEmpty()) return emptyList()
+    val sorted = sections.sortedBy { it.number }
+    val byNumber = sorted.associateBy { it.number }
+    val result = mutableListOf<CurrentMajorPeriod>()
+    var periodNumber = 1
+
+    for (group in MAJOR_PERIOD_SECTION_GROUPS) {
+        val matched = group.mapNotNull { byNumber[it] }
+        if (matched.isNotEmpty()) {
+            val first = matched.first()
+            val last = matched.last()
+            result += CurrentMajorPeriod(
+                periodNumber = periodNumber++,
+                startSection = first.number,
+                endSection = last.number,
+                startTimeText = first.startTimeText,
+                startMinutes = first.startMinutes,
+                endMinutes = last.endMinutes
+            )
+        }
+    }
+
+    val extraSections = sorted.filter { it.number > 12 }
+    for (chunk in extraSections.chunked(2)) {
+        val first = chunk.first()
+        val last = chunk.last()
+        result += CurrentMajorPeriod(
+            periodNumber = periodNumber++,
+            startSection = first.number,
+            endSection = last.number,
+            startTimeText = first.startTimeText,
+            startMinutes = first.startMinutes,
+            endMinutes = last.endMinutes
+        )
+    }
+
+    return result
+}
+
+internal fun resolveMajorPeriodSlots(
+    timeSlots: List<TimeSlot> = emptyList()
+): List<CurrentMajorPeriod> {
+    val parsedLocal = timeSlots.mapNotNull { slot ->
+        val start = parseSectionMinutes(slot.startTime) ?: return@mapNotNull null
+        val end = parseSectionMinutes(slot.endTime) ?: return@mapNotNull null
+        if (slot.number <= 0 || end <= start) return@mapNotNull null
+        ParsedSectionTime(
+            number = slot.number,
+            startMinutes = start,
+            endMinutes = end,
+            startTimeText = formatSectionMinutes(start)
+        )
+    }
+    return if (parsedLocal.isNotEmpty()) {
+        buildMajorPeriodSlotsFromParsed(parsedLocal)
+    } else {
+        MAJOR_PERIOD_SLOTS
+    }
+}
 
 /**
  * 根据当天 0 点起算分钟数判断当前所处大节；非上课时段返回 null。
+ * 优先使用用户当前本地课表的 [timeSlots]，无本地作息时回退到南邮标准作息。
  */
-internal fun resolveCurrentMajorPeriod(nowMinutes: Int): CurrentMajorPeriod? =
-    MAJOR_PERIOD_SLOTS.firstOrNull { nowMinutes in it.startMinutes..it.endMinutes }
+internal fun resolveCurrentMajorPeriod(
+    nowMinutes: Int,
+    timeSlots: List<TimeSlot> = emptyList()
+): CurrentMajorPeriod? =
+    resolveMajorPeriodSlots(timeSlots).firstOrNull { nowMinutes in it.startMinutes..it.endMinutes }
 
 /**
  * 结合个人课表状态生成空教室「现在」小卡的状态。
@@ -143,9 +251,10 @@ internal fun resolveClassroomNowStatus(
     nowMinutes: Int,
     todayWeekday: Int,
     currentTeachingWeek: Int?,
-    schedule: JwglxtSchedule?
+    schedule: JwglxtSchedule?,
+    timeSlots: List<TimeSlot> = emptyList()
 ): ClassroomNowStatus {
-    val period = resolveCurrentMajorPeriod(nowMinutes)
+    val period = resolveCurrentMajorPeriod(nowMinutes, timeSlots)
     val hasScheduleData = schedule != null && currentTeachingWeek != null
     val currentCourse = if (period != null && schedule != null && currentTeachingWeek != null) {
         schedule.entries.firstOrNull { entry ->

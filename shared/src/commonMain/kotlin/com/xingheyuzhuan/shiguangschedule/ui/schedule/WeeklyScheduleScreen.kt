@@ -695,7 +695,6 @@ private fun WeeklyScheduleContentLoaded(
             defaultDate = event.date,
             initialEvent = event,
             onDismiss = { selectedEventForDetail = null },
-            onOpenNjuptSync = {},
             onImportIcs = {},
             onConfirm = { _, _, _, _, _, _, _, _ -> },
             onUpdate = { updated ->

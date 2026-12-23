@@ -141,6 +141,7 @@ fun ExamCenterScreen(
     val savedClassCode by viewModel.njuptExamClassCode.collectAsState()
     val importedExams by viewModel.importedExams.collectAsState()
     val currentTeachingWeek by viewModel.currentTeachingWeek.collectAsState()
+    val effectiveTimeSlots by viewModel.effectiveTimeSlots.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(state.syncStatusMessage) {
@@ -248,12 +249,13 @@ fun ExamCenterScreen(
         }
     }
 
-    val classroomNowStatus = remember(nowMinutes, todayIsoWeekday, currentTeachingWeek, state.schedule) {
+    val classroomNowStatus = remember(nowMinutes, todayIsoWeekday, currentTeachingWeek, state.schedule, effectiveTimeSlots) {
         resolveClassroomNowStatus(
             nowMinutes = nowMinutes,
             todayWeekday = todayIsoWeekday,
             currentTeachingWeek = currentTeachingWeek,
-            schedule = state.schedule
+            schedule = state.schedule,
+            timeSlots = effectiveTimeSlots
         )
     }
 
@@ -1856,6 +1858,24 @@ private fun ImportedExamCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                event.teacher?.trim()?.takeIf { it.isNotEmpty() }?.let { teacher ->
+                    Text(
+                        text = "教师：$teacher",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                event.detail?.trim()?.takeIf { it.isNotEmpty() }?.let { detail ->
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             IconButton(onClick = onDelete) {
                 Icon(
@@ -2642,6 +2662,7 @@ private fun GradeCourseRowCard(item: GradeItem) {
 
             val metaParts = listOfNotNull(
                 item.teacher?.takeIf { it.isNotBlank() }?.let { "教师：$it" },
+                item.scoreDetail?.trim()?.takeIf { it.isNotEmpty() },
                 item.score?.takeIf {
                     it.isNotBlank() && item.scoreNumeric != null && it != formatCompactFloat(item.scoreNumeric)
                 }?.let { "原始成绩：$it" }
@@ -2651,7 +2672,7 @@ private fun GradeCourseRowCard(item: GradeItem) {
                     text = metaParts.joinToString(" · "),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.outline,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }

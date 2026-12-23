@@ -26,8 +26,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
@@ -37,7 +35,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -76,15 +73,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xingheyuzhuan.shiguangschedule.Destination
-import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamDiff
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamImportItem
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamMatchState
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.IcsExamParser
@@ -307,15 +301,12 @@ fun TodayScheduleScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val gridStyle by viewModel.gridStyle.collectAsState()
-    val examSyncState by viewModel.njuptExamSyncState.collectAsState()
-    val savedClassCode by viewModel.njuptExamClassCode.collectAsState()
     val isDark = LocalIsDarkTheme.current
     val scope = rememberCoroutineScope()
 
     var showAddSheet by remember { mutableStateOf(false) }
     var addDraft by remember { mutableStateOf<DraftState?>(null) }
     var editingEvent by remember { mutableStateOf<ScheduleEvent?>(null) }
-    var showNjuptExamSyncSheet by remember { mutableStateOf(false) }
     var icsPreviewExams by remember { mutableStateOf<List<ExamImportItem>?>(null) }
 
     val fileManager = rememberFileManager(
@@ -400,7 +391,6 @@ fun TodayScheduleScreen(
             draft = addDraft ?: DraftState(date = defaultDate),
             onDraftChange = { addDraft = it },
             onDismiss = { showAddSheet = false },
-            onOpenNjuptSync = {},
             onImportIcs = {
                 showAddSheet = false
                 fileManager.importFile(listOf("ics"))
@@ -420,7 +410,6 @@ fun TodayScheduleScreen(
             defaultDate = defaultDate,
             initialEvent = event,
             onDismiss = { editingEvent = null },
-            onOpenNjuptSync = {},
             onImportIcs = {},
             onConfirm = { _, _, _, _, _, _, _, _ -> },
             onUpdate = { updated ->
@@ -433,26 +422,6 @@ fun TodayScheduleScreen(
             },
             semesterStartDate = semesterStartDate,
             currentWeek = currentWeek
-        )
-    }
-
-    if (showNjuptExamSyncSheet) {
-        NjuptExamSyncBottomSheet(
-            state = examSyncState,
-            savedClassCode = savedClassCode,
-            onCheckUpdates = viewModel::checkNjuptExamUpdates,
-            onQuery = viewModel::syncNjuptExams,
-            onToggleOnlyMyCourses = viewModel::setShowOnlyMyCourses,
-            onImport = viewModel::importExamEvents,
-            onFallbackToIcs = {
-                viewModel.resetNjuptExamSyncState()
-                showNjuptExamSyncSheet = false
-                fileManager.importFile(listOf("ics"))
-            },
-            onDismiss = {
-                viewModel.resetNjuptExamSyncState()
-                showNjuptExamSyncSheet = false
-            }
         )
     }
 
@@ -1231,7 +1200,6 @@ fun AddScheduleEventBottomSheet(
     draft: DraftState? = null,
     onDraftChange: (DraftState) -> Unit = {},
     onDismiss: () -> Unit,
-    onOpenNjuptSync: () -> Unit,
     onImportIcs: () -> Unit,
     onConfirm: (title: String, type: String, date: String, startTime: String?, endTime: String?, location: String?, detail: String?, teacher: String?) -> Unit,
     onUpdate: (ScheduleEvent) -> Unit = {},
@@ -1913,282 +1881,6 @@ private fun QuickImportCard(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NjuptExamSyncBottomSheet(
-    state: NjuptExamSyncUiState,
-    savedClassCode: String,
-    onCheckUpdates: () -> Unit = {},
-    onQuery: (String) -> Unit,
-    onToggleOnlyMyCourses: (Boolean) -> Unit = {},
-    onImport: (List<ExamImportItem>) -> Unit,
-    onFallbackToIcs: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    var classCode by remember(savedClassCode) {
-        mutableStateOf(savedClassCode.ifBlank { TodayScheduleViewModel.DEFAULT_NJUPT_CLASS_CODE })
-    }
-    var selectedIndices by remember(state.exams) {
-        mutableStateOf(
-            state.exams.mapIndexedNotNull { index, item ->
-                when (item.matchState) {
-                    ExamMatchState.Matched, ExamMatchState.Unknown -> index
-                    ExamMatchState.Unmatched -> null
-                }
-            }.toSet()
-        )
-    }
-
-    LaunchedEffect(Unit) {
-        onCheckUpdates()
-    }
-
-    LaunchedEffect(savedClassCode) {
-        if (classCode.isBlank()) {
-            classCode = savedClassCode.ifBlank { TodayScheduleViewModel.DEFAULT_NJUPT_CLASS_CODE }
-        }
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        dragHandle = { BottomSheetDefaults.DragHandle() },
-        contentWindowInsets = { WindowInsets(0, 0, 0, 0) }
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(top = 4.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "⚡ 一键同步南邮考试",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                val sourceLabel = state.source.ifBlank { "教务处" }
-                val checkedLabel = state.lastCheckedAt?.let(::formatExamCheckedTime) ?: "尚未检查"
-                Text(
-                    text = "数据来源：$sourceLabel · 上次检查：$checkedLabel",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "输入班级代码，从教务处直连同步考试安排",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.outline
-                )
-            }
-
-            state.diff?.takeIf { it.hasChanges }?.let { diff ->
-                ExamDiffSummaryCard(diff = diff)
-            }
-
-            OutlinedTextField(
-                value = classCode,
-                onValueChange = { newValue ->
-                    classCode = newValue.uppercase().filterNot { it.isWhitespace() }
-                },
-                label = { Text("班级代码") },
-                placeholder = { Text(TodayScheduleViewModel.DEFAULT_NJUPT_CLASS_CODE) },
-                trailingIcon = {
-                    if (classCode.isNotEmpty()) {
-                        IconButton(onClick = { classCode = "" }) {
-                            Icon(
-                                painter = painterResource(Res.drawable.close_24px),
-                                contentDescription = "清除班级代码",
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                },
-                supportingText = { Text("忽略大小写与空格，输入后会自动转为大写") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.Characters,
-                    imeAction = ImeAction.Search
-                ),
-                keyboardActions = KeyboardActions(
-                    onSearch = {
-                        if (classCode.isNotBlank() && !state.isQuerying) onQuery(classCode)
-                    }
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Button(
-                onClick = { onQuery(classCode) },
-                enabled = classCode.isNotBlank() && !state.isQuerying,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-            ) {
-                Text(
-                    text = if (state.isQuerying) "查询中…" else "查询考试安排",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            when {
-                state.isQuerying -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(120.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(36.dp),
-                                strokeWidth = 3.dp
-                            )
-                            Text(
-                                text = "正在获取考试安排…",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.outline
-                            )
-                        }
-                    }
-                }
-
-                state.errorMessage != null -> {
-                    ExamSyncErrorCard(
-                        message = state.errorMessage,
-                        onRetry = { onQuery(classCode) },
-                        onFallbackToIcs = onFallbackToIcs
-                    )
-                }
-
-                state.exams.isNotEmpty() -> {
-                    val matchedCount = remember(state.exams) {
-                        state.exams.count { it.matchState == ExamMatchState.Matched }
-                    }
-                    val effectiveOnlyMyCourses = state.myCoursesLoaded && state.showOnlyMyCourses
-                    val visibleIndexedExams = remember(state.exams, effectiveOnlyMyCourses) {
-                        state.exams.mapIndexed { index, item -> index to item }
-                            .filter { (_, item) ->
-                                !effectiveOnlyMyCourses || item.matchState == ExamMatchState.Matched
-                            }
-                    }
-                    val selectedVisibleIndices = remember(visibleIndexedExams, selectedIndices) {
-                        visibleIndexedExams.mapNotNull { (index, _) ->
-                            index.takeIf { it in selectedIndices }
-                        }
-                    }
-
-                    if (state.myCoursesLoaded) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            FilterChip(
-                                selected = state.showOnlyMyCourses,
-                                onClick = { onToggleOnlyMyCourses(true) },
-                                label = { Text("只看我的课") }
-                            )
-                            FilterChip(
-                                selected = !state.showOnlyMyCourses,
-                                onClick = { onToggleOnlyMyCourses(false) },
-                                label = { Text("全部") }
-                            )
-                            Spacer(modifier = Modifier.weight(1f))
-                            Text(
-                                text = "你的课表匹配 $matchedCount 门",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    if (visibleIndexedExams.isEmpty()) {
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "当前课表中没有匹配的考试，可切换「全部」查看本班所有 ${state.exams.size} 门考试",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(14.dp)
-                            )
-                        }
-                    } else {
-                        val sectionTitle = if (effectiveOnlyMyCourses) {
-                            "我的课表考试 ${visibleIndexedExams.size} 门"
-                        } else {
-                            "找到 ${state.exams.size} 门考试"
-                        }
-                        IndexedExamSelectionSection(
-                            indexedExams = visibleIndexedExams,
-                            selectedIndices = selectedIndices,
-                            onSelectionChange = { selectedIndices = it },
-                            title = sectionTitle
-                        )
-                    }
-
-                    Button(
-                        onClick = {
-                            onImport(
-                                selectedVisibleIndices.map { state.exams[it] }
-                            )
-                        },
-                        enabled = selectedVisibleIndices.isNotEmpty(),
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                    ) {
-                        Text(
-                            text = "导入选中的 ${selectedVisibleIndices.size} 门考试",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    state.importMessage?.let { message ->
-                        Text(
-                            text = message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.fillMaxWidth(),
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-
-                state.hasQueried -> {
-                    ExamSyncErrorCard(
-                        message = "未查询到该班级的考试安排",
-                        onRetry = { onQuery(classCode) },
-                        onFallbackToIcs = onFallbackToIcs
-                    )
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
 fun IcsExamPreviewBottomSheet(
     exams: List<ExamImportItem>,
     onDismiss: () -> Unit,
@@ -2432,40 +2124,6 @@ private fun ExamImportCard(
     }
 }
 
-@Composable
-private fun ExamSyncErrorCard(
-    message: String,
-    onRetry: () -> Unit,
-    onFallbackToIcs: () -> Unit
-) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
-            contentColor = MaterialTheme.colorScheme.onErrorContainer
-        ),
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = "⚠️ $message",
-                style = MaterialTheme.typography.bodyMedium
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onRetry) {
-                    Text("重试")
-                }
-                TextButton(onClick = onFallbackToIcs) {
-                    Text("改用 .ics 导入")
-                }
-            }
-        }
-    }
-}
-
 private fun ExamImportItem.scheduleLine(): String {
     val timeRange = when {
         startTime.isNullOrBlank() -> null
@@ -2489,55 +2147,3 @@ private fun ExamImportItem.metaLine(): String? =
     )
         .joinToString(" · ")
         .ifBlank { null }
-
-@Composable
-private fun ExamDiffSummaryCard(diff: ExamDiff) {
-    val changeLines = buildList {
-        diff.added.forEach { add("新增：${it.courseName}") }
-        diff.updated.forEach { (newItem, _) -> add("变更：${newItem.courseName}") }
-        diff.removed.forEach { add("取消：${it.courseName}") }
-    }
-    val displayLines = if (changeLines.size <= 5) {
-        changeLines
-    } else {
-        changeLines.take(4) + "…等共 ${changeLines.size} 门课程"
-    }
-
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-        ),
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = "检测到 ${diff.added.size} 场新增、${diff.updated.size} 场变更、${diff.removed.size} 场取消",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold
-            )
-            displayLines.forEach { line ->
-                Text(
-                    text = line,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-private fun formatExamCheckedTime(epochMillis: Long): String {
-    val localDateTime = Instant.fromEpochMilliseconds(epochMillis)
-        .toLocalDateTime(TimeZone.currentSystemDefault())
-    val month = localDateTime.month.number.toString().padStart(2, '0')
-    val day = localDateTime.day.toString().padStart(2, '0')
-    val hour = localDateTime.hour.toString().padStart(2, '0')
-    val minute = localDateTime.minute.toString().padStart(2, '0')
-    return "${localDateTime.year}-$month-$day $hour:$minute"
-}

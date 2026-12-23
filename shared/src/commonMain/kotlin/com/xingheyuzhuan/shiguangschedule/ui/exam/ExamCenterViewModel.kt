@@ -23,6 +23,7 @@ import com.xingheyuzhuan.shiguangschedule.data.api.exam.detectExamArrangementCha
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.filterClassrooms
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.semesterSortPair
 import com.xingheyuzhuan.shiguangschedule.data.db.main.ScheduleEvent
+import com.xingheyuzhuan.shiguangschedule.data.db.main.TimeSlot
 import com.xingheyuzhuan.shiguangschedule.data.repository.AppSettingsRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.CourseTableRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.ExamChangeSnapshotRepository
@@ -31,6 +32,7 @@ import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtGradeRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSession
 import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSessionRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.ScheduleEventRepository
+import com.xingheyuzhuan.shiguangschedule.data.repository.TimeScheduleRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.WebVpnCredentialRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.WebVpnSession
 import com.xingheyuzhuan.shiguangschedule.tool.PlatformExamChangeNotifier
@@ -71,6 +73,7 @@ class ExamCenterViewModel(
     private val appSettingsRepository: AppSettingsRepository,
     private val courseTableRepository: CourseTableRepository,
     private val scheduleEventRepository: ScheduleEventRepository,
+    private val timeScheduleRepository: TimeScheduleRepository,
     private val njuptJwcExamClient: NjuptJwcExamClient,
     private val jwglxtClient: JwglxtClient,
     private val jwglxtGradeRepository: JwglxtGradeRepository,
@@ -132,6 +135,22 @@ class ExamCenterViewModel(
     /** 当前本地课表对应的教学周次；无法确定时为 null。 */
     val currentTeachingWeek: StateFlow<Int?> = appSettingsRepository.calculateCurrentWeekFromDb()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    /** 当前本地课表今天生效的节次作息列表。 */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val effectiveTimeSlots: StateFlow<List<TimeSlot>> = appSettingsRepository.getAppSettings()
+        .flatMapLatest { settings ->
+            val tableId = settings.currentCourseTableId
+            if (tableId.isBlank()) {
+                flowOf(emptyList())
+            } else {
+                val today = Clock.System.now()
+                    .toLocalDateTime(TimeZone.currentSystemDefault())
+                    .date
+                timeScheduleRepository.observeEffectiveTimeSlots(tableId, today)
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private var syncJob: Job? = null
     private var gradeJob: Job? = null
@@ -1013,7 +1032,7 @@ class ExamCenterViewModel(
 
                 if (!stillLoggedIn) {
                     loadedClassroomCampusId = null
-        scheduleCacheBySemester.clear()
+                    scheduleCacheBySemester.clear()
                     _syncState.value = _syncState.value.copy(
                         classroomsLoading = false,
                         classroomsError = null,
