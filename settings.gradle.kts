@@ -26,7 +26,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "shiguangschedule"
+rootProject.name = "youke"
 
 include(":androidApp")
 include(":shared")

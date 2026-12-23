@@ -1,0 +1,100 @@
+package top.zzemy.youke.data.api.ai
+
+import top.zzemy.youke.data.nlp.AiParsedEvent
+import top.zzemy.youke.data.nlp.AiScheduleParseException
+import top.zzemy.youke.data.nlp.AiSchedulePromptBuilder
+import top.zzemy.youke.data.nlp.AiScheduleResponseParser
+import top.zzemy.youke.data.repository.AiConfigRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import org.koin.core.annotation.Single
+import kotlin.time.Clock
+
+/**
+ * AI 日程识别服务。
+ *
+ * 负责校验 AI 配置就绪状态与网络策略（通过 [OpenAiCompatibleClient]），
+ * 构建校园日程系统提示词并解析模型返回的单条/多条结构化日程事件。
+ */
+@Single
+class AiScheduleRecognizer(
+    private val aiConfigRepository: AiConfigRepository,
+    private val openAiCompatibleClient: OpenAiCompatibleClient
+) {
+    /**
+     * 识别自然语言日程文本，返回解析后的 [AiParsedEvent] 列表。
+     *
+     * 失败时抛出 [AiClientException]（包含未开启/未配置、仅 Wi-Fi 拦截、鉴权失败、限流、网络异常等）
+     * 或 [AiScheduleParseException]（响应格式无法解析）。
+     */
+    suspend fun recognize(
+        inputText: String,
+        semesterStartDate: LocalDate? = null,
+        currentWeek: Int? = null,
+        today: LocalDate = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+    ): List<AiParsedEvent> {
+        val trimmedInput = inputText.trim()
+        if (trimmedInput.isEmpty()) {
+            throw AiClientException.InvalidConfig("请输入需要识别的日程内容")
+        }
+
+        val snapshot = aiConfigRepository.getSnapshot()
+        val config = snapshot.config
+        if (snapshot.decryptionError) {
+            throw AiClientException.InvalidConfig("本地保存的 API Key 解密失败，请前往 AI 设置重新保存")
+        }
+        if (!config.enabled) {
+            throw AiClientException.InvalidConfig("AI 智能识别未开启，请先前往 AI 设置启用")
+        }
+        if (!config.isReady) {
+            throw AiClientException.InvalidConfig("AI 配置不完整，请先填写接口地址、模型名称与 API Key")
+        }
+
+        val systemPrompt = AiSchedulePromptBuilder.buildScheduleSystemPrompt(
+            today = today,
+            currentWeek = currentWeek,
+            semesterStartDate = semesterStartDate
+        )
+
+        val rawContent = openAiCompatibleClient.complete(
+            config = config,
+            messages = listOf(
+                AiChatMessage.system(systemPrompt),
+                AiChatMessage.user(trimmedInput)
+            ),
+            jsonMode = true,
+            temperature = 0.1
+        )
+
+        return AiScheduleResponseParser.parseOrThrow(rawContent)
+    }
+
+    /**
+     * 将识别过程中抛出的异常转换为适合展示给用户的中文提示。
+     */
+    fun toUserMessage(error: Throwable): String {
+        if (error is CancellationException) throw error
+        return when (error) {
+            is AiClientException.WifiRequired ->
+                error.message ?: "已开启「仅 Wi-Fi 使用」，当前网络不可用"
+            is AiClientException.InvalidConfig ->
+                error.message ?: "AI 尚未启用或配置不完整"
+            is AiClientException.AuthError ->
+                error.message ?: "API Key 无效或无权访问该模型"
+            is AiClientException.RateLimitError ->
+                error.message ?: "AI 请求过于频繁或余额不足，请稍后再试"
+            is AiClientException.ModelOrEndpointError ->
+                error.message ?: "AI 接口地址或模型配置有误"
+            is AiClientException.NetworkError ->
+                error.message ?: "网络连接失败或超时，请稍后重试"
+            is AiClientException.ResponseFormatError ->
+                error.message ?: "AI 返回格式异常，请重试或使用本地识别"
+            is AiScheduleParseException ->
+                "${error.message ?: "未解析出有效日程"}，可使用下方本地识别或手动填写"
+            else ->
+                error.message?.takeIf { it.isNotBlank() } ?: "AI 识别失败，请稍后重试"
+        }
+    }
+}

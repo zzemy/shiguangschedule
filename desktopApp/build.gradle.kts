@@ -13,7 +13,7 @@ kotlin {
     jvmToolchain(21)
 }
 
-val appVersion = "2.1.0"
+val appVersion = "3.0.0"
 
 dependencies {
 
@@ -39,11 +39,11 @@ dependencies {
 }
 
 nucleus.application {
-    mainClass = "com.xingheyuzhuan.shiguangschedule.MainKt"
+    mainClass = "top.zzemy.youke.MainKt"
 
     graalvm {
         isEnabled = true
-        imageName = "shiguangschedule"
+        imageName = "youke"
 
         toolchain {
             autoDownload = true
@@ -76,11 +76,11 @@ nucleus.application {
             TargetFormat.Rpm,
             TargetFormat.AppImage,
         )
-        appName = "拾光课程表"
-        packageName = "xingheyuzhuan.shiguangschedule"
+        appName = "邮课"
+        packageName = "top.zzemy.youke"
         packageVersion = appVersion
 
-        homepage = "https://github.com/ShiGuangSchedule/shiguangschedule"
+        homepage = "https://github.com/zzemy/shiguangschedule"
         artifactName = "\${name}-v\${version}-\${os}-\${arch}.\${ext}"
 
         modules(
@@ -90,7 +90,7 @@ nucleus.application {
 
         macOS {
             iconFile.set(project.file("icons/ic_launcher.icns"))
-            dockName = "拾光课程表"
+            dockName = "邮课"
         }
 
         windows {

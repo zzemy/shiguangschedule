@@ -21,15 +21,15 @@ kotlin {
 }
 
 android {
-    namespace = "com.xingheyuzhuan.shiguangschedule"
+    namespace = "top.zzemy.youke"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
 
     defaultConfig {
-        applicationId = "com.xingheyuzhuan.shiguangschedule"
+        applicationId = "top.zzemy.youke"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 76
-        versionName = "2.1.0-njupt.44"
+        versionCode = 100
+        versionName = "3.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -128,7 +128,7 @@ androidComponents {
             }?.identifier ?: "universal"
 
             // 动态设置输出的 APK 文件名
-            output.outputFileName.set("shiguangschedule-v${versionName}-${abiFilter}-${buildType}.apk")
+            output.outputFileName.set("youke-v${versionName}-${abiFilter}-${buildType}.apk")
         }
     }
 }

@@ -21,7 +21,7 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
-        android:theme="@style/Theme.shiguangschedule"
+        android:theme="@style/Theme.YouKe"
         tools:targetApi="33"
         android:enableOnBackInvokedCallback="true">
 
@@ -38,7 +38,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:theme="@style/Theme.shiguangschedule">
+            android:theme="@style/Theme.YouKe">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -103,7 +103,7 @@
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-                <action android:name="com.xingheyuzhuan.shiguangschedule.ACTION_WIDGET_MIDNIGHT_REFRESH" />
+                <action android:name="top.zzemy.youke.ACTION_WIDGET_MIDNIGHT_REFRESH" />
             </intent-filter>
         </receiver>
 
@@ -185,7 +185,7 @@
             android:label="@string/widget_name_next_class">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.xingheyuzhuan.shiguangschedule.ACTION_NEXT_CLASS_WIDGET_REFRESH" />
+                <action android:name="top.zzemy.youke.ACTION_NEXT_CLASS_WIDGET_REFRESH" />
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="android.intent.action.DATE_CHANGED" />
