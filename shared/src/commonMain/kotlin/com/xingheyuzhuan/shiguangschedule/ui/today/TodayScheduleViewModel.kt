@@ -2,25 +2,35 @@ package com.xingheyuzhuan.shiguangschedule.ui.today
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.xingheyuzhuan.shiguangschedule.data.api.ai.AiScheduleRecognizer
 import com.xingheyuzhuan.shiguangschedule.data.db.main.Course
 import com.xingheyuzhuan.shiguangschedule.data.db.main.CourseTableConfig
 import com.xingheyuzhuan.shiguangschedule.data.db.main.CourseWithWeeks
 import com.xingheyuzhuan.shiguangschedule.data.db.main.ScheduleEvent
 import com.xingheyuzhuan.shiguangschedule.data.db.main.TimeSlot
 import com.xingheyuzhuan.shiguangschedule.data.model.ScheduleGridStyle
+import com.xingheyuzhuan.shiguangschedule.data.nlp.AiScheduleCandidate
+import com.xingheyuzhuan.shiguangschedule.data.nlp.AiScheduleEventConverter
+import com.xingheyuzhuan.shiguangschedule.data.repository.AiConfigRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.AppSettingsRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.CourseTableRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.ScheduleEventRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.StyleSettingsRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.TimeScheduleRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalDate
@@ -37,7 +47,9 @@ class TodayScheduleViewModel(
     private val courseTableRepository: CourseTableRepository,
     private val styleSettingsRepository: StyleSettingsRepository,
     private val timeScheduleRepository: TimeScheduleRepository,
-    private val scheduleEventRepository: ScheduleEventRepository
+    private val scheduleEventRepository: ScheduleEventRepository,
+    private val aiConfigRepository: AiConfigRepository,
+    private val aiScheduleRecognizer: AiScheduleRecognizer
 ) : ViewModel() {
 
     companion object {
@@ -47,6 +59,27 @@ class TodayScheduleViewModel(
 
     val gridStyle: StateFlow<ScheduleGridStyle> = styleSettingsRepository.styleFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ScheduleGridStyle())
+
+    val aiAvailability: StateFlow<AiAvailabilityState> = aiConfigRepository.snapshotFlow
+        .map { snapshot ->
+            AiAvailabilityState(
+                isEnabled = snapshot.config.enabled,
+                isConfigured = snapshot.config.isConfigured && !snapshot.decryptionError,
+                isReady = snapshot.config.isReady && !snapshot.decryptionError,
+                decryptionError = snapshot.decryptionError,
+                privacyAcknowledged = snapshot.privacyAcknowledged,
+                modelName = snapshot.config.model
+            )
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AiAvailabilityState())
+
+    private val _aiRecognitionState = MutableStateFlow<AiRecognitionState>(AiRecognitionState.Idle)
+    val aiRecognitionState: StateFlow<AiRecognitionState> = _aiRecognitionState.asStateFlow()
+
+    private val _addDraft = MutableStateFlow<DraftState?>(null)
+    val addDraft: StateFlow<DraftState?> = _addDraft.asStateFlow()
+
+    private var aiRecognitionJob: Job? = null
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val uiState: StateFlow<TodayUiState> = appSettingsRepository.getAppSettings()
@@ -172,6 +205,148 @@ class TodayScheduleViewModel(
     }
 
     /**
+     * 更新添加日程抽屉草稿，保证跨页面前往 AI 设置后不丢失编辑进度。
+     */
+    fun updateAddDraft(draft: DraftState?) {
+        _addDraft.value = draft
+    }
+
+    /**
+     * 清空添加日程抽屉草稿。
+     */
+    fun clearAddDraft() {
+        _addDraft.value = null
+    }
+
+    /**
+     * 记录用户已确认 AI 隐私与数据边界说明。
+     */
+    fun acknowledgeAiPrivacy() {
+        viewModelScope.launch {
+            aiConfigRepository.acknowledgePrivacy()
+        }
+    }
+
+    /**
+     * 调用 AI 识别自然语言输入，按当前学期基准展开多周并生成可勾选候选项。
+     */
+    fun recognizeWithAi(inputText: String) {
+        if (_aiRecognitionState.value is AiRecognitionState.Loading) return
+        val trimmed = inputText.trim()
+        if (trimmed.isEmpty()) {
+            _aiRecognitionState.value = AiRecognitionState.Error("请输入需要识别的日程描述")
+            return
+        }
+
+        val currentSnapshot = uiState.value as? TodayUiState.Success
+        val today = currentSnapshot?.today
+            ?: Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+        val semesterStartDate = currentSnapshot?.startDate
+        val currentWeek = currentSnapshot?.weekIndex?.takeIf { it > 0 }
+
+        aiRecognitionJob?.cancel()
+        aiRecognitionJob = viewModelScope.launch {
+            _aiRecognitionState.value = AiRecognitionState.Loading
+            try {
+                val parsedEvents = aiScheduleRecognizer.recognize(
+                    inputText = trimmed,
+                    semesterStartDate = semesterStartDate,
+                    currentWeek = currentWeek,
+                    today = today
+                )
+                val candidates = AiScheduleEventConverter.expandEvents(
+                    parsedEvents = parsedEvents,
+                    semesterStartDate = semesterStartDate,
+                    currentWeek = currentWeek,
+                    today = today
+                )
+                _aiRecognitionState.value = AiRecognitionState.Success(
+                    candidates = candidates,
+                    selectedIds = candidates.map { it.id }.toSet()
+                )
+            } catch (e: CancellationException) {
+                if (_aiRecognitionState.value is AiRecognitionState.Loading) {
+                    _aiRecognitionState.value = AiRecognitionState.Idle
+                }
+                throw e
+            } catch (e: Throwable) {
+                _aiRecognitionState.value = AiRecognitionState.Error(
+                    aiScheduleRecognizer.toUserMessage(e)
+                )
+            }
+        }
+    }
+
+    /**
+     * 取消进行中的 AI 识别请求并恢复空闲状态。
+     */
+    fun cancelAiRecognition() {
+        aiRecognitionJob?.cancel()
+        aiRecognitionJob = null
+        if (_aiRecognitionState.value is AiRecognitionState.Loading) {
+            _aiRecognitionState.value = AiRecognitionState.Idle
+        }
+    }
+
+    /**
+     * 清除 AI 识别结果或错误状态。
+     */
+    fun clearAiRecognition() {
+        aiRecognitionJob?.cancel()
+        aiRecognitionJob = null
+        _aiRecognitionState.value = AiRecognitionState.Idle
+    }
+
+    /**
+     * 切换单条 AI 识别候选项的勾选状态。
+     */
+    fun toggleAiCandidateSelected(candidateId: String) {
+        _aiRecognitionState.update { state ->
+            if (state !is AiRecognitionState.Success) return@update state
+            val nextSelected = if (candidateId in state.selectedIds) {
+                state.selectedIds - candidateId
+            } else {
+                state.selectedIds + candidateId
+            }
+            state.copy(selectedIds = nextSelected)
+        }
+    }
+
+    /**
+     * 全选或取消全选所有 AI 识别候选项。
+     */
+    fun toggleSelectAllAiCandidates() {
+        _aiRecognitionState.update { state ->
+            if (state !is AiRecognitionState.Success) return@update state
+            val allIds = state.candidates.map { it.id }.toSet()
+            val allSelected = allIds.isNotEmpty() && state.selectedIds.containsAll(allIds)
+            state.copy(selectedIds = if (allSelected) emptySet() else allIds)
+        }
+    }
+
+    /**
+     * 将 AI 候选项列表转换为未绑定课表的 [ScheduleEvent] 列表。
+     */
+    fun createEventsFromCandidates(candidates: List<AiScheduleCandidate>): List<ScheduleEvent> {
+        return AiScheduleEventConverter.toScheduleEvents(candidates)
+    }
+
+    /**
+     * 批量保存当前已勾选的 AI 识别候选项，并清空草稿与识别状态。
+     */
+    fun applySelectedAiCandidates(onApplied: (Int) -> Unit = {}) {
+        val current = _aiRecognitionState.value as? AiRecognitionState.Success ?: return
+        val selectedCandidates = current.candidates.filter { it.id in current.selectedIds }
+        if (selectedCandidates.isEmpty()) return
+
+        val events = createEventsFromCandidates(selectedCandidates)
+        batchAddEvents(events)
+        _aiRecognitionState.value = AiRecognitionState.Idle
+        _addDraft.value = null
+        onApplied(events.size)
+    }
+
+    /**
      * 切换每日待办的完成状态
      */
     fun toggleEventCompleted(event: ScheduleEvent) {
@@ -265,4 +440,24 @@ sealed class TodayUiState {
         val upcomingMakeups: List<ScheduleEvent> = emptyList(),
         val upcomingTodos: List<ScheduleEvent> = emptyList()
     ) : TodayUiState()
+}
+
+data class AiAvailabilityState(
+    val isEnabled: Boolean = false,
+    val isConfigured: Boolean = false,
+    val isReady: Boolean = false,
+    val decryptionError: Boolean = false,
+    val privacyAcknowledged: Boolean = false,
+    val modelName: String = ""
+)
+
+sealed interface AiRecognitionState {
+    data object Idle : AiRecognitionState
+    data object Loading : AiRecognitionState
+    data class Success(
+        val candidates: List<AiScheduleCandidate>,
+        val selectedIds: Set<String>
+    ) : AiRecognitionState
+
+    data class Error(val message: String) : AiRecognitionState
 }

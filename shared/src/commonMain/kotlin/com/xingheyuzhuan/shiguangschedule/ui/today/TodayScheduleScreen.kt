@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -35,9 +36,11 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,6 +62,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -84,6 +88,7 @@ import com.xingheyuzhuan.shiguangschedule.data.api.exam.ExamMatchState
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.IcsExamParser
 import com.xingheyuzhuan.shiguangschedule.data.db.main.ScheduleEvent
 import com.xingheyuzhuan.shiguangschedule.data.model.ScheduleGridStyle
+import com.xingheyuzhuan.shiguangschedule.data.nlp.AiScheduleCandidate
 import com.xingheyuzhuan.shiguangschedule.data.nlp.SmartScheduleParser
 import com.xingheyuzhuan.shiguangschedule.tool.FileManagerCallbacks
 import com.xingheyuzhuan.shiguangschedule.tool.rememberFileManager
@@ -301,11 +306,13 @@ fun TodayScheduleScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val gridStyle by viewModel.gridStyle.collectAsState()
+    val aiAvailability by viewModel.aiAvailability.collectAsState()
+    val aiRecognitionState by viewModel.aiRecognitionState.collectAsState()
+    val addDraft by viewModel.addDraft.collectAsState()
     val isDark = LocalIsDarkTheme.current
     val scope = rememberCoroutineScope()
 
     var showAddSheet by remember { mutableStateOf(false) }
-    var addDraft by remember { mutableStateOf<DraftState?>(null) }
     var editingEvent by remember { mutableStateOf<ScheduleEvent?>(null) }
     var icsPreviewExams by remember { mutableStateOf<List<ExamImportItem>?>(null) }
 
@@ -349,7 +356,7 @@ fun TodayScheduleScreen(
                 actions = {
                     IconButton(
                         onClick = {
-                            if (addDraft == null) addDraft = DraftState(date = defaultDate)
+                            if (addDraft == null) viewModel.updateAddDraft(DraftState(date = defaultDate))
                             showAddSheet = true
                         }
                     ) {
@@ -389,19 +396,44 @@ fun TodayScheduleScreen(
         AddScheduleEventBottomSheet(
             defaultDate = defaultDate,
             draft = addDraft ?: DraftState(date = defaultDate),
-            onDraftChange = { addDraft = it },
-            onDismiss = { showAddSheet = false },
+            onDraftChange = { viewModel.updateAddDraft(it) },
+            onDismiss = {
+                viewModel.cancelAiRecognition()
+                showAddSheet = false
+            },
             onImportIcs = {
+                viewModel.cancelAiRecognition()
                 showAddSheet = false
                 fileManager.importFile(listOf("ics"))
             },
             onConfirm = { title, type, date, startTime, endTime, location, detail, teacher ->
                 viewModel.addEvent(title, type, date, startTime, endTime, location, detail, teacher)
-                addDraft = null
+                viewModel.clearAddDraft()
+                viewModel.clearAiRecognition()
                 showAddSheet = false
             },
             semesterStartDate = semesterStartDate,
-            currentWeek = currentWeek
+            currentWeek = currentWeek,
+            aiAvailability = aiAvailability,
+            aiRecognitionState = aiRecognitionState,
+            onRecognizeWithAi = { text -> viewModel.recognizeWithAi(text) },
+            onCancelAiRecognition = { viewModel.cancelAiRecognition() },
+            onClearAiRecognition = { viewModel.clearAiRecognition() },
+            onAcknowledgeAiPrivacy = { viewModel.acknowledgeAiPrivacy() },
+            onToggleAiCandidate = { id -> viewModel.toggleAiCandidateSelected(id) },
+            onToggleSelectAllAiCandidates = { viewModel.toggleSelectAllAiCandidates() },
+            onApplySelectedAiCandidates = {
+                viewModel.applySelectedAiCandidates { count ->
+                    ToastManager.show("已添加 $count 项日程")
+                    showAddSheet = false
+                }
+            },
+            onNavigateToAiSettings = { currentDraft ->
+                viewModel.updateAddDraft(currentDraft)
+                viewModel.clearAiRecognition()
+                showAddSheet = false
+                onNavigate(Destination.AiSettings)
+            }
         )
     }
 
@@ -409,19 +441,38 @@ fun TodayScheduleScreen(
         AddScheduleEventBottomSheet(
             defaultDate = defaultDate,
             initialEvent = event,
-            onDismiss = { editingEvent = null },
+            onDismiss = {
+                viewModel.cancelAiRecognition()
+                editingEvent = null
+            },
             onImportIcs = {},
             onConfirm = { _, _, _, _, _, _, _, _ -> },
             onUpdate = { updated ->
                 viewModel.updateEvent(updated)
+                viewModel.clearAiRecognition()
                 editingEvent = null
             },
             onDelete = { target ->
                 viewModel.deleteEvent(target)
+                viewModel.clearAiRecognition()
                 editingEvent = null
             },
             semesterStartDate = semesterStartDate,
-            currentWeek = currentWeek
+            currentWeek = currentWeek,
+            aiAvailability = aiAvailability,
+            aiRecognitionState = aiRecognitionState,
+            onRecognizeWithAi = { text -> viewModel.recognizeWithAi(text) },
+            onCancelAiRecognition = { viewModel.cancelAiRecognition() },
+            onClearAiRecognition = { viewModel.clearAiRecognition() },
+            onAcknowledgeAiPrivacy = { viewModel.acknowledgeAiPrivacy() },
+            onToggleAiCandidate = { id -> viewModel.toggleAiCandidateSelected(id) },
+            onToggleSelectAllAiCandidates = { viewModel.toggleSelectAllAiCandidates() },
+            onApplySelectedAiCandidates = {},
+            onNavigateToAiSettings = {
+                viewModel.clearAiRecognition()
+                editingEvent = null
+                onNavigate(Destination.AiSettings)
+            }
         )
     }
 
@@ -1205,7 +1256,17 @@ fun AddScheduleEventBottomSheet(
     onUpdate: (ScheduleEvent) -> Unit = {},
     onDelete: (ScheduleEvent) -> Unit = {},
     semesterStartDate: LocalDate? = null,
-    currentWeek: Int? = null
+    currentWeek: Int? = null,
+    aiAvailability: AiAvailabilityState = AiAvailabilityState(),
+    aiRecognitionState: AiRecognitionState = AiRecognitionState.Idle,
+    onRecognizeWithAi: (String) -> Unit = {},
+    onCancelAiRecognition: () -> Unit = {},
+    onClearAiRecognition: () -> Unit = {},
+    onAcknowledgeAiPrivacy: () -> Unit = {},
+    onToggleAiCandidate: (String) -> Unit = {},
+    onToggleSelectAllAiCandidates: () -> Unit = {},
+    onApplySelectedAiCandidates: () -> Unit = {},
+    onNavigateToAiSettings: (DraftState) -> Unit = {}
 ) {
     val isEditing = initialEvent != null
     val initialDate = remember(defaultDate, initialEvent) {
@@ -1227,6 +1288,7 @@ fun AddScheduleEventBottomSheet(
     }
     var showDatePicker by remember { mutableStateOf(false) }
     var timePickerTarget by remember { mutableStateOf<EventTimeField?>(null) }
+    var showAiPrivacyDialog by remember { mutableStateOf(false) }
     val smartSource = workingDraft.smartInput.ifBlank { workingDraft.title }
     val smartResult = remember(smartSource, semesterStartDate, currentWeek) {
         smartSource.takeIf { it.isNotBlank() }?.let {
@@ -1235,6 +1297,12 @@ fun AddScheduleEventBottomSheet(
                 semesterStartDate = semesterStartDate,
                 currentWeek = currentWeek
             )
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            onCancelAiRecognition()
         }
     }
 
@@ -1297,9 +1365,10 @@ fun AddScheduleEventBottomSheet(
                 if (!isEditing) {
                     TextButton(
                         onClick = {
+                            onClearAiRecognition()
                             updateDraft { DraftState(date = initialDate.toString()) }
                         },
-                        enabled = workingDraft.hasInput
+                        enabled = workingDraft.hasInput || aiRecognitionState !is AiRecognitionState.Idle
                     ) {
                         Text("清空重填")
                     }
@@ -1329,6 +1398,69 @@ fun AddScheduleEventBottomSheet(
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             )
+
+            AiInputActionRow(
+                aiAvailability = aiAvailability,
+                aiRecognitionState = aiRecognitionState,
+                hasInputText = smartSource.isNotBlank(),
+                onRecognizeClick = {
+                    if (!aiAvailability.privacyAcknowledged) {
+                        showAiPrivacyDialog = true
+                    } else {
+                        onRecognizeWithAi(smartSource)
+                    }
+                },
+                onCancelClick = onCancelAiRecognition,
+                onConfigureAiClick = { onNavigateToAiSettings(workingDraft) }
+            )
+
+            when (val aiState = aiRecognitionState) {
+                is AiRecognitionState.Error -> {
+                    AiRecognitionErrorCard(
+                        message = aiState.message,
+                        showConfigureAction = !aiAvailability.isReady,
+                        onRetry = {
+                            if (smartSource.isNotBlank()) {
+                                onRecognizeWithAi(smartSource)
+                            }
+                        },
+                        onConfigureAi = { onNavigateToAiSettings(workingDraft) },
+                        onDismiss = onClearAiRecognition
+                    )
+                }
+
+                is AiRecognitionState.Success -> {
+                    AiRecognitionResultSection(
+                        candidates = aiState.candidates,
+                        selectedIds = aiState.selectedIds,
+                        allowBatchSave = !isEditing,
+                        onToggleCandidate = onToggleAiCandidate,
+                        onToggleSelectAll = onToggleSelectAllAiCandidates,
+                        onFillToForm = { candidate ->
+                            updateDraft { current ->
+                                current.copy(
+                                    type = candidate.type,
+                                    title = candidate.title,
+                                    date = candidate.date.toString(),
+                                    isAllDay = candidate.isAllDay,
+                                    startTime = if (candidate.isAllDay) "" else candidate.startTime.orEmpty(),
+                                    endTime = if (candidate.isAllDay) "" else candidate.endTime.orEmpty(),
+                                    location = candidate.location.orEmpty(),
+                                    teacher = candidate.teacher.orEmpty(),
+                                    detail = candidate.detail.orEmpty(),
+                                    smartInput = ""
+                                )
+                            }
+                            onClearAiRecognition()
+                        },
+                        onApplySelected = onApplySelectedAiCandidates,
+                        onDismiss = onClearAiRecognition
+                    )
+                }
+
+                AiRecognitionState.Idle,
+                AiRecognitionState.Loading -> Unit
+            }
 
             smartResult?.takeIf { result ->
                 result.hasExplicitDate || result.startTime != null || result.location != null
@@ -1513,11 +1645,15 @@ fun AddScheduleEventBottomSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            if (workingDraft.type == "MAKEUP") {
+            if (workingDraft.type == "MAKEUP" || workingDraft.type == "EXAM" || workingDraft.teacher.isNotBlank()) {
                 OutlinedTextField(
                     value = workingDraft.teacher,
                     onValueChange = { value -> updateDraft { it.copy(teacher = value) } },
-                    label = { Text("任课教师（如：张老师）") },
+                    label = {
+                        Text(
+                            if (workingDraft.type == "EXAM") "任课 / 监考教师" else "任课教师（如：张老师）"
+                        )
+                    },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -1693,6 +1829,404 @@ fun AddScheduleEventBottomSheet(
             }
         ) {
             TimePicker(state = timePickerState)
+        }
+    }
+
+    if (showAiPrivacyDialog) {
+        AiPrivacyNoticeDialog(
+            onConfirm = {
+                showAiPrivacyDialog = false
+                onAcknowledgeAiPrivacy()
+                if (smartSource.isNotBlank()) {
+                    onRecognizeWithAi(smartSource)
+                }
+            },
+            onDismiss = { showAiPrivacyDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun AiInputActionRow(
+    aiAvailability: AiAvailabilityState,
+    aiRecognitionState: AiRecognitionState,
+    hasInputText: Boolean,
+    onRecognizeClick: () -> Unit,
+    onCancelClick: () -> Unit,
+    onConfigureAiClick: () -> Unit
+) {
+    val isLoading = aiRecognitionState is AiRecognitionState.Loading
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (aiAvailability.isReady) {
+            val hintText = when {
+                isLoading -> "正在调用 ${aiAvailability.modelName.ifBlank { "AI" }} 解析…"
+                !hasInputText -> "输入或粘贴多条通知，可一次拆出多条日程"
+                else -> "支持同时识别多条事项与跨周补课"
+            }
+            Text(
+                text = hintText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (isLoading) {
+                TextButton(
+                    onClick = onCancelClick,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text("取消")
+                }
+            }
+            FilledTonalButton(
+                onClick = onRecognizeClick,
+                enabled = hasInputText && !isLoading,
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier.height(40.dp)
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("识别中…")
+                } else {
+                    Text("✨ AI 识别", fontWeight = FontWeight.SemiBold)
+                }
+            }
+        } else {
+            val statusHint = when {
+                aiAvailability.decryptionError -> "AI 密钥解密失败，需前往设置重新保存"
+                !aiAvailability.isEnabled -> "未启用 AI，开启后可一次识别多条日程"
+                else -> "AI 尚未配置密钥或接口，配置后即可使用"
+            }
+            Text(
+                text = statusHint,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedButton(
+                onClick = onConfigureAiClick,
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier.height(40.dp)
+            ) {
+                Text("去配置 AI", fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiPrivacyNoticeDialog(
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "AI 日程识别数据说明",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Text(
+                text = "点击确认后，仅会把当前输入的待识别文本、今天日期、学期周次基准以及南邮标准节次作息发送给您配置的 AI 服务，绝不会上传课表、成绩、学号或已存日程。",
+                style = MaterialTheme.typography.bodyMedium
+            )
+        },
+        confirmButton = {
+            Button(onClick = onConfirm) {
+                Text("同意并继续")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(Res.string.action_cancel))
+            }
+        }
+    )
+}
+
+@Composable
+private fun AiRecognitionErrorCard(
+    message: String,
+    showConfigureAction: Boolean,
+    onRetry: () -> Unit,
+    onConfigureAi: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+        ),
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "AI 识别未成功",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text("关闭", color = MaterialTheme.colorScheme.onErrorContainer)
+                }
+                if (showConfigureAction) {
+                    TextButton(onClick = onConfigureAi) {
+                        Text("去配置 AI", color = MaterialTheme.colorScheme.onErrorContainer)
+                    }
+                } else {
+                    TextButton(onClick = onRetry) {
+                        Text("重试", color = MaterialTheme.colorScheme.onErrorContainer)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiRecognitionResultSection(
+    candidates: List<AiScheduleCandidate>,
+    selectedIds: Set<String>,
+    allowBatchSave: Boolean,
+    onToggleCandidate: (String) -> Unit,
+    onToggleSelectAll: () -> Unit,
+    onFillToForm: (AiScheduleCandidate) -> Unit,
+    onApplySelected: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val selectedCount = candidates.count { it.id in selectedIds }
+    val allSelected = candidates.isNotEmpty() && selectedCount == candidates.size
+
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "✨ AI 识别到 ${candidates.size} 条日程",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (allowBatchSave) {
+                        Text(
+                            text = "已勾选 $selectedCount / ${candidates.size} 条，可直接批量填入或单条回填微调",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Text(
+                            text = "点击“填入表单”可回填到当前编辑表单",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (allowBatchSave && candidates.size > 1) {
+                    TextButton(onClick = onToggleSelectAll) {
+                        Text(if (allSelected) "取消全选" else "全选")
+                    }
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(Res.drawable.close_24px),
+                        contentDescription = "关闭 AI 识别结果",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            candidates.forEach { candidate ->
+                AiCandidateItemCard(
+                    candidate = candidate,
+                    selected = candidate.id in selectedIds,
+                    showCheckbox = allowBatchSave,
+                    onToggle = { onToggleCandidate(candidate.id) },
+                    onFillToForm = { onFillToForm(candidate) }
+                )
+            }
+
+            if (allowBatchSave) {
+                Button(
+                    onClick = onApplySelected,
+                    enabled = selectedCount > 0,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Text(
+                        text = "填入选中项（$selectedCount 条）",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiCandidateItemCard(
+    candidate: AiScheduleCandidate,
+    selected: Boolean,
+    showCheckbox: Boolean,
+    onToggle: () -> Unit,
+    onFillToForm: () -> Unit
+) {
+    val typeLabel = when (candidate.type) {
+        "EXAM" -> "考试"
+        "MAKEUP" -> "补课"
+        else -> "日程"
+    }
+    val accentColor = eventAccentColor(candidate.type)
+    val timeLabel = when {
+        candidate.isAllDay || candidate.startTime.isNullOrBlank() -> "全天"
+        candidate.endTime.isNullOrBlank() -> candidate.startTime
+        else -> "${candidate.startTime} - ${candidate.endTime}"
+    }
+    val dateTimeText = "${candidate.date} · $timeLabel"
+    val containerColor = if (showCheckbox && selected) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+
+    OutlinedCard(
+        onClick = { if (showCheckbox) onToggle() else onFillToForm() },
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.outlinedCardColors(containerColor = containerColor),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = if (showCheckbox) 6.dp else 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (showCheckbox) {
+                Checkbox(
+                    checked = selected,
+                    onCheckedChange = { onToggle() }
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CountdownChip(text = typeLabel, accent = accentColor)
+                    candidate.weekLabel?.takeIf { it.isNotBlank() }?.let { weekBadge ->
+                        CountdownChip(
+                            text = weekBadge,
+                            accent = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                }
+                Text(
+                    text = candidate.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = dateTimeText,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                candidate.location?.takeIf { it.isNotBlank() }?.let { location ->
+                    Text(
+                        text = "地点：$location",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                candidate.teacher?.takeIf { it.isNotBlank() }?.let { teacher ->
+                    Text(
+                        text = "教师：$teacher",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                candidate.detail?.takeIf { it.isNotBlank() }?.let { detail ->
+                    Text(
+                        text = "备注：$detail",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            OutlinedButton(
+                onClick = onFillToForm,
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier.height(36.dp)
+            ) {
+                Text(
+                    text = "填入表单",
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
         }
     }
 }
