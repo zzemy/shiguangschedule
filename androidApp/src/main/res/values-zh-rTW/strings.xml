@@ -1,6 +1,6 @@
 <resources>
     <!-- 應用基礎資訊 -->
-    <string name="app_name">拾光課程表</string>
+    <string name="app_name">郵課</string>
 
     <string name="action_confirm">確定</string>
     <string name="action_cancel">取消</string>
@@ -81,7 +81,7 @@
     <string name="widget_next_class_empty_title">今天沒有課了</string>
     <string name="widget_next_class_empty_hint">點擊開啟應用程式檢視課表與考試</string>
     <string name="widget_next_class_fallback_title">今天沒有課了</string>
-    <string name="widget_next_class_fallback_hint">點擊開啟拾光課程表重新整理</string>
+    <string name="widget_next_class_fallback_hint">點擊開啟郵課重新整理</string>
     <string name="widget_next_class_unknown_location">地點待定</string>
     <string name="widget_next_class_unknown_exam_location">考場待定</string>
     <string name="widget_next_class_loading">正在載入下節課...</string>

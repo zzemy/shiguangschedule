@@ -1,6 +1,6 @@
 <resources>
     <!-- 应用基础信息 -->
-    <string name="app_name">拾光南邮</string>
+    <string name="app_name">邮课</string>
 
     <!-- 通用按钮和提示信息 -->
     <string name="action_confirm">确定</string>
@@ -381,7 +381,7 @@
     <string name="a11y_navigate">跳转</string>
     <string name="a11y_acknowledgment">鸣谢</string>
     <string name="label_special_thanks">特别鸣谢</string>
-    <string name="text_acknowledgment_body">衷心感谢为本应用软件和教务适配代码仓库的开发和维护做出贡献的每一位开发者。您的奉献是应用持续更新和完善的动力！</string>
+    <string name="text_acknowledgment_body">邮课基于开源项目「拾光课程表」（Apache-2.0 协议，原版权归 XingHeYuZhuan 所有）二次开发。衷心感谢为原项目与教务适配仓库做出贡献的每一位开发者！</string>
     <string name="item_github_repo">本项目GitHub仓库</string>
     <string name="item_open_source_licenses">查看开源许可证</string>
     <string name="title_open_source_licenses">开源许可证</string>

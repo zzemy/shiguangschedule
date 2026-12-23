@@ -1,6 +1,6 @@
 <resources>
     <!-- Basic App Information -->
-    <string name="app_name">Shiguang Schedule</string>
+    <string name="app_name">YouKe</string>
 
     <!-- Common Buttons and Messages -->
     <string name="action_confirm">Confirm</string>
@@ -335,7 +335,7 @@
     <string name="a11y_navigate">Navigate</string>
     <string name="a11y_acknowledgment">Acknowledgment</string>
     <string name="label_special_thanks">Special thanks</string>
-    <string name="text_acknowledgment_body">Heartfelt thanks to every developer who contributed to this app and the academic system adapter repository. Your dedication drives continuous improvement!</string>
+    <string name="text_acknowledgment_body">YouKe is derived from Shiguang Schedule (Apache-2.0, Copyright (C) 2025 XingHeYuZhuan). Heartfelt thanks to every developer who contributed to the upstream project and adapter repositories!</string>
     <string name="item_github_repo">Project GitHub repository</string>
     <string name="item_open_source_licenses">View open source licenses</string>
     <string name="title_open_source_licenses">Open source licenses</string>

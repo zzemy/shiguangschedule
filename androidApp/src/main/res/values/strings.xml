@@ -1,6 +1,6 @@
 <resources>
     <!-- 应用基础信息 -->
-    <string name="app_name">拾光南邮</string>
+    <string name="app_name">邮课</string>
 
     <!-- 小组件和通知 -->
     <string name="action_confirm">确定</string>
@@ -88,7 +88,7 @@
     <string name="widget_next_class_empty_title">今天没有课了</string>
     <string name="widget_next_class_empty_hint">点击打开应用查看课表与考试</string>
     <string name="widget_next_class_fallback_title">今天没有课了</string>
-    <string name="widget_next_class_fallback_hint">点击打开拾光南邮刷新数据</string>
+    <string name="widget_next_class_fallback_hint">点击打开邮课刷新数据</string>
     <string name="widget_next_class_unknown_location">地点待定</string>
     <string name="widget_next_class_unknown_exam_location">考场待定</string>
     <string name="widget_next_class_loading">正在加载下节课...</string>

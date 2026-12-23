@@ -1,13 +1,13 @@
 <div align="center">
 
-# 拾光南邮 (Shiguang Schedule · NJUPT Edition)
+# 邮课 (YouKe)
 
 ![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20Compose%20Multiplatform-blue)
-![License](https://img.shields.io/badge/License-GPL--3.0-green)
+![License](https://img.shields.io/badge/License-Apache--2.0-blue)
 ![NJUPT](https://img.shields.io/badge/NJUPT-南京邮电大学定制-orange)
 
-面向**南京邮电大学（NJUPT）**的跨平台开源课程表应用。  
-基于 [拾光课程表](https://github.com/ShiGuangSchedule/shiguangschedule) 进行本校深度定制，集成南邮正方教务系统、全校班级考务同步、智能日程添加、桌面小组件联动及校园视觉。
+面向**南京邮电大学（NJUPT）**学生的跨平台开源课表 / 教务 / 日程应用。  
+基于 [拾光课程表](https://github.com/ShiGuangSchedule/shiguangschedule)（Apache-2.0，Copyright (C) 2025 XingHeYuZhuan）二次开发，集成南邮正方教务系统、全校班级考务同步、智能日程添加、桌面小组件联动及校园视觉。
 
 </div>
 
@@ -43,8 +43,8 @@
 ### 6. 📱 桌面小组件联动
 - 桌面小组件支持实时同步展示今日课程、待办事项、补课安排及近期考试倒计时。
 
-### 7. 🎨 南邮专属视觉
-- 桌面图标采用南邮蓝底色并融入校徽元素，桌面应用名称为“**拾光南邮**”。
+### 7. 🎨 专属品牌视觉
+- 桌面图标采用沉稳青绿底色搭配奶油色邮戳印章与课表方格设计，应用名称为“**邮课**”（英文 **YouKe**）。
 
 ---
 
@@ -68,6 +68,6 @@
 
 ## 📄 开源与致谢
 
-- 本项目基于 [ShiGuangSchedule/shiguangschedule](https://github.com/ShiGuangSchedule/shiguangschedule) 遵循 GPL-3.0 协议进行二次开发；
+- 本项目基于 [ShiGuangSchedule/shiguangschedule](https://github.com/ShiGuangSchedule/shiguangschedule)（拾光课程表）遵循 **Apache-2.0** 协议进行二次开发，原版权归 **XingHeYuZhuan**（Copyright (C) 2025 XingHeYuZhuan）所有；
 - 考务数据同步算法借鉴了 [NJUPT-CS-StuDev/studev](https://github.com/NJUPT-CS-StuDev/studev) 的开源实现；
 - 感谢原项目团队及南邮开源社区的贡献。

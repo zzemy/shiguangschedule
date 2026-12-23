@@ -1,6 +1,6 @@
 <resources>
     <!-- Basic App Information -->
-    <string name="app_name">Shiguang Schedule</string>
+    <string name="app_name">YouKe</string>
 
     <string name="action_confirm">Confirm</string>
     <string name="action_cancel">Cancel</string>
@@ -80,7 +80,7 @@
     <string name="widget_next_class_empty_title">No more classes today</string>
     <string name="widget_next_class_empty_hint">Tap to open schedule &amp; exams</string>
     <string name="widget_next_class_fallback_title">No more classes today</string>
-    <string name="widget_next_class_fallback_hint">Tap to open app and refresh</string>
+    <string name="widget_next_class_fallback_hint">Tap to open YouKe and refresh</string>
     <string name="widget_next_class_unknown_location">Location TBD</string>
     <string name="widget_next_class_unknown_exam_location">Room TBD</string>
     <string name="widget_next_class_loading">Loading next class...</string>
