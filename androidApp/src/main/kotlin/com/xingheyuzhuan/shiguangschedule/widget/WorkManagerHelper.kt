@@ -4,6 +4,8 @@ package com.xingheyuzhuan.shiguangschedule.widget
 import android.content.Context
 import android.util.Log
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import java.util.concurrent.TimeUnit
@@ -15,6 +17,8 @@ object WorkManagerHelper {
 
     private const val UI_UPDATE_WORK_NAME = "WidgetUiUpdateWorker_Periodic"
     private const val FULL_DATA_SYNC_WORK_NAME = "FullDataSyncWorker_Periodic"
+    private const val ONE_TIME_UI_UPDATE_WORK_NAME = "WidgetUiUpdateWorker_OneTime"
+    private const val ONE_TIME_FULL_DATA_SYNC_WORK_NAME = "FullDataSyncWorker_OneTime"
 
     fun schedulePeriodicWork(context: Context) {
         Log.d("WidgetWorkManager", "正在调度小组件定期任务...")
@@ -32,6 +36,28 @@ object WorkManagerHelper {
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
             FULL_DATA_SYNC_WORK_NAME,
             ExistingPeriodicWorkPolicy.UPDATE,
+            fullDataSyncWorkRequest
+        )
+    }
+
+    /**
+     * 立即入队一次性的小组件 UI 刷新与全量数据同步任务，使用 REPLACE 避免重复触发风暴。
+     */
+    fun enqueueWidgetRefreshNow(context: Context) {
+        Log.d("WidgetWorkManager", "正在入队一次性小组件刷新与数据同步任务...")
+        val workManager = WorkManager.getInstance(context)
+
+        val uiUpdateWorkRequest = OneTimeWorkRequestBuilder<WidgetUiUpdateWorker>().build()
+        workManager.enqueueUniqueWork(
+            ONE_TIME_UI_UPDATE_WORK_NAME,
+            ExistingWorkPolicy.REPLACE,
+            uiUpdateWorkRequest
+        )
+
+        val fullDataSyncWorkRequest = OneTimeWorkRequestBuilder<FullDataSyncWorker>().build()
+        workManager.enqueueUniqueWork(
+            ONE_TIME_FULL_DATA_SYNC_WORK_NAME,
+            ExistingWorkPolicy.REPLACE,
             fullDataSyncWorkRequest
         )
     }

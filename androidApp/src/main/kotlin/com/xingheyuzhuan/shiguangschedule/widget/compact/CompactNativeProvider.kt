@@ -3,6 +3,7 @@ package com.xingheyuzhuan.shiguangschedule.widget.compact
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
+import com.xingheyuzhuan.shiguangschedule.widget.WidgetMidnightScheduler
 import com.xingheyuzhuan.shiguangschedule.widget.WorkManagerHelper
 import com.xingheyuzhuan.shiguangschedule.widget.updateAllWidgets
 import kotlinx.coroutines.MainScope
@@ -23,8 +24,9 @@ class CompactNativeProvider : AppWidgetProvider() {
 
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
-        // 启动定时任务（15分钟 UI 刷新 + 24小时数据同步）
+        // 启动定时任务（15分钟 UI 刷新 + 24小时数据同步）与午夜刷新闹钟
         WorkManagerHelper.schedulePeriodicWork(context)
+        WidgetMidnightScheduler.scheduleNextMidnightRefresh(context)
     }
 
     override fun onDisabled(context: Context) {

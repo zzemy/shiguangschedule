@@ -23,6 +23,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -37,7 +39,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,6 +81,7 @@ import shiguangschedule.shared.generated.resources.Res
 import shiguangschedule.shared.generated.resources.arrow_drop_down_24px
 import shiguangschedule.shared.generated.resources.award_star_24px
 import shiguangschedule.shared.generated.resources.calendar_today_24px
+import shiguangschedule.shared.generated.resources.check_circle_24px
 import shiguangschedule.shared.generated.resources.chevron_right_24px
 import shiguangschedule.shared.generated.resources.class_24px
 import shiguangschedule.shared.generated.resources.location_on_24px
@@ -480,12 +486,12 @@ internal fun ScheduleLoginGuideCard() {
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
-                text = "登录后查看本学期教务课表",
+                text = "登录后查看教务课表",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "请在上方输入学号和密码登录教务系统，登录后将自动同步本学期个人课表并以周视图展示。",
+                text = "请在上方输入学号和密码登录教务系统，登录后将自动同步个人课表并支持切换学期查看。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -494,11 +500,14 @@ internal fun ScheduleLoginGuideCard() {
 }
 
 /**
- * 教务课表顶部概览卡片：展示专业、班级、本学期门数、刷新与「导入到本地课表」入口。
+ * 教务课表顶部概览卡片：展示学期选择、专业、班级、课程门数、刷新与「导入到本地课表」入口。
  */
 @Composable
 internal fun ScheduleOverviewCard(
     schedule: JwglxtSchedule?,
+    selectedSemester: Pair<String, String>,
+    availableSemesters: List<Pair<String, String>>,
+    isCurrentSemester: Boolean,
     loading: Boolean,
     fetchedAt: Long?,
     updatedAtText: String?,
@@ -506,15 +515,15 @@ internal fun ScheduleOverviewCard(
     importing: Boolean = false,
     imported: Boolean = false,
     importMessage: String? = null,
+    onSelectSemester: (String, String) -> Unit,
     onRefresh: () -> Unit,
     onImportClick: () -> Unit
 ) {
-    val semesterLabel = remember(schedule?.xnm, schedule?.xqm) {
-        if (schedule != null && (schedule.xnm.isNotBlank() || schedule.xqm.isNotBlank())) {
-            JwglxtClient.formatSemesterLabel(schedule.xnm, schedule.xqm)
-        } else {
-            null
-        }
+    var semesterMenuExpanded by remember { mutableStateOf(false) }
+    val activeXnm = schedule?.xnm?.takeIf { it.isNotBlank() } ?: selectedSemester.first
+    val activeXqm = schedule?.xqm?.takeIf { it.isNotBlank() } ?: selectedSemester.second
+    val semesterLabel = remember(activeXnm, activeXqm) {
+        JwglxtClient.formatSemesterLabel(activeXnm, activeXqm)
     }
     val statusText = when {
         loading -> "正在刷新…"
@@ -545,23 +554,92 @@ internal fun ScheduleOverviewCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "本学期课表",
+                            text = "教务课表",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
-                        if (!semesterLabel.isNullOrBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f))
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = semesterLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
+                        if (semesterLabel.isNotBlank()) {
+                            Box {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(
+                                            MaterialTheme.colorScheme.primaryContainer.copy(
+                                                alpha = if (loading) 0.45f else 0.7f
+                                            )
+                                        )
+                                        .clickable(enabled = !loading) {
+                                            semesterMenuExpanded = true
+                                        }
+                                        .padding(start = 8.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = semesterLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (loading) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.6f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Icon(
+                                        painter = painterResource(Res.drawable.arrow_drop_down_24px),
+                                        contentDescription = "选择学期",
+                                        modifier = Modifier.size(16.dp),
+                                        tint = if (loading) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.6f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        }
+                                    )
+                                }
+
+                                DropdownMenu(
+                                    expanded = semesterMenuExpanded && !loading,
+                                    onDismissRequest = { semesterMenuExpanded = false }
+                                ) {
+                                    availableSemesters.forEach { (xnm, xqm) ->
+                                        val itemLabel = JwglxtClient.formatSemesterLabel(xnm, xqm)
+                                        val isSelected = xnm == selectedSemester.first &&
+                                            xqm == selectedSemester.second
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = itemLabel,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                                    color = if (isSelected) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurface
+                                                    }
+                                                )
+                                            },
+                                            trailingIcon = if (isSelected) {
+                                                {
+                                                    Icon(
+                                                        painter = painterResource(Res.drawable.check_circle_24px),
+                                                        contentDescription = "当前学期",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
+                                            onClick = {
+                                                semesterMenuExpanded = false
+                                                if (!isSelected) {
+                                                    onSelectSemester(xnm, xqm)
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -633,8 +711,8 @@ internal fun ScheduleOverviewCard(
                         )
                         Text(
                             text = buildString {
-                                append("本学期 ${schedule.courseCount} 门课程")
-                                if (todayCourseCount != null) {
+                                append("${schedule.courseCount} 门课程")
+                                if (isCurrentSemester && todayCourseCount != null) {
                                     append(" · 今天 $todayCourseCount 节课")
                                 }
                             },
@@ -693,9 +771,11 @@ internal fun ScheduleOverviewCard(
 @Composable
 internal fun ScheduleImportConfirmDialog(
     summary: ScheduleImportSummary,
+    semesterLabel: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val targetLabel = semesterLabel.takeIf { it.isNotBlank() } ?: "所选学期"
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -707,7 +787,7 @@ internal fun ScheduleImportConfirmDialog(
         },
         text = {
             Text(
-                text = "将把本学期 ${summary.courseCount} 门课程（共 ${summary.slotCount} 个时段）导入本地课表；已存在的课程会跳过，时间/教室变化的会更新。",
+                text = "将把${targetLabel}的 ${summary.courseCount} 门课程（共 ${summary.slotCount} 个时段）导入本地课表；已存在的课程会跳过，时间/教室变化的会更新。",
                 style = MaterialTheme.typography.bodyMedium
             )
         },

@@ -3,6 +3,7 @@ package com.xingheyuzhuan.shiguangschedule.widget.tiny
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
+import com.xingheyuzhuan.shiguangschedule.widget.WidgetMidnightScheduler
 import com.xingheyuzhuan.shiguangschedule.widget.WorkManagerHelper
 import com.xingheyuzhuan.shiguangschedule.widget.updateAllWidgets
 import kotlinx.coroutines.MainScope
@@ -20,6 +21,7 @@ class TinyNativeProvider : AppWidgetProvider() {
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
         WorkManagerHelper.schedulePeriodicWork(context)
+        WidgetMidnightScheduler.scheduleNextMidnightRefresh(context)
     }
 
     override fun onDisabled(context: Context) {

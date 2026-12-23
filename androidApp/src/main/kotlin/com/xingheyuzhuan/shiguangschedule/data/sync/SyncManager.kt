@@ -10,6 +10,8 @@ import androidx.work.WorkManager
 import com.xingheyuzhuan.shiguangschedule.data.repository.StyleSettingsRepository
 import com.xingheyuzhuan.shiguangschedule.service.CourseNotificationWorker
 import com.xingheyuzhuan.shiguangschedule.service.DndSchedulerWorker
+import com.xingheyuzhuan.shiguangschedule.widget.WidgetMidnightScheduler
+import com.xingheyuzhuan.shiguangschedule.widget.WorkManagerHelper
 import com.xingheyuzhuan.shiguangschedule.widget.updateAllWidgets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -81,8 +83,10 @@ internal fun enqueueCourseNotificationWorker(context: Context) {
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
-        Log.d("BootReceiver", "收到开机广播，重新调度课程提醒与自动模式闹钟。")
+        Log.d("BootReceiver", "收到开机广播，重新调度课程提醒、自动模式闹钟与小组件刷新。")
         enqueueCourseNotificationWorker(context)
         DndSchedulerWorker.enqueueWork(context)
+        WidgetMidnightScheduler.scheduleNextMidnightRefresh(context)
+        WorkManagerHelper.enqueueWidgetRefreshNow(context)
     }
 }

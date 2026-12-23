@@ -83,6 +83,7 @@ import com.xingheyuzhuan.shiguangschedule.data.api.exam.GradeItem
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.GradeSemesterResult
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClassroom
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClassroomQuery
+import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClient
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtScheduleEntry
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.isClassroomFavorite
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.semesterSortPair
@@ -210,10 +211,16 @@ fun ExamCenterScreen(
     }
     val todayIsoWeekday = nowDateTime.date.dayOfWeek.isoDayNumber
     val nowMinutes = nowDateTime.hour * 60 + nowDateTime.minute
-    val isViewingCurrentWeek = currentTeachingWeek != null && effectiveSelectedWeek == currentTeachingWeek
-    val todayCourseCount = remember(state.schedule, currentTeachingWeek, todayIsoWeekday) {
+    val currentSemester = remember(nowDateTime.date) {
+        JwglxtClient.calculateSemesterParams(nowDateTime.date.year, nowDateTime.date.month.number)
+    }
+    val isSelectedCurrentSemester = state.selectedScheduleSemester == currentSemester
+    val isViewingCurrentWeek = isSelectedCurrentSemester &&
+        currentTeachingWeek != null &&
+        effectiveSelectedWeek == currentTeachingWeek
+    val todayCourseCount = remember(state.schedule, currentTeachingWeek, todayIsoWeekday, isSelectedCurrentSemester) {
         val schedule = state.schedule ?: return@remember null
-        if (currentTeachingWeek == null) {
+        if (!isSelectedCurrentSemester || currentTeachingWeek == null) {
             null
         } else {
             countTodayWeekCourses(schedule.entries, currentTeachingWeek, todayIsoWeekday)
@@ -892,6 +899,9 @@ fun ExamCenterScreen(
                         item(key = "schedule_overview") {
                             ScheduleOverviewCard(
                                 schedule = state.schedule,
+                                selectedSemester = state.selectedScheduleSemester,
+                                availableSemesters = state.availableScheduleSemesters,
+                                isCurrentSemester = isSelectedCurrentSemester,
                                 loading = state.scheduleLoading,
                                 fetchedAt = state.scheduleFetchedAt,
                                 updatedAtText = state.scheduleFetchedAt?.let(::formatExamCheckedTime),
@@ -899,6 +909,16 @@ fun ExamCenterScreen(
                                 importing = state.scheduleImporting,
                                 imported = state.scheduleImported,
                                 importMessage = state.scheduleImportMessage,
+                                onSelectSemester = { xnm, xqm ->
+                                    val target = xnm to xqm
+                                    scheduleWeekInitialized = true
+                                    selectedScheduleWeek = if (target == currentSemester) {
+                                        currentTeachingWeek ?: 1
+                                    } else {
+                                        1
+                                    }
+                                    viewModel.setScheduleSemester(xnm, xqm)
+                                },
                                 onRefresh = { viewModel.loadSchedule(force = true) },
                                 onImportClick = { showScheduleImportConfirm = true }
                             )
@@ -906,6 +926,10 @@ fun ExamCenterScreen(
 
                         if (state.scheduleLoading && state.schedule == null) {
                             item(key = "schedule_loading") {
+                                val loadingSemesterLabel = JwglxtClient.formatSemesterLabel(
+                                    state.selectedScheduleSemester.first,
+                                    state.selectedScheduleSemester.second
+                                )
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -921,7 +945,11 @@ fun ExamCenterScreen(
                                             strokeWidth = 3.dp
                                         )
                                         Text(
-                                            text = "正在获取本学期课表…",
+                                            text = if (loadingSemesterLabel.isNotBlank()) {
+                                                "正在获取 $loadingSemesterLabel 课表…"
+                                            } else {
+                                                "正在获取个人课表…"
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.outline
                                         )
@@ -958,7 +986,7 @@ fun ExamCenterScreen(
                                 ScheduleWeekSwitcherCard(
                                     selectedWeek = effectiveSelectedWeek,
                                     totalWeeks = totalScheduleWeeks,
-                                    currentTeachingWeek = currentTeachingWeek,
+                                    currentTeachingWeek = currentTeachingWeek.takeIf { isSelectedCurrentSemester },
                                     onSelectWeek = { week ->
                                         scheduleWeekInitialized = true
                                         selectedScheduleWeek = week.coerceIn(1, totalScheduleWeeks)
@@ -1147,8 +1175,18 @@ fun ExamCenterScreen(
         val targetSchedule = state.schedule
         if (targetSchedule != null && targetSchedule.entries.isNotEmpty()) {
             val summary = remember(targetSchedule) { summarizeScheduleForImport(targetSchedule) }
+            val targetSemesterLabel = remember(
+                targetSchedule.xnm,
+                targetSchedule.xqm,
+                state.selectedScheduleSemester
+            ) {
+                val xnm = targetSchedule.xnm.ifBlank { state.selectedScheduleSemester.first }
+                val xqm = targetSchedule.xqm.ifBlank { state.selectedScheduleSemester.second }
+                JwglxtClient.formatSemesterLabel(xnm, xqm)
+            }
             ScheduleImportConfirmDialog(
                 summary = summary,
+                semesterLabel = targetSemesterLabel,
                 onConfirm = {
                     showScheduleImportConfirm = false
                     viewModel.importScheduleToLocal()
@@ -1163,7 +1201,7 @@ fun ExamCenterScreen(
     if (showScheduleWeekPicker) {
         WeekSelectorBottomSheet(
             totalWeeks = totalScheduleWeeks,
-            currentWeek = currentTeachingWeek,
+            currentWeek = currentTeachingWeek.takeIf { isSelectedCurrentSemester },
             selectedWeek = effectiveSelectedWeek,
             onWeekSelected = { week ->
                 scheduleWeekInitialized = true

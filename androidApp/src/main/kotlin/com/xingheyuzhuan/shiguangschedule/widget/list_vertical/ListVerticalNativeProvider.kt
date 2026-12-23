@@ -3,6 +3,7 @@ package com.xingheyuzhuan.shiguangschedule.widget.list_vertical
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
+import com.xingheyuzhuan.shiguangschedule.widget.WidgetMidnightScheduler
 import com.xingheyuzhuan.shiguangschedule.widget.WorkManagerHelper
 import com.xingheyuzhuan.shiguangschedule.widget.updateAllWidgets
 import kotlinx.coroutines.MainScope
@@ -29,8 +30,9 @@ class ListVerticalNativeProvider : AppWidgetProvider() {
      */
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
-        // 确保后台任务正在运行
+        // 确保后台任务与午夜刷新闹钟正在运行
         WorkManagerHelper.schedulePeriodicWork(context)
+        WidgetMidnightScheduler.scheduleNextMidnightRefresh(context)
     }
 
     /**

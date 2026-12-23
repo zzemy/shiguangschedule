@@ -56,7 +56,7 @@ class WidgetDataSynchronizer(
     private val scheduleEventRepository: ScheduleEventRepository
 ) {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private val widgetSyncDays = 7 // 每次同步未来 7 天的数据
+    private val widgetSyncDays = 14 // 每次同步未来 14 天的数据
     private val isStarted = MutableStateFlow(false)
 
     // 内部通道：用于向各平台分发“数据同步完成”的通知信号

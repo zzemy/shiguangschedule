@@ -87,6 +87,7 @@ class ExamCenterViewModel(
         private const val EXAM_SOURCE_JWGLXT = "教务系统"
         private const val EXAM_CHECK_INTERVAL_MILLIS = 6L * 60L * 60L * 1000L
         private const val SCHEDULE_CACHE_TTL_MILLIS = 30L * 60L * 1000L
+        const val SCHEDULE_SEMESTER_COUNT = 8
     }
 
     /** 上次使用的南邮考试同步班级代码；未保存过时展示通用示例。 */
@@ -135,6 +136,7 @@ class ExamCenterViewModel(
     private var scheduleJob: Job? = null
     private var classroomJob: Job? = null
     private var loadedClassroomCampusId: String? = null
+    private val scheduleCacheBySemester = mutableMapOf<Pair<String, String>, Pair<JwglxtSchedule, Long>>()
 
     // 启动初始化时从持久化存储恢复教务会话与待展示变更，使重启 App 后保持登录态
     private val initialRestoreJob: Job = viewModelScope.launch {
@@ -290,6 +292,8 @@ class ExamCenterViewModel(
             scheduleImporting = false,
             scheduleImported = false,
             scheduleImportMessage = null,
+            selectedScheduleSemester = defaultCurrentScheduleSemester(),
+            availableScheduleSemesters = defaultAvailableScheduleSemesters(),
             classrooms = emptyList(),
             allCampusClassrooms = emptyList(),
             classroomsLoading = false,
@@ -304,6 +308,7 @@ class ExamCenterViewModel(
             needsWebVpnLoginPrompt = false
         )
         loadedClassroomCampusId = null
+        scheduleCacheBySemester.clear()
         syncJob = viewModelScope.launch {
             jwglxtClient.logout()
             jwglxtGradeRepository.clear()
@@ -702,9 +707,32 @@ class ExamCenterViewModel(
     }
 
     /**
-     * 加载教务系统本学期个人课表。
+     * 切换教务课表查看的学期，清空旧课表状态并重新按该学期拉取。
+     */
+    fun setScheduleSemester(xnm: String, xqm: String) {
+        val normalizedXnm = xnm.trim()
+        val normalizedXqm = xqm.trim()
+        if (normalizedXnm.isEmpty() || normalizedXqm.isEmpty()) return
+
+        val targetSemester = normalizedXnm to normalizedXqm
+        scheduleJob?.cancel()
+        scheduleCacheBySemester.remove(targetSemester)
+        _syncState.value = _syncState.value.copy(
+            selectedScheduleSemester = targetSemester,
+            schedule = null,
+            scheduleLoading = true,
+            scheduleError = null,
+            scheduleFetchedAt = null,
+            scheduleImported = false,
+            scheduleImportMessage = null
+        )
+        loadSchedule(force = true)
+    }
+
+    /**
+     * 加载教务系统所选学期的个人课表。
      *
-     * 仅在已登录状态下执行；默认 30 分钟内已拉取过则直接复用内存结果，
+     * 仅在已登录状态下执行；默认 30 分钟内已拉取过且学期一致则直接复用内存结果，
      * 传入 `force = true` 时强制向教务系统重新拉取最新课表。
      */
     fun loadSchedule(force: Boolean = false, silentErrors: Boolean = false) {
@@ -717,14 +745,30 @@ class ExamCenterViewModel(
             initialRestoreJob.join()
             if (!hasAnyJwglxtSession()) return@launch
 
-            val existing = _syncState.value.schedule
-            val lastFetchedAt = _syncState.value.scheduleFetchedAt
+            val targetSemester = _syncState.value.selectedScheduleSemester
+            val (xnm, xqm) = targetSemester
+            val currentState = _syncState.value
+            val currentSchedule = currentState.schedule
+            val currentMatches = currentSchedule != null &&
+                currentSchedule.xnm == xnm &&
+                currentSchedule.xqm == xqm
+            val cachedEntry = if (currentMatches) {
+                currentSchedule to currentState.scheduleFetchedAt
+            } else {
+                scheduleCacheBySemester[targetSemester]?.let { it.first to it.second }
+            }
             val nowMillis = Clock.System.now().toEpochMilliseconds()
             if (!force &&
-                existing != null &&
-                lastFetchedAt != null &&
-                nowMillis - lastFetchedAt <= SCHEDULE_CACHE_TTL_MILLIS
+                cachedEntry != null &&
+                cachedEntry.second != null &&
+                nowMillis - cachedEntry.second!! <= SCHEDULE_CACHE_TTL_MILLIS
             ) {
+                _syncState.value = currentState.copy(
+                    schedule = cachedEntry.first,
+                    scheduleLoading = false,
+                    scheduleError = null,
+                    scheduleFetchedAt = cachedEntry.second
+                )
                 return@launch
             }
 
@@ -736,19 +780,30 @@ class ExamCenterViewModel(
             }
 
             try {
-                val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
-                val (xnm, xqm) = JwglxtClient.calculateSemesterParams(today.year, today.month.number)
                 val fetched = executeWithWebVpnFallback(
                     directCall = { jwglxtClient.fetchSchedule(xnm = xnm, xqm = xqm) },
                     webVpnCall = { vpnSession ->
                         jwglxtClient.fetchSchedule(xnm = xnm, xqm = xqm, webVpnSession = vpnSession)
                     }
                 )
-                val schedule = fetched.value
+                val rawSchedule = fetched.value
+                val resolvedXnm = rawSchedule.xnm.ifBlank { xnm }
+                val resolvedXqm = rawSchedule.xqm.ifBlank { xqm }
+                val schedule = if (resolvedXnm != rawSchedule.xnm || resolvedXqm != rawSchedule.xqm) {
+                    rawSchedule.copy(xnm = resolvedXnm, xqm = resolvedXqm)
+                } else {
+                    rawSchedule
+                }
                 val fetchedAt = Clock.System.now().toEpochMilliseconds()
+                val resolvedSemester = schedule.xnm to schedule.xqm
+                scheduleCacheBySemester[targetSemester] = schedule to fetchedAt
+                scheduleCacheBySemester[resolvedSemester] = schedule to fetchedAt
+
+                if (_syncState.value.selectedScheduleSemester != targetSemester) return@launch
 
                 _syncState.value = _syncState.value.copy(
                     schedule = schedule,
+                    selectedScheduleSemester = resolvedSemester,
                     scheduleLoading = false,
                     scheduleError = null,
                     scheduleFetchedAt = fetchedAt,
@@ -762,6 +817,7 @@ class ExamCenterViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (_syncState.value.selectedScheduleSemester != targetSemester) return@launch
                 val stillLoggedIn = hasAnyJwglxtSession() && e !is WebVpnSessionExpiredException
                 val message = extractErrorMessage(e, "获取个人课表失败，请检查网络连接后重试")
 
@@ -898,6 +954,7 @@ class ExamCenterViewModel(
 
                 if (!stillLoggedIn) {
                     loadedClassroomCampusId = null
+        scheduleCacheBySemester.clear()
                     _syncState.value = _syncState.value.copy(
                         classroomsLoading = false,
                         classroomsError = null,
@@ -1834,6 +1891,8 @@ data class ExamCenterSyncUiState(
     val scheduleImporting: Boolean = false,
     val scheduleImported: Boolean = false,
     val scheduleImportMessage: String? = null,
+    val selectedScheduleSemester: Pair<String, String> = defaultCurrentScheduleSemester(),
+    val availableScheduleSemesters: List<Pair<String, String>> = defaultAvailableScheduleSemesters(),
     val classrooms: List<JwglxtClassroom> = emptyList(),
     val allCampusClassrooms: List<JwglxtClassroom> = emptyList(),
     val classroomsLoading: Boolean = false,
@@ -1896,4 +1955,18 @@ fun computeGradeOverview(grades: List<GradeItem>): GradeOverview {
         gpaCourseCount = gpaCourseCount,
         semesterCount = semesterKeys.size
     )
+}
+
+private fun defaultAvailableScheduleSemesters(): List<Pair<String, String>> {
+    val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+    return JwglxtClient.recentSemesters(
+        today.year,
+        today.month.number,
+        ExamCenterViewModel.SCHEDULE_SEMESTER_COUNT
+    )
+}
+
+private fun defaultCurrentScheduleSemester(): Pair<String, String> {
+    val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+    return JwglxtClient.calculateSemesterParams(today.year, today.month.number)
 }
