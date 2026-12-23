@@ -125,3 +125,67 @@ jobs:
           generate_release_notes: true
           prerelease: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || false }}
           files: dist/*.apk
+
+      - name: 同步 version.json 到 njupt 分支
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release_tag.outputs.tag }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,body,url,assets > /tmp/release.json
+
+          generate_version_json() {
+            python3 - <<'PY'
+          import json
+
+          with open("/tmp/release.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+
+          tag_name = data["tagName"]
+          version_name = tag_name[1:] if tag_name.startswith("v") else tag_name
+          result = {
+              "tag_name": tag_name,
+              "version_name": version_name,
+              "body": data.get("body") or "",
+              "html_url": data["url"],
+              "assets": [
+                  {
+                      "name": asset["name"],
+                      "browser_download_url": asset["url"],
+                  }
+                  for asset in data.get("assets", [])
+              ],
+          }
+
+          with open("version.json", "w", encoding="utf-8") as f:
+              json.dump(result, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+          PY
+          }
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin njupt
+          git checkout -B njupt origin/njupt
+
+          generate_version_json
+
+          git add version.json
+          if git diff --cached --quiet; then
+            echo "version.json 无变更，跳过提交"
+            exit 0
+          fi
+
+          git commit -m "chore: 同步 version.json 至 $TAG"
+          if ! git push origin njupt; then
+            echo "git push 被拒，尝试 pull --rebase 后重试..."
+            if ! git pull --rebase origin njupt; then
+              generate_version_json
+              git add version.json
+              if git diff --cached --quiet; then
+                git rebase --skip
+              else
+                GIT_EDITOR=true git rebase --continue
+              fi
+            fi
+            git push origin njupt
+          fi
