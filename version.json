@@ -1,20 +1,20 @@
 {
-  "tag_name": "v2.1.0-njupt.44",
-  "version_name": "2.1.0-njupt.44",
-  "body": "**Full Changelog**: https://github.com/zzemy/shiguangschedule/compare/v2.1.0-njupt.43...v2.1.0-njupt.44",
-  "html_url": "https://github.com/zzemy/shiguangschedule/releases/tag/v2.1.0-njupt.44",
+  "tag_name": "v3.0.0",
+  "version_name": "3.0.0",
+  "body": "**Full Changelog**: https://github.com/zzemy/shiguangschedule/compare/v2.1.0-njupt.44...v3.0.0",
+  "html_url": "https://github.com/zzemy/shiguangschedule/releases/tag/v3.0.0",
   "assets": [
     {
-      "name": "shiguangschedule-v2.1.0-njupt.44-arm64-v8a-release.apk",
-      "browser_download_url": "https://github.com/zzemy/shiguangschedule/releases/download/v2.1.0-njupt.44/shiguangschedule-v2.1.0-njupt.44-arm64-v8a-release.apk"
+      "name": "youke-v3.0.0-arm64-v8a-release.apk",
+      "browser_download_url": "https://github.com/zzemy/shiguangschedule/releases/download/v3.0.0/youke-v3.0.0-arm64-v8a-release.apk"
     },
     {
-      "name": "shiguangschedule-v2.1.0-njupt.44-armeabi-v7a-release.apk",
-      "browser_download_url": "https://github.com/zzemy/shiguangschedule/releases/download/v2.1.0-njupt.44/shiguangschedule-v2.1.0-njupt.44-armeabi-v7a-release.apk"
+      "name": "youke-v3.0.0-armeabi-v7a-release.apk",
+      "browser_download_url": "https://github.com/zzemy/shiguangschedule/releases/download/v3.0.0/youke-v3.0.0-armeabi-v7a-release.apk"
     },
     {
-      "name": "shiguangschedule-v2.1.0-njupt.44-x86_64-release.apk",
-      "browser_download_url": "https://github.com/zzemy/shiguangschedule/releases/download/v2.1.0-njupt.44/shiguangschedule-v2.1.0-njupt.44-x86_64-release.apk"
+      "name": "youke-v3.0.0-x86_64-release.apk",
+      "browser_download_url": "https://github.com/zzemy/shiguangschedule/releases/download/v3.0.0/youke-v3.0.0-x86_64-release.apk"
     }
   ]
 }
