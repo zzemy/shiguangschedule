@@ -31,6 +31,7 @@ import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtGradeRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSession
 import com.xingheyuzhuan.shiguangschedule.data.repository.JwglxtSessionRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.ScheduleEventRepository
+import com.xingheyuzhuan.shiguangschedule.data.repository.WebVpnCredentialRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.WebVpnSession
 import com.xingheyuzhuan.shiguangschedule.tool.PlatformExamChangeNotifier
 import com.xingheyuzhuan.shiguangschedule.ui.jwglxt.WebVpnBridgeMessage
@@ -74,7 +75,8 @@ class ExamCenterViewModel(
     private val jwglxtClient: JwglxtClient,
     private val jwglxtGradeRepository: JwglxtGradeRepository,
     private val jwglxtSessionRepository: JwglxtSessionRepository,
-    private val examChangeSnapshotRepository: ExamChangeSnapshotRepository
+    private val examChangeSnapshotRepository: ExamChangeSnapshotRepository,
+    private val webVpnCredentialRepository: WebVpnCredentialRepository
 ) : ViewModel() {
 
     companion object {
@@ -143,6 +145,9 @@ class ExamCenterViewModel(
         val restored = runCatching { jwglxtClient.restoreSession() }.getOrDefault(false)
         val validWebVpn = runCatching { jwglxtSessionRepository.loadValidWebVpnSession() }.getOrNull()
         val savedStudentId = runCatching { jwglxtSessionRepository.loadStudentId() }.getOrNull()
+        val hasSavedWebVpnCredential = runCatching {
+            webVpnCredentialRepository.load() != null
+        }.getOrDefault(false)
         val pendingChanges = runCatching { examChangeSnapshotRepository.loadPendingChanges() }
             .getOrDefault(emptyList())
 
@@ -161,11 +166,16 @@ class ExamCenterViewModel(
             source = if (effectiveLoggedIn) EXAM_SOURCE_JWGLXT else EXAM_SOURCE_JWC,
             tableHasClassColumn = !effectiveLoggedIn,
             savedStudentId = savedStudentId,
-            pendingExamChanges = pendingChanges
+            pendingExamChanges = pendingChanges,
+            hasSavedWebVpnCredential = hasSavedWebVpnCredential,
+            silentWebVpnAutoAttempted = if (effectiveLoggedIn) false else _syncState.value.silentWebVpnAutoAttempted
         )
     }
 
     init {
+        viewModelScope.launch {
+            refreshSavedWebVpnCredential()
+        }
         viewModelScope.launch {
             appSettingsRepository.getFavoriteClassroomIds().collect { favoriteIds ->
                 val current = _syncState.value
@@ -220,7 +230,8 @@ class ExamCenterViewModel(
                 jwglxtError = null,
                 errorMessage = null,
                 importMessage = null,
-                syncStatusMessage = null
+                syncStatusMessage = null,
+                silentWebVpnAutoAttempted = false
             )
             try {
                 jwglxtClient.login(studentId, password)
@@ -232,7 +243,8 @@ class ExamCenterViewModel(
                     jwglxtSessionSource = JwglxtSession.SOURCE_DIRECT,
                     dataSourceMode = DATA_SOURCE_PERSONAL,
                     savedStudentId = trimmedId.takeIf { it.isNotEmpty() } ?: _syncState.value.savedStudentId,
-                    needsWebVpnLoginPrompt = false
+                    needsWebVpnLoginPrompt = false,
+                    silentWebVpnAutoAttempted = false
                 )
                 syncPersonalExams()
                 loadSchedule(silentErrors = true)
@@ -305,7 +317,8 @@ class ExamCenterViewModel(
             syncStatusMessage = null,
             savedStudentId = null,
             pendingExamChanges = emptyList(),
-            needsWebVpnLoginPrompt = false
+            needsWebVpnLoginPrompt = false,
+            silentWebVpnAutoAttempted = false
         )
         loadedClassroomCampusId = null
         scheduleCacheBySemester.clear()
@@ -313,6 +326,40 @@ class ExamCenterViewModel(
             jwglxtClient.logout()
             jwglxtGradeRepository.clear()
             examChangeSnapshotRepository.clear()
+            val hasSaved = runCatching { webVpnCredentialRepository.load() != null }
+                .getOrDefault(false)
+            _syncState.value = _syncState.value.copy(hasSavedWebVpnCredential = hasSaved)
+        }
+    }
+
+    /**
+     * 刷新本地是否已保存 WebVPN 自动登录凭据的状态。
+     */
+    fun refreshSavedWebVpnCredential() {
+        viewModelScope.launch {
+            val hasSaved = runCatching { webVpnCredentialRepository.load() != null }
+                .getOrDefault(false)
+            if (_syncState.value.hasSavedWebVpnCredential != hasSaved) {
+                _syncState.value = _syncState.value.copy(hasSavedWebVpnCredential = hasSaved)
+            }
+        }
+    }
+
+    /**
+     * 标记本轮未登录周期已自动发起过静默 WebVPN 登录。
+     */
+    fun markSilentWebVpnAutoAttempted() {
+        if (!_syncState.value.silentWebVpnAutoAttempted) {
+            _syncState.value = _syncState.value.copy(silentWebVpnAutoAttempted = true)
+        }
+    }
+
+    /**
+     * 重置静默 WebVPN 自动登录标记，允许下次需要时再次自动发起。
+     */
+    fun resetSilentWebVpnAutoAttempt() {
+        if (_syncState.value.silentWebVpnAutoAttempted) {
+            _syncState.value = _syncState.value.copy(silentWebVpnAutoAttempted = false)
         }
     }
 
@@ -541,6 +588,8 @@ class ExamCenterViewModel(
         val resolvedStudentId = studentId.trim().takeIf { it.isNotEmpty() }
             ?: runCatching { jwglxtSessionRepository.loadStudentId() }.getOrNull()
             ?: _syncState.value.savedStudentId
+        val hasSavedCredential = runCatching { webVpnCredentialRepository.load() != null }
+            .getOrDefault(_syncState.value.hasSavedWebVpnCredential)
 
         _syncState.value = _syncState.value.copy(
             isQuerying = false,
@@ -571,7 +620,9 @@ class ExamCenterViewModel(
             syncStatusMessage = "已通过 WebVPN 同步",
             savedStudentId = resolvedStudentId,
             pendingExamChanges = if (detectedChanges.isNotEmpty()) detectedChanges else _syncState.value.pendingExamChanges,
-            needsWebVpnLoginPrompt = false
+            needsWebVpnLoginPrompt = false,
+            hasSavedWebVpnCredential = hasSavedCredential,
+            silentWebVpnAutoAttempted = false
         )
         if (_syncState.value.schedule == null) {
             loadSchedule(silentErrors = true)
@@ -589,6 +640,7 @@ class ExamCenterViewModel(
         if (!force && gradeJob?.isActive == true) return
         if (force) {
             gradeJob?.cancel()
+            resetSilentWebVpnAutoAttempt()
         }
 
         gradeJob = viewModelScope.launch {
@@ -676,7 +728,8 @@ class ExamCenterViewModel(
                     jwglxtLoggedIn = true,
                     jwglxtError = null,
                     jwglxtSessionSource = if (fetched.usedWebVpn) JwglxtSession.SOURCE_WEBVPN else jwglxtClient.getSessionSource(),
-                    needsWebVpnLoginPrompt = false
+                    needsWebVpnLoginPrompt = false,
+                    silentWebVpnAutoAttempted = false
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -739,6 +792,7 @@ class ExamCenterViewModel(
         if (!force && scheduleJob?.isActive == true) return
         if (force) {
             scheduleJob?.cancel()
+            resetSilentWebVpnAutoAttempt()
         }
 
         scheduleJob = viewModelScope.launch {
@@ -812,7 +866,8 @@ class ExamCenterViewModel(
                     jwglxtSessionSource = if (fetched.usedWebVpn) JwglxtSession.SOURCE_WEBVPN else jwglxtClient.getSessionSource(),
                     savedStudentId = schedule.studentId?.takeIf { it.isNotBlank() }
                         ?: _syncState.value.savedStudentId,
-                    needsWebVpnLoginPrompt = false
+                    needsWebVpnLoginPrompt = false,
+                    silentWebVpnAutoAttempted = false
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -887,6 +942,9 @@ class ExamCenterViewModel(
         }
 
         classroomJob?.cancel()
+        if (force) {
+            resetSilentWebVpnAutoAttempt()
+        }
         val isSwitchingCampus = loadedClassroomCampusId != normalizedCampusId
         _syncState.value = currentState.copy(
             classroomQuery = normalizedQuery,
@@ -944,7 +1002,8 @@ class ExamCenterViewModel(
                     jwglxtLoggedIn = true,
                     jwglxtError = null,
                     jwglxtSessionSource = if (fetched.usedWebVpn) JwglxtSession.SOURCE_WEBVPN else jwglxtClient.getSessionSource(),
-                    needsWebVpnLoginPrompt = false
+                    needsWebVpnLoginPrompt = false,
+                    silentWebVpnAutoAttempted = false
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -1090,6 +1149,7 @@ class ExamCenterViewModel(
      * 手动触发同步已登录账号的个人考试安排。
      */
     fun refreshPersonalExams() {
+        resetSilentWebVpnAutoAttempt()
         syncJob?.cancel()
         syncJob = viewModelScope.launch {
             initialRestoreJob.join()
@@ -1149,7 +1209,8 @@ class ExamCenterViewModel(
                 } else {
                     _syncState.value.pendingExamChanges
                 },
-                needsWebVpnLoginPrompt = false
+                needsWebVpnLoginPrompt = false,
+                silentWebVpnAutoAttempted = false
             )
             if (_syncState.value.schedule == null) {
                 loadSchedule(silentErrors = true)
@@ -1207,7 +1268,8 @@ class ExamCenterViewModel(
                 isQuerying = true,
                 errorMessage = null,
                 importMessage = null,
-                dataSourceMode = DATA_SOURCE_PUBLIC
+                dataSourceMode = DATA_SOURCE_PUBLIC,
+                silentWebVpnAutoAttempted = false
             )
 
             try {
@@ -1373,7 +1435,8 @@ class ExamCenterViewModel(
                     lastCheckedAt = lastCheckedAt.takeIf { it > 0L },
                     exams = cachedPersonal ?: _syncState.value.exams,
                     hasQueried = cachedPersonal != null || _syncState.value.hasQueried,
-                    tableHasClassColumn = false
+                    tableHasClassColumn = false,
+                    silentWebVpnAutoAttempted = false
                 )
 
                 val nowMillis = Clock.System.now().toEpochMilliseconds()
@@ -1905,7 +1968,9 @@ data class ExamCenterSyncUiState(
     val syncStatusMessage: String? = null,
     val savedStudentId: String? = null,
     val pendingExamChanges: List<ExamArrangementChange> = emptyList(),
-    val needsWebVpnLoginPrompt: Boolean = false
+    val needsWebVpnLoginPrompt: Boolean = false,
+    val hasSavedWebVpnCredential: Boolean = false,
+    val silentWebVpnAutoAttempted: Boolean = false
 )
 
 /**

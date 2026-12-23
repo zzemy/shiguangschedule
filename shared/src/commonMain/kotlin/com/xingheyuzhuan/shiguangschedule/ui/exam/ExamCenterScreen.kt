@@ -276,7 +276,26 @@ fun ExamCenterScreen(
     }
 
     LaunchedEffect(Unit) {
+        viewModel.refreshSavedWebVpnCredential()
         viewModel.checkUpdates()
+    }
+
+    LaunchedEffect(
+        state.needsWebVpnLoginPrompt,
+        state.jwglxtLoggedIn,
+        state.jwglxtBusy,
+        state.hasSavedWebVpnCredential,
+        state.silentWebVpnAutoAttempted
+    ) {
+        if (state.needsWebVpnLoginPrompt &&
+            !state.jwglxtLoggedIn &&
+            !state.jwglxtBusy &&
+            state.hasSavedWebVpnCredential &&
+            !state.silentWebVpnAutoAttempted
+        ) {
+            viewModel.markSilentWebVpnAutoAttempted()
+            onNavigate(Destination.JwglxtWebVpn)
+        }
     }
 
     LaunchedEffect(selectedTab, state.jwglxtLoggedIn) {

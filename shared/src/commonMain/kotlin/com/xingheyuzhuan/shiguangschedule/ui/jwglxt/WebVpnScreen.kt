@@ -3,7 +3,9 @@ package com.xingheyuzhuan.shiguangschedule.ui.jwglxt
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +33,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -53,6 +56,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xingheyuzhuan.shiguangschedule.data.api.exam.JwglxtClient
@@ -126,6 +130,9 @@ fun WebVpnScreen(
     var rememberPassword by rememberSaveable { mutableStateOf(false) }
     var credentialInitialized by rememberSaveable { mutableStateOf(false) }
     var cardExpanded by rememberSaveable { mutableStateOf(true) }
+    var hasAutoStartedSilentLogin by rememberSaveable { mutableStateOf(false) }
+    var silentMode by rememberSaveable { mutableStateOf(false) }
+    var userDismissedSilentMode by rememberSaveable { mutableStateOf(false) }
 
     var stage by rememberSaveable(stateSaver = AutoLoginStage.Saver) {
         mutableStateOf(AutoLoginStage.Idle)
@@ -133,7 +140,118 @@ fun WebVpnScreen(
     var attemptId by rememberSaveable { mutableIntStateOf(0) }
     var hasSubmittedCredentialsInAttempt by rememberSaveable { mutableStateOf(false) }
 
-    // 首次进入页面时预填已保存学号（以及用户曾勾选记住的加密密码）
+    val dispatchDataFetchScript: () -> Unit = remember(controller) {
+        {
+            val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+            val (examXnm, examXqm) = JwglxtClient.calculateSemesterParams(today.year, today.month.number)
+            val gradeSemesters = JwglxtClient.recentSemesters(
+                today.year,
+                today.month.number,
+                JwglxtClient.DEFAULT_GRADE_SEMESTER_COUNT
+            )
+            bridgeEvents.trySend(WebVpnBridgeEvent.ResetBuffer)
+            controller.evaluate(
+                buildFetchExamAndGradeScript(
+                    examXnm = examXnm,
+                    examXqm = examXqm,
+                    gradeSemesters = gradeSemesters
+                )
+            )
+        }
+    }
+
+    val retryDataSync: () -> Unit = {
+        syncStatus = WebVpnSyncStatus.Syncing
+        syncAttemptId += 1
+        hasDispatchedSyncScript = true
+        dispatchDataFetchScript()
+    }
+
+    val completeJwglxtEntry: (String) -> Unit = remember(
+        sessionRepository,
+        credentialRepository
+    ) {
+        { _ ->
+            if (!hasEnteredJwglxt) {
+                hasEnteredJwglxt = true
+                stage = AutoLoginStage.Done
+                cardExpanded = false
+                syncStatus = WebVpnSyncStatus.Syncing
+                syncAttemptId += 1
+                val trimmedId = studentId.trim()
+                val currentPassword = password
+                val shouldRemember = rememberPassword
+                scope.launch {
+                    withContext(NonCancellable) {
+                        if (trimmedId.isNotEmpty()) {
+                            runCatching { sessionRepository.saveStudentId(trimmedId) }
+                        }
+                        if (shouldRemember && trimmedId.isNotEmpty() && currentPassword.isNotEmpty()) {
+                            runCatching { credentialRepository.save(trimmedId, currentPassword) }
+                        } else if (!shouldRemember) {
+                            runCatching { credentialRepository.clear() }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val dispatchAutoLoginForUrl: (String, Boolean) -> Unit = { url, fromPageFinished ->
+        when {
+            isEnlinkSsoLoginUrl(url) -> if (stage.isRunning) {
+                stage = AutoLoginStage.SendingSso
+                controller.evaluate(buildClickEnlinkSsoScript())
+            }
+
+            isUserLoginUrl(url) -> if (stage.isRunning) {
+                // 同一轮尝试已在登录页提交过一次表单且页面再次完成加载，说明可能账号密码有误或需人工确认，避免死循环重复提交
+                if (!(stage == AutoLoginStage.FillingCredentials && hasSubmittedCredentialsInAttempt && fromPageFinished)) {
+                    stage = AutoLoginStage.FillingCredentials
+                    hasSubmittedCredentialsInAttempt = true
+                    controller.evaluate(buildFillCredentialsScript(studentId.trim(), password))
+                }
+            }
+
+            isEnlinkAppListUrl(url) -> if (stage.isRunning) {
+                stage = AutoLoginStage.EnteringPortal
+                controller.evaluate(buildClickPortalEntryScript())
+            }
+
+            isPortalUrl(url) -> if (stage.isRunning) {
+                stage = AutoLoginStage.EnteringJwglxt
+                controller.evaluate(buildClickJwglxtEntryScript())
+            }
+
+            isJwglxtWebVpnUrl(url) -> {
+                completeJwglxtEntry(url)
+            }
+
+            stage.isRunning && fromPageFinished -> {
+                stage = AutoLoginStage.EnteringJwglxt
+                controller.evaluate(buildClickGenericSsoScript())
+            }
+        }
+    }
+
+    val startAutoLogin: () -> Unit = {
+        val trimmedId = studentId.trim()
+        if (trimmedId.isNotEmpty() && password.isNotEmpty()) {
+            studentId = trimmedId
+            hasSubmittedCredentialsInAttempt = false
+            attemptId += 1
+            stage = AutoLoginStage.SendingSso
+            if (!rememberPassword) {
+                scope.launch {
+                    runCatching { credentialRepository.clear() }
+                }
+            }
+            dispatchAutoLoginForUrl(currentUrl, true)
+        }
+    }
+
+    // 首次进入页面时预填已保存学号（以及用户曾勾选记住的加密密码），
+    // 若存在完整已保存凭据且尚未触发过静默登录，则自动在后台启动登录
     LaunchedEffect(Unit) {
         if (credentialInitialized) return@LaunchedEffect
         val savedCredential = runCatching { credentialRepository.load() }.getOrNull()
@@ -147,6 +265,29 @@ fun WebVpnScreen(
             rememberPassword = true
         }
         credentialInitialized = true
+        val hasSavedCredential = savedCredential != null &&
+            savedCredential.studentId.isNotBlank() &&
+            savedCredential.password.isNotEmpty()
+        if (hasSavedCredential &&
+            !hasAutoStartedSilentLogin &&
+            !userDismissedSilentMode &&
+            !hasEnteredJwglxt &&
+            stage == AutoLoginStage.Idle
+        ) {
+            hasAutoStartedSilentLogin = true
+            silentMode = true
+            startAutoLogin()
+        }
+    }
+
+    // 自动登录或数据同步失败时自动退出静默模式，展开表单露出页面供用户查看错误与手动操作
+    LaunchedEffect(stage, syncStatus) {
+        if (stage is AutoLoginStage.Failed || syncStatus is WebVpnSyncStatus.Failed) {
+            if (silentMode) {
+                silentMode = false
+                cardExpanded = true
+            }
+        }
     }
 
     // 20 秒内若仍停留在同一自动登录阶段，则切为 Failed 并提示手动操作
@@ -263,116 +404,6 @@ fun WebVpnScreen(
         }
     }
 
-    val dispatchDataFetchScript: () -> Unit = remember(controller) {
-        {
-            val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
-            val (examXnm, examXqm) = JwglxtClient.calculateSemesterParams(today.year, today.month.number)
-            val gradeSemesters = JwglxtClient.recentSemesters(
-                today.year,
-                today.month.number,
-                JwglxtClient.DEFAULT_GRADE_SEMESTER_COUNT
-            )
-            bridgeEvents.trySend(WebVpnBridgeEvent.ResetBuffer)
-            controller.evaluate(
-                buildFetchExamAndGradeScript(
-                    examXnm = examXnm,
-                    examXqm = examXqm,
-                    gradeSemesters = gradeSemesters
-                )
-            )
-        }
-    }
-
-    val retryDataSync: () -> Unit = {
-        syncStatus = WebVpnSyncStatus.Syncing
-        syncAttemptId += 1
-        hasDispatchedSyncScript = true
-        dispatchDataFetchScript()
-    }
-
-    val completeJwglxtEntry: (String) -> Unit = remember(
-        sessionRepository,
-        credentialRepository
-    ) {
-        { _ ->
-            if (!hasEnteredJwglxt) {
-                hasEnteredJwglxt = true
-                stage = AutoLoginStage.Done
-                cardExpanded = false
-                syncStatus = WebVpnSyncStatus.Syncing
-                syncAttemptId += 1
-                val trimmedId = studentId.trim()
-                val currentPassword = password
-                val shouldRemember = rememberPassword
-                scope.launch {
-                    withContext(NonCancellable) {
-                        if (trimmedId.isNotEmpty()) {
-                            runCatching { sessionRepository.saveStudentId(trimmedId) }
-                        }
-                        if (shouldRemember && trimmedId.isNotEmpty() && currentPassword.isNotEmpty()) {
-                            runCatching { credentialRepository.save(trimmedId, currentPassword) }
-                        } else if (!shouldRemember) {
-                            runCatching { credentialRepository.clear() }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    val dispatchAutoLoginForUrl: (String, Boolean) -> Unit = { url, fromPageFinished ->
-        when {
-            isEnlinkSsoLoginUrl(url) -> if (stage.isRunning) {
-                stage = AutoLoginStage.SendingSso
-                controller.evaluate(buildClickEnlinkSsoScript())
-            }
-
-            isUserLoginUrl(url) -> if (stage.isRunning) {
-                // 同一轮尝试已在登录页提交过一次表单且页面再次完成加载，说明可能账号密码有误或需人工确认，避免死循环重复提交
-                if (!(stage == AutoLoginStage.FillingCredentials && hasSubmittedCredentialsInAttempt && fromPageFinished)) {
-                    stage = AutoLoginStage.FillingCredentials
-                    hasSubmittedCredentialsInAttempt = true
-                    controller.evaluate(buildFillCredentialsScript(studentId.trim(), password))
-                }
-            }
-
-            isEnlinkAppListUrl(url) -> if (stage.isRunning) {
-                stage = AutoLoginStage.EnteringPortal
-                controller.evaluate(buildClickPortalEntryScript())
-            }
-
-            isPortalUrl(url) -> if (stage.isRunning) {
-                stage = AutoLoginStage.EnteringJwglxt
-                controller.evaluate(buildClickJwglxtEntryScript())
-            }
-
-            isJwglxtWebVpnUrl(url) -> {
-                completeJwglxtEntry(url)
-            }
-
-            stage.isRunning && fromPageFinished -> {
-                stage = AutoLoginStage.EnteringJwglxt
-                controller.evaluate(buildClickGenericSsoScript())
-            }
-        }
-    }
-
-    val startAutoLogin: () -> Unit = {
-        val trimmedId = studentId.trim()
-        if (trimmedId.isNotEmpty() && password.isNotEmpty()) {
-            studentId = trimmedId
-            hasSubmittedCredentialsInAttempt = false
-            attemptId += 1
-            stage = AutoLoginStage.SendingSso
-            if (!rememberPassword) {
-                scope.launch {
-                    runCatching { credentialRepository.clear() }
-                }
-            }
-            dispatchAutoLoginForUrl(currentUrl, true)
-        }
-    }
-
     val handleUrlChanged: (String) -> Unit = { url ->
         currentUrl = url
         extractWebVpnBasePath(url)?.let { prefix ->
@@ -456,89 +487,150 @@ fun WebVpnScreen(
             )
         }
     ) { innerPadding ->
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .imePadding()
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(bannerContainerColor)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Column(
+                modifier = Modifier.fillMaxSize()
             ) {
-                if (syncStatus == WebVpnSyncStatus.Syncing) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = bannerContentColor
-                    )
-                }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(bannerContainerColor)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = stageBannerText(stage, hasEnteredJwglxt, syncStatus),
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = if (hasEnteredJwglxt) FontWeight.SemiBold else FontWeight.Medium,
-                        color = bannerContentColor
-                    )
-                    Text(
-                        text = formatShortWebVpnPath(currentUrl),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = bannerContentColor.copy(alpha = 0.85f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (syncStatus is WebVpnSyncStatus.Failed && isPageFinishedOnJwglxt) {
-                    OutlinedButton(onClick = retryDataSync) {
-                        Text("重新读取")
+                    if (syncStatus == WebVpnSyncStatus.Syncing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = bannerContentColor
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = stageBannerText(stage, hasEnteredJwglxt, syncStatus),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = if (hasEnteredJwglxt) FontWeight.SemiBold else FontWeight.Medium,
+                            color = bannerContentColor
+                        )
+                        Text(
+                            text = formatShortWebVpnPath(currentUrl),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = bannerContentColor.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (syncStatus is WebVpnSyncStatus.Failed && isPageFinishedOnJwglxt) {
+                        OutlinedButton(onClick = retryDataSync) {
+                            Text("重新读取")
+                        }
                     }
                 }
+
+                AutoLoginCard(
+                    expanded = cardExpanded,
+                    onToggleExpanded = { cardExpanded = !cardExpanded },
+                    studentId = studentId,
+                    onStudentIdChange = { studentId = it },
+                    password = password,
+                    onPasswordChange = { password = it },
+                    rememberPassword = rememberPassword,
+                    onRememberPasswordChange = { checked ->
+                        rememberPassword = checked
+                        if (!checked) {
+                            scope.launch { runCatching { credentialRepository.clear() } }
+                        }
+                    },
+                    stage = stage,
+                    onStartAutoLogin = startAutoLogin
+                )
+
+                HorizontalDivider()
+
+                JwglxtWebVpnView(
+                    url = NJUPT_WEBVPN_ENTRY_URL,
+                    controller = controller,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    onUrlChanged = handleUrlChanged,
+                    onPageFinished = handlePageFinished,
+                    onMessage = { payload ->
+                        bridgeEvents.trySend(WebVpnBridgeEvent.JsPayload(payload))
+                    },
+                    onCookiesCaptured = { cookies ->
+                        if (cookies.isNotBlank()) {
+                            capturedCookies = cookies
+                        }
+                    }
+                )
             }
 
-            AutoLoginCard(
-                expanded = cardExpanded,
-                onToggleExpanded = { cardExpanded = !cardExpanded },
-                studentId = studentId,
-                onStudentIdChange = { studentId = it },
-                password = password,
-                onPasswordChange = { password = it },
-                rememberPassword = rememberPassword,
-                onRememberPasswordChange = { checked ->
-                    rememberPassword = checked
-                    if (!checked) {
-                        scope.launch { runCatching { credentialRepository.clear() } }
-                    }
-                },
-                stage = stage,
-                onStartAutoLogin = startAutoLogin
-            )
+            if (silentMode) {
+                SilentWebVpnLoginOverlay(
+                    stageText = stageBannerText(stage, hasEnteredJwglxt, syncStatus),
+                    onShowLoginPage = {
+                        silentMode = false
+                        userDismissedSilentMode = true
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    }
+}
 
-            HorizontalDivider()
-
-            JwglxtWebVpnView(
-                url = NJUPT_WEBVPN_ENTRY_URL,
-                controller = controller,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                onUrlChanged = handleUrlChanged,
-                onPageFinished = handlePageFinished,
-                onMessage = { payload ->
-                    bridgeEvents.trySend(WebVpnBridgeEvent.JsPayload(payload))
-                },
-                onCookiesCaptured = { cookies ->
-                    if (cookies.isNotBlank()) {
-                        capturedCookies = cookies
-                    }
-                }
+@Composable
+private fun SilentWebVpnLoginOverlay(
+    stageText: String,
+    onShowLoginPage: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            ),
+        color = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            CircularProgressIndicator()
+            Spacer(modifier = Modifier.height(20.dp))
+            Text(
+                text = "正在后台登录教务系统…",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
             )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = stageText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(24.dp))
+            TextButton(onClick = onShowLoginPage) {
+                Text("显示登录页面")
+            }
         }
     }
 }
