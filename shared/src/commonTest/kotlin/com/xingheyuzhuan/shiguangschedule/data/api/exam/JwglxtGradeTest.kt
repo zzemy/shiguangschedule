@@ -174,6 +174,15 @@ class JwglxtGradeTest {
     }
 
     @Test
+    fun nextSemester_computesNextSemesterSymmetrically() {
+        val client = JwglxtClient()
+        assertEquals("2025" to "12", JwglxtClient.nextSemester("2025", "3"))
+        assertEquals("2026" to "3", JwglxtClient.nextSemester("2025", "12"))
+        assertEquals("invalid" to "12", client.nextSemester("invalid", "3"))
+        assertEquals("invalid" to "3", client.nextSemester("invalid", "12"))
+    }
+
+    @Test
     fun isSessionInvalidBody_detects901AndHtml() {
         val client = JwglxtClient()
         assertTrue(client.isSessionInvalidBody("901"))

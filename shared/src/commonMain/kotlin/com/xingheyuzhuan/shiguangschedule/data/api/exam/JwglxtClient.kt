@@ -268,6 +268,20 @@ class JwglxtClient(
         }
 
         /**
+         * 计算指定 `(xnm, xqm)` 的下一学期。
+         *
+         * 规则：`xqm=3`（第1学期/秋）→ 同年 `xqm=12`（春）；`xqm=12`（第2学期/春）→ 次年 `xqm=3`（秋）。
+         */
+        internal fun nextSemester(xnm: String, xqm: String): Pair<String, String> {
+            return if (xqm == "3") {
+                xnm to "12"
+            } else {
+                val nextYear = xnm.toIntOrNull()?.plus(1)?.toString() ?: xnm
+                nextYear to "3"
+            }
+        }
+
+        /**
          * 从指定年月所在学期起，按时间倒序生成连续 [count] 个 `(xnm, xqm)` 参数对。
          */
         internal fun recentSemesters(year: Int, month: Int, count: Int): List<Pair<String, String>> {
@@ -1156,6 +1170,9 @@ class JwglxtClient(
 
     internal fun previousSemester(xnm: String, xqm: String): Pair<String, String> =
         Companion.previousSemester(xnm, xqm)
+
+    internal fun nextSemester(xnm: String, xqm: String): Pair<String, String> =
+        Companion.nextSemester(xnm, xqm)
 
     internal fun recentSemesters(year: Int, month: Int, count: Int): List<Pair<String, String>> =
         Companion.recentSemesters(year, month, count)

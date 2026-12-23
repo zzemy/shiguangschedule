@@ -2024,11 +2024,14 @@ fun computeGradeOverview(grades: List<GradeItem>): GradeOverview {
 
 private fun defaultAvailableScheduleSemesters(): List<Pair<String, String>> {
     val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
-    return JwglxtClient.recentSemesters(
+    val current = JwglxtClient.calculateSemesterParams(today.year, today.month.number)
+    val next = JwglxtClient.nextSemester(current.first, current.second)
+    val recent = JwglxtClient.recentSemesters(
         today.year,
         today.month.number,
         ExamCenterViewModel.SCHEDULE_SEMESTER_COUNT
     )
+    return (listOf(next) + recent).distinct()
 }
 
 private fun defaultCurrentScheduleSemester(): Pair<String, String> {
