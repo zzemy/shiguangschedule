@@ -44,6 +44,7 @@ import com.xingheyuzhuan.shiguangschedule.ui.settings.SettingsViewModel
 import com.xingheyuzhuan.shiguangschedule.ui.settings.additional.LanguageSettingScreen
 import com.xingheyuzhuan.shiguangschedule.ui.settings.additional.MoreOptionsScreen
 import com.xingheyuzhuan.shiguangschedule.ui.settings.additional.OpenSourceLicensesScreen
+import com.xingheyuzhuan.shiguangschedule.ui.settings.ai.AiSettingsScreen
 import com.xingheyuzhuan.shiguangschedule.ui.settings.backup.BackupScreen
 import com.xingheyuzhuan.shiguangschedule.ui.settings.contribution.ContributionScreen
 import com.xingheyuzhuan.shiguangschedule.ui.settings.conversion.CourseTableConversionScreen
@@ -264,6 +265,7 @@ fun ScreenContent(
         Destination.LanguageSettings -> LanguageSettingScreen(onBack)
         Destination.WidgetStyleSettings -> WidgetStyleSettingsScreen(onBack)
         Destination.HolidayManagement -> HolidayManagementScreen(onBack = onBack)
+        Destination.AiSettings -> AiSettingsScreen(onBack = onBack)
         Destination.JwglxtWebVpn -> WebVpnScreen(
             onBack = onBack,
             onSyncCompleted = onWebVpnSyncCompleted,

@@ -5,9 +5,11 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.xingheyuzhuan.shiguangschedule.data.db.main.CourseTableConfig
+import com.xingheyuzhuan.shiguangschedule.data.model.AiConfig
 import com.xingheyuzhuan.shiguangschedule.data.model.AppSettingsModel
 import com.xingheyuzhuan.shiguangschedule.data.model.AppThemeMode
 import com.xingheyuzhuan.shiguangschedule.data.model.StartScreen
+import com.xingheyuzhuan.shiguangschedule.data.repository.AiConfigRepository
 import com.xingheyuzhuan.shiguangschedule.data.repository.AppSettingsRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
@@ -32,12 +34,14 @@ data class SettingsUiState(
     val appSettings: AppSettingsModel = AppSettingsModel(),
     val courseConfig: CourseTableConfig? = null,
     val currentWeek: Int? = null,
+    val aiConfig: AiConfig = AiConfig(),
     val isReady: Boolean = false
 )
 
 @KoinViewModel
 class SettingsViewModel(
-    private val appSettingsRepository: AppSettingsRepository
+    private val appSettingsRepository: AppSettingsRepository,
+    private val aiConfigRepository: AiConfigRepository
 ) : ViewModel() {
 
     // 1. 基础配置流 (DataStore)
@@ -57,8 +61,9 @@ class SettingsViewModel(
      */
     val uiState: StateFlow<SettingsUiState> = combine(
         appSettingsFlow,
-        courseTableConfigFlow
-    ) { settings, config ->
+        courseTableConfigFlow,
+        aiConfigRepository.configFlow
+    ) { settings, config, aiConfig ->
         val week = if (config != null) {
             val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
             val rawWeek = appSettingsRepository.getWeekIndexAtDate(
@@ -73,6 +78,7 @@ class SettingsViewModel(
             appSettings = settings,
             courseConfig = config,
             currentWeek = week,
+            aiConfig = aiConfig,
             isReady = true
         )
     }.stateIn(

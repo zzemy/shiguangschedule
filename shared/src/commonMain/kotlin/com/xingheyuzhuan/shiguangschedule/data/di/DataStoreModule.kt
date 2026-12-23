@@ -62,6 +62,16 @@ class DataStoreModule {
         )
     }
 
+    /**
+     * AI 配置复用已排除在 Android 备份规则之外的 `api_config.preferences_pb` 文件实例，
+     * 避免同文件多 DataStore 实例冲突，并通过独立 key 前缀与 WebDAV 配置严格隔离。
+     */
+    @Single
+    @Named("AiConfig")
+    fun provideAiConfigDataStore(
+        @Named("ApiConfig") apiConfigDataStore: DataStore<Preferences>
+    ): DataStore<Preferences> = apiConfigDataStore
+
     @Single
     @Named("JwglxtSession")
     fun provideJwglxtSessionDataStore(

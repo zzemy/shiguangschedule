@@ -45,6 +45,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.xingheyuzhuan.shiguangschedule.Destination
+import com.xingheyuzhuan.shiguangschedule.data.model.AiConfig
 import com.xingheyuzhuan.shiguangschedule.ui.components.NativeNumberPicker
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalDate
@@ -196,7 +197,10 @@ fun SettingsScreen(
                     )
                 }
                 item {
-                    AdvancedSettingsSection(onNavigate = onNavigate)
+                    AdvancedSettingsSection(
+                        aiConfig = uiState.aiConfig,
+                        onNavigate = onNavigate
+                    )
                 }
             }
 
@@ -396,8 +400,16 @@ private fun GeneralSettingsSection(
  * 高级功能卡片
  */
 @Composable
-private fun AdvancedSettingsSection(onNavigate: (Destination) -> Unit) {
+private fun AdvancedSettingsSection(
+    aiConfig: AiConfig,
+    onNavigate: (Destination) -> Unit
+) {
     var showWidgetGuideDialog by remember { mutableStateOf(false) }
+    val aiStatusText = when {
+        !aiConfig.enabled -> "未开启"
+        !aiConfig.isConfigured -> "未配置密钥"
+        else -> "已启用 · ${aiConfig.model}"
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -456,6 +468,11 @@ private fun AdvancedSettingsSection(onNavigate: (Destination) -> Unit) {
                 title = stringResource(Res.string.holiday_management_title),
                 subtitle = stringResource(Res.string.holiday_management_desc),
                 onClick = { onNavigate(Destination.HolidayManagement) }
+            )
+            SettingItem(
+                title = "AI 智能识别",
+                subtitle = aiStatusText,
+                onClick = { onNavigate(Destination.AiSettings) }
             )
             SettingItem(
                 title = stringResource(Res.string.item_more_options),

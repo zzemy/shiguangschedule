@@ -56,6 +56,7 @@ sealed interface Destination : NavKey {
     @Serializable data object WidgetStyleSettings : Destination
     @Serializable data object HolidayManagement : Destination
     @Serializable data object JwglxtWebVpn : Destination
+    @Serializable data object AiSettings : Destination
 
     // --- 动态传参页面 ---
     @Serializable
@@ -131,6 +132,7 @@ val navSerializersModule = SerializersModule {
         subclass(Destination.WidgetStyleSettings::class)
         subclass(Destination.HolidayManagement::class)
         subclass(Destination.JwglxtWebVpn::class)
+        subclass(Destination.AiSettings::class)
 
         // 带参数据类
         subclass(Destination.AdapterSelection::class)
