@@ -76,10 +76,10 @@ import top.zzemy.youke.data.model.schedule_style.ScheduleModeProto
 import top.zzemy.youke.navigation.AddEditCourseChannel
 import top.zzemy.youke.navigation.PresetCourseData
 import top.zzemy.youke.ui.components.CourseTablePickerDialog
-import top.zzemy.youke.ui.components.StackOrderEntry
 import top.zzemy.youke.ui.components.StackOrderSheetContent
 import top.zzemy.youke.ui.components.StatusPlaceholder
 import top.zzemy.youke.ui.components.rememberBottomNavPadding
+import top.zzemy.youke.ui.components.toStackOrderEntry
 import top.zzemy.youke.ui.schedule.components.CourseDetailBottomSheet
 import top.zzemy.youke.ui.schedule.components.FloatingCourseBar
 import top.zzemy.youke.ui.schedule.components.ScheduleGrid
@@ -90,6 +90,7 @@ import top.zzemy.youke.ui.schedule.components.WeekSelectorBottomSheet
 import top.zzemy.youke.ui.schedule.components.rememberScheduleGridState
 import top.zzemy.youke.ui.schedule.model.MergedCourseBlock
 import top.zzemy.youke.ui.schedule.model.WeeklyScheduleUiState
+import top.zzemy.youke.ui.schedule.util.StackEntryClickTarget
 import top.zzemy.youke.ui.schedule.util.StackOrderUtils
 import top.zzemy.youke.ui.theme.LocalIsDarkTheme
 import top.zzemy.youke.ui.today.AddScheduleEventBottomSheet
@@ -128,6 +129,7 @@ import youke.shared.generated.resources.format_week_display
 import youke.shared.generated.resources.ic_launcher
 import youke.shared.generated.resources.label_section_range_suffix
 import youke.shared.generated.resources.snackbar_add_course_within_semester
+import youke.shared.generated.resources.snackbar_stack_entry_edit_in_today
 import youke.shared.generated.resources.status_semester_not_set_desc
 import youke.shared.generated.resources.swap_horiz_24px
 import youke.shared.generated.resources.title_add_course
@@ -207,6 +209,7 @@ private fun WeeklyScheduleContentLoaded(
 
     val coroutineScope = rememberCoroutineScope()
     val snackbarMsg = stringResource(Res.string.snackbar_add_course_within_semester)
+    val stackEntryEventFallbackMsg = stringResource(Res.string.snackbar_stack_entry_edit_in_today)
     val jumpToTodayLabel = stringResource(Res.string.action_jump_to_today)
 
     val pagerState = rememberPagerState(
@@ -858,22 +861,15 @@ private fun WeeklyScheduleContentLoaded(
         val entries = remember(stackableCourses, composedStyle.courseColorMaps, isDark, weekDays, sectionSuffix) {
             stackableCourses.map { wrapper ->
                 val course = wrapper.course
-                val timeText = if (course.isCustomTime) {
-                    "${course.customStartTime.orEmpty()} - ${course.customEndTime.orEmpty()}"
-                } else {
-                    "${course.startSection ?: 0}-${course.endSection ?: 0}$sectionSuffix"
-                }
                 val dayText = weekDays.getOrNull(course.day - 1).orEmpty()
-                StackOrderEntry(
-                    id = course.id,
-                    title = course.name,
-                    subtitle = listOf(dayText, timeText)
-                        .filter { it.isNotBlank() }
-                        .joinToString(" · "),
-                    color = composedStyle.courseColorMaps
-                        .getOrNull(course.colorInt)
-                        ?.let { if (isDark) it.dark else it.light }
-                        ?: Color.Gray
+                val entryColor = composedStyle.courseColorMaps
+                    .getOrNull(course.colorInt)
+                    ?.let { if (isDark) it.dark else it.light }
+                    ?: Color.Gray
+                course.toStackOrderEntry(
+                    dayText = dayText,
+                    sectionSuffix = sectionSuffix,
+                    color = entryColor
                 )
             }
         }
@@ -895,7 +891,24 @@ private fun WeeklyScheduleContentLoaded(
                 onOrderChange = { newOrder ->
                     viewModel.updateStackClusterOrder(clusterKey, newOrder)
                 },
-                onDismiss = { stackOrderBlock = null }
+                onDismiss = { stackOrderBlock = null },
+                onEntryClick = { entry ->
+                    val targetId = entry.courseId
+                    stackOrderBlock = null
+                    coroutineScope.launch {
+                        when (val target = viewModel.resolveStackEntryTarget(targetId)) {
+                            is StackEntryClickTarget.CourseEdit -> {
+                                onNavigate(Destination.AddEditCourse(courseId = target.courseId))
+                            }
+                            is StackEntryClickTarget.EventEdit -> {
+                                selectedEventForDetail = target.event
+                            }
+                            StackEntryClickTarget.ScheduleEventFallback -> {
+                                snackbarHostState.showSnackbar(stackEntryEventFallbackMsg)
+                            }
+                        }
+                    }
+                }
             )
         }
     }

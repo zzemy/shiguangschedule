@@ -20,6 +20,8 @@ import top.zzemy.youke.ui.schedule.model.ScheduleConfigPackage
 import top.zzemy.youke.ui.schedule.model.WeeklyScheduleUiState
 import top.zzemy.youke.ui.schedule.util.CourseMergeUtils.gridScaleToTime
 import top.zzemy.youke.ui.schedule.util.CourseMergeUtils.mergeCourses
+import top.zzemy.youke.ui.schedule.util.StackEntryClickTarget
+import top.zzemy.youke.ui.schedule.util.StackOrderUtils
 import top.zzemy.youke.ui.schedule.util.calculateCurrentSectionIndex
 import top.zzemy.youke.ui.schedule.util.formatToHHmm
 import top.zzemy.youke.ui.schedule.util.getTodayLocalDate
@@ -258,6 +260,26 @@ class WeeklyScheduleViewModel(
      */
     suspend fun findScheduleEvent(id: String): ScheduleEvent? =
         scheduleEventRepository.getEventById(id)
+
+    /**
+     * 解析堆叠顺序条目的编辑目标：识别日程事件伪课程或确认真实课程存在。
+     */
+    suspend fun resolveStackEntryTarget(targetId: String): StackEntryClickTarget {
+        val event = findScheduleEvent(targetId)
+        if (event != null) {
+            return StackEntryClickTarget.EventEdit(event)
+        }
+        val tableId = appSettingsRepository.getAppSettingsOnce().currentCourseTableId
+        val hasCourse = tableId.isNotBlank() &&
+            courseTableRepository.getCoursesWithWeeksByTableId(tableId)
+                .firstOrNull()
+                ?.any { it.course.id == targetId } == true
+        return StackOrderUtils.resolveStackEntryClickTarget(
+            targetId = targetId,
+            matchedEvent = null,
+            hasCourseInTable = hasCourse
+        )
+    }
 
     /**
      * 更新日程事件（补课/考试），Room 变更会自动刷新周课表。

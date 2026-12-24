@@ -1,6 +1,16 @@
 package top.zzemy.youke.ui.schedule.util
 
+import top.zzemy.youke.data.db.main.ScheduleEvent
 import top.zzemy.youke.data.model.StackClusterOrder
+
+/**
+ * 堆叠顺序弹窗条目点击后的目标路由决策。
+ */
+sealed interface StackEntryClickTarget {
+    data class CourseEdit(val courseId: String) : StackEntryClickTarget
+    data class EventEdit(val event: ScheduleEvent) : StackEntryClickTarget
+    data object ScheduleEventFallback : StackEntryClickTarget
+}
 
 /**
  * 冲突课程堆叠顺序工具。
@@ -11,6 +21,24 @@ import top.zzemy.youke.data.model.StackClusterOrder
  * 3. 未配置的课程保持合并算法给出的原始顺序（开始时间、子列顺序）。
  */
 object StackOrderUtils {
+
+    /**
+     * 根据查询结果决定堆叠条目的编辑目标：
+     * 优先识别日程事件伪课程，其次确认真实课程存在后再进入课程编辑，否则回退为日程提示。
+     */
+    fun resolveStackEntryClickTarget(
+        targetId: String,
+        matchedEvent: ScheduleEvent?,
+        hasCourseInTable: Boolean
+    ): StackEntryClickTarget {
+        if (matchedEvent != null) {
+            return StackEntryClickTarget.EventEdit(matchedEvent)
+        }
+        if (hasCourseInTable && targetId.isNotBlank()) {
+            return StackEntryClickTarget.CourseEdit(targetId)
+        }
+        return StackEntryClickTarget.ScheduleEventFallback
+    }
 
     /**
      * 生成冲突格的稳定 key。课程 ID 排序后拼接，避免集合顺序影响匹配。

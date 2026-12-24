@@ -1,5 +1,6 @@
 package top.zzemy.youke.ui.schedule.util
 
+import top.zzemy.youke.data.db.main.ScheduleEvent
 import top.zzemy.youke.data.model.StackClusterOrder
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -91,5 +92,50 @@ class StackOrderUtilsTest {
             explicitOrderIds = listOf("same")
         )
         assertEquals(listOf("same", "same"), result)
+    }
+
+    @Test
+    fun clickTargetResolvesToEventEditWhenScheduleEventMatches() {
+        val event = ScheduleEvent(
+            id = "event-1",
+            courseTableId = "table-1",
+            title = "Python 实验课",
+            type = "MAKEUP",
+            date = "2026-12-24",
+            startTime = "14:00",
+            endTime = "15:35"
+        )
+        val result = StackOrderUtils.resolveStackEntryClickTarget(
+            targetId = "event-1",
+            matchedEvent = event,
+            hasCourseInTable = false
+        )
+        assertEquals(StackEntryClickTarget.EventEdit(event), result)
+    }
+
+    @Test
+    fun clickTargetResolvesToCourseEditWhenRealCourseExists() {
+        val result = StackOrderUtils.resolveStackEntryClickTarget(
+            targetId = "course-42",
+            matchedEvent = null,
+            hasCourseInTable = true
+        )
+        assertEquals(StackEntryClickTarget.CourseEdit("course-42"), result)
+    }
+
+    @Test
+    fun clickTargetFallsBackWhenNeitherEventNorCourseExists() {
+        val missingPseudoCourse = StackOrderUtils.resolveStackEntryClickTarget(
+            targetId = "pseudo-missing",
+            matchedEvent = null,
+            hasCourseInTable = false
+        )
+        val blankTarget = StackOrderUtils.resolveStackEntryClickTarget(
+            targetId = "",
+            matchedEvent = null,
+            hasCourseInTable = true
+        )
+        assertEquals(StackEntryClickTarget.ScheduleEventFallback, missingPseudoCourse)
+        assertEquals(StackEntryClickTarget.ScheduleEventFallback, blankTarget)
     }
 }
