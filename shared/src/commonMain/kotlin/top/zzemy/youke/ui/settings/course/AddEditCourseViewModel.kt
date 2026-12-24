@@ -151,7 +151,8 @@ class AddEditCourseViewModel(
                                     customStartTime = initialPresetData?.customStartTime ?: "08:00",
                                     customEndTime = initialPresetData?.customEndTime ?: "09:35",
                                     weeks = initialPresetData?.presetWeeks ?: (1..totalWeeks).toSet(),
-                                    colorIndex = initialPresetData?.colorIndex ?: suggestedNewColor
+                                    colorIndex = initialPresetData?.colorIndex ?: suggestedNewColor,
+                                    courseCode = initialPresetData?.courseCode?.trim()?.takeIf { it.isNotEmpty() }
                                 )
                             )
                         } else {
@@ -226,7 +227,8 @@ class AddEditCourseViewModel(
                 credit = lastScheme?.credit.orEmpty(),
                 remark = lastScheme?.remark.orEmpty(),
                 colorIndex = lastScheme?.colorIndex ?: 0,
-                weeks = (1..state.semesterTotalWeeks).toSet()
+                weeks = (1..state.semesterTotalWeeks).toSet(),
+                courseCode = lastScheme?.courseCode
             )
             state.copy(schemes = state.schemes + newScheme)
         }

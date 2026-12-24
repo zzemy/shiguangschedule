@@ -72,6 +72,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
+import top.zzemy.youke.data.db.main.CourseWithWeeks
 import top.zzemy.youke.data.model.DualColor
 import top.zzemy.youke.ui.components.StatusBadge
 import top.zzemy.youke.ui.schedule.model.MergedCourseBlock
@@ -91,8 +92,10 @@ import youke.shared.generated.resources.action_single_week
 import youke.shared.generated.resources.award_star_24px
 import youke.shared.generated.resources.calendar_today_24px
 import youke.shared.generated.resources.check_24px
+import youke.shared.generated.resources.code_24px
 import youke.shared.generated.resources.delete_24px
 import youke.shared.generated.resources.edit_24px
+import youke.shared.generated.resources.label_course_code_value
 import youke.shared.generated.resources.label_course_color
 import youke.shared.generated.resources.label_section_range_suffix
 import youke.shared.generated.resources.label_swipe_courses_hint
@@ -109,7 +112,7 @@ import kotlin.math.roundToInt
  * 课程详情 UI 数据模型
  */
 @Immutable
-private data class CourseDetailUIModel(
+internal data class CourseDetailUIModel(
     val id: String,
     val name: String,
     val teacher: String,
@@ -118,9 +121,37 @@ private data class CourseDetailUIModel(
     val dayStr: String,
     val timeStr: String,
     val credit: Float?,
+    val courseCode: String?,
     val remark: String?,
     val colorInt: Int
 )
+
+internal fun CourseWithWeeks.toCourseDetailUIModel(
+    weekDaysFullNames: List<String>,
+    sectionSuffix: String,
+    singleLabel: String,
+    doubleLabel: String
+): CourseDetailUIModel {
+    val dayStr = weekDaysFullNames.getOrNull(course.day - 1) ?: ""
+    val timeStr = if (course.isCustomTime) {
+        "${course.customStartTime} - ${course.customEndTime}"
+    } else {
+        "${course.startSection ?: 0}-${course.endSection ?: 0} $sectionSuffix"
+    }
+    return CourseDetailUIModel(
+        id = course.id,
+        name = course.name,
+        teacher = course.teacher,
+        position = course.position,
+        weeksDisplayStr = formatWeeks(weeks.map { it.weekNumber }, singleLabel, doubleLabel),
+        dayStr = dayStr,
+        timeStr = timeStr,
+        credit = course.credit,
+        courseCode = course.courseCode?.trim()?.takeIf { it.isNotEmpty() },
+        remark = course.remark,
+        colorInt = course.colorInt
+    )
+}
 
 /**
  * 课程详情底部弹窗组件
@@ -146,26 +177,14 @@ fun CourseDetailBottomSheet(
     val singleLabel = stringResource(Res.string.action_single_week)
     val doubleLabel = stringResource(Res.string.action_double_week)
 
-    val uiModels = remember(block) {
+    val uiModels = remember(block, weekDaysFullNames, sectionSuffix, singleLabel, doubleLabel) {
+        val dayNamesList = weekDaysFullNames.toList()
         rawCoursesList.map { wrapper ->
-            val course = wrapper.course
-            val dayStr = weekDaysFullNames.getOrNull(course.day - 1) ?: ""
-            val timeStr = if (course.isCustomTime) {
-                "${course.customStartTime} - ${course.customEndTime}"
-            } else {
-                "${course.startSection ?: 0}-${course.endSection ?: 0} $sectionSuffix"
-            }
-            CourseDetailUIModel(
-                id = course.id,
-                name = course.name,
-                teacher = course.teacher,
-                position = course.position,
-                weeksDisplayStr = formatWeeks(wrapper.weeks.map { it.weekNumber }, singleLabel, doubleLabel),
-                dayStr = dayStr,
-                timeStr = timeStr,
-                credit = course.credit,
-                remark = course.remark,
-                colorInt = course.colorInt
+            wrapper.toCourseDetailUIModel(
+                weekDaysFullNames = dayNamesList,
+                sectionSuffix = sectionSuffix,
+                singleLabel = singleLabel,
+                doubleLabel = doubleLabel
             )
         }
     }
@@ -223,6 +242,7 @@ fun CourseDetailBottomSheet(
     val calendarIcon = vectorResource(Res.drawable.calendar_today_24px)
     val scheduleIcon = vectorResource(Res.drawable.schedule_24px)
     val creditIcon = vectorResource(Res.drawable.award_star_24px)
+    val codeIcon = vectorResource(Res.drawable.code_24px)
     val noteIcon = vectorResource(Res.drawable.sticky_note_2_24px)
     val paletteIcon = vectorResource(Res.drawable.palette_24px)
     val checkIcon = vectorResource(Res.drawable.check_24px)
@@ -309,6 +329,7 @@ fun CourseDetailBottomSheet(
                             calendarIcon = calendarIcon,
                             scheduleIcon = scheduleIcon,
                             creditIcon = creditIcon,
+                            codeIcon = codeIcon,
                             noteIcon = noteIcon,
                             paletteIcon = paletteIcon,
                             checkIcon = checkIcon,
@@ -442,6 +463,7 @@ private fun CourseDetailItemContent(
     calendarIcon: ImageVector,
     scheduleIcon: ImageVector,
     creditIcon: ImageVector,
+    codeIcon: ImageVector,
     noteIcon: ImageVector,
     paletteIcon: ImageVector,
     checkIcon: ImageVector,
@@ -536,6 +558,13 @@ private fun CourseDetailItemContent(
                         "${model.credit}"
                     }
                     DetailItem(creditIcon, creditText)
+                }
+
+                if (!model.courseCode.isNullOrBlank()) {
+                    DetailItem(
+                        codeIcon,
+                        stringResource(Res.string.label_course_code_value, model.courseCode)
+                    )
                 }
 
                 if (!model.remark.isNullOrBlank()) {

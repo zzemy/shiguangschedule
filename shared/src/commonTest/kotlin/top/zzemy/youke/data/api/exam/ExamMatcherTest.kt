@@ -99,7 +99,7 @@ class ExamMatcherTest {
     }
 
     @Test
-    fun match_fallsBackToNameAndTeacherWhenEitherSideLacksCourseCode() {
+    fun match_whenExamHasCodeAndLocalHasAnyCode_strictlyMatchesByCodeWithoutFallback() {
         val myCourseWithCode = ExamMatcher.MyCourse(
             name = "高等数学A(上)",
             teacher = "孙老师(10234)",
@@ -112,11 +112,102 @@ class ExamMatcherTest {
         )
 
         val exams = listOf(
+            // 同代码 -> Matched
+            ExamImportItem(
+                courseName = "高数期末统考",
+                date = "2026-12-20",
+                teacher = "其他老师",
+                courseCode = "MA1001"
+            ),
+            // 同名同教师但代码不同 -> Unmatched
+            ExamImportItem(
+                courseName = "高等数学A(上)",
+                date = "2026-12-21",
+                teacher = "孙老师",
+                courseCode = "MA1002"
+            ),
+            // 本地部分课程缺少代码，但课表中至少有一门已有代码 -> 不再回退名称/教师 -> Unmatched
+            ExamImportItem(
+                courseName = "数据结构（实验）",
+                date = "2026-12-22",
+                teacher = "周老师",
+                courseCode = "CS2001"
+            )
+        )
+
+        val result = ExamMatcher.match(exams, listOf(myCourseWithCode, myCourseWithoutCode))
+        assertEquals(
+            listOf(
+                ExamMatchState.Matched,
+                ExamMatchState.Unmatched,
+                ExamMatchState.Unmatched
+            ),
+            result.map { it.matchState }
+        )
+    }
+
+    @Test
+    fun match_whenAllLocalCoursesLackCourseCode_fallsBackToNameAndTeacher() {
+        val legacyCourses = listOf(
+            ExamMatcher.MyCourse(
+                name = "数据结构",
+                teacher = "周老师",
+                courseCode = null
+            ),
+            ExamMatcher.MyCourse(
+                name = "线性代数",
+                teacher = "钱老师",
+                courseCode = "   "
+            )
+        )
+
+        val exams = listOf(
+            // 本地全部无代码（旧数据），即使考试带代码也回退名称/教师匹配
+            ExamImportItem(
+                courseName = "数据结构（实验）",
+                date = "2026-12-22",
+                teacher = "周老师",
+                courseCode = "CS2001"
+            ),
+            ExamImportItem(
+                courseName = "代数学统考",
+                date = "2026-12-23",
+                teacher = "钱老师",
+                courseCode = "MA1002"
+            ),
+            ExamImportItem(
+                courseName = "大学物理",
+                date = "2026-12-24",
+                teacher = "吴老师",
+                courseCode = "PH1001"
+            )
+        )
+
+        val result = ExamMatcher.match(exams, legacyCourses)
+        assertEquals(
+            listOf(
+                ExamMatchState.Matched,
+                ExamMatchState.Matched,
+                ExamMatchState.Unmatched
+            ),
+            result.map { it.matchState }
+        )
+    }
+
+    @Test
+    fun match_whenExamLacksCourseCode_fallsBackToNameAndTeacher() {
+        val myCourseWithCode = ExamMatcher.MyCourse(
+            name = "高等数学A(上)",
+            teacher = "孙老师(10234)",
+            courseCode = "MA1001"
+        )
+
+        val exams = listOf(
             // 考试无代码，课表有代码 -> 回退到名称匹配
             ExamImportItem(
                 courseName = "高等数学A（双语）",
                 date = "2026-12-20",
-                teacher = "孙老师",
+                teacher = "其他老师",
                 courseCode = null
             ),
             // 考试空白代码，课表有代码 -> 回退到教师匹配
@@ -126,14 +217,7 @@ class ExamMatcherTest {
                 teacher = "孙老师",
                 courseCode = "   "
             ),
-            // 考试有代码，课表无代码 -> 回退到名称/教师匹配
-            ExamImportItem(
-                courseName = "数据结构（实验）",
-                date = "2026-12-22",
-                teacher = "周老师",
-                courseCode = "CS2001"
-            ),
-            // 双方均无代码且名称/教师都不匹配 -> Unmatched
+            // 考试无代码且名称/教师都不匹配 -> Unmatched
             ExamImportItem(
                 courseName = "大学物理",
                 date = "2026-12-23",
@@ -142,10 +226,9 @@ class ExamMatcherTest {
             )
         )
 
-        val result = ExamMatcher.match(exams, listOf(myCourseWithCode, myCourseWithoutCode))
+        val result = ExamMatcher.match(exams, listOf(myCourseWithCode))
         assertEquals(
             listOf(
-                ExamMatchState.Matched,
                 ExamMatchState.Matched,
                 ExamMatchState.Matched,
                 ExamMatchState.Unmatched

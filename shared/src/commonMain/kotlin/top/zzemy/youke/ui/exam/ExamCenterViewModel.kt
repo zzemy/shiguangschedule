@@ -347,6 +347,8 @@ class ExamCenterViewModel(
             lastCheckedAt = null,
             diff = null,
             importMessage = null,
+            showOnlyMyCourses = true,
+            myCoursesLoaded = false,
             tableHasClassColumn = true,
             jwglxtLoggedIn = false,
             jwglxtBusy = false,
@@ -1708,7 +1710,7 @@ class ExamCenterViewModel(
                         source = EXAM_SOURCE_JWC,
                         lastCheckedAt = nowMillis,
                         diff = diff,
-                        showOnlyMyCourses = if (!tableHasClassColumn && myCoursesLoaded) {
+                        showOnlyMyCourses = if (myCoursesLoaded) {
                             true
                         } else {
                             _syncState.value.showOnlyMyCourses

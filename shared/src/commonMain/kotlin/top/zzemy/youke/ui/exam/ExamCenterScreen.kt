@@ -586,9 +586,14 @@ fun ExamCenterScreen(
                         )
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (!state.tableHasClassColumn) {
+                            if (state.myCoursesLoaded) {
+                                val hintText = if (!state.tableHasClassColumn) {
+                                    "新表按课程代码匹配，如未匹配请先更新课表并重新查询；同一课程可能有多个考场，以教务系统个人考试查询为准"
+                                } else {
+                                    "按课程代码匹配，如未匹配请先更新课表并重新查询"
+                                }
                                 Text(
-                                    text = "新表按你的课表筛选，同一课程可能有多个考场，以教务系统个人考试查询为准",
+                                    text = hintText,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -611,7 +616,7 @@ fun ExamCenterScreen(
                                     )
                                 }
                                 StatusBadge(
-                                    text = "课表匹配 $matchedCount 门",
+                                    text = "按课程代码匹配 $matchedCount 门",
                                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.align(Alignment.CenterVertically)
@@ -638,9 +643,9 @@ fun ExamCenterScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             val emptyFilterText = if (state.tableHasClassColumn) {
-                                "当前课表中没有匹配的考试，可切换「全部」查看本班所有 ${state.exams.size} 门考试"
+                                "当前课表按课程代码未匹配到考试，如未匹配请先更新课表并重新查询，或切换「全部」查看本班所有 ${state.exams.size} 门考试"
                             } else {
-                                "当前课表中没有匹配的考试，请确认课表课程名称是否与教务处一致，或以教务系统个人考试查询为准"
+                                "当前课表按课程代码未匹配到考试，如未匹配请先更新课表并重新查询，或以教务系统个人考试查询为准"
                             }
                             Text(
                                 text = emptyFilterText,
@@ -2125,7 +2130,7 @@ private fun ExamSyncCard(
                         }
                     }
                 },
-                supportingText = { Text("旧表按班级筛选；新表按你的课表筛选") },
+                supportingText = { Text("旧表需填班级代码；均按课程代码匹配课表，如未匹配请先更新课表并重新查询") },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 keyboardOptions = KeyboardOptions(
@@ -2502,7 +2507,7 @@ private fun EmptyNewTableNoCoursesCard() {
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "当前课表为空，在「课表」页面添加你的课程后，系统将自动按课表匹配考试。",
+                text = "当前课表为空，在「课表」页面添加或导入你的课程后，系统将按课程代码匹配考试。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

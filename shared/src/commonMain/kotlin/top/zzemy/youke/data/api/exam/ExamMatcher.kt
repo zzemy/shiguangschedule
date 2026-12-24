@@ -44,9 +44,10 @@ object ExamMatcher {
                 teacherNames = extractTeacherNames(course.teacher)
             )
         }
+        val hasAnyLocalCourseCode = normalizedCourses.any { it.normalizedCode != null }
 
         return exams.map { exam ->
-            val matched = isExamMatched(exam, normalizedCourses)
+            val matched = isExamMatched(exam, normalizedCourses, hasAnyLocalCourseCode)
             exam.copy(
                 matchState = if (matched) ExamMatchState.Matched else ExamMatchState.Unmatched
             )
@@ -77,35 +78,48 @@ object ExamMatcher {
 
     private fun isExamMatched(
         exam: ExamImportItem,
-        myCourses: List<NormalizedCourse>
+        myCourses: List<NormalizedCourse>,
+        hasAnyLocalCourseCode: Boolean
     ): Boolean {
         val normalizedExamCode = normalizeCourseCode(exam.courseCode)
+        // 当考试有课程代码且本地课表至少有一门课已带有课程代码时，严格仅按课程代码匹配，不再回退名称/教师
+        if (normalizedExamCode != null && hasAnyLocalCourseCode) {
+            return myCourses.any { it.normalizedCode == normalizedExamCode }
+        }
+
         val normalizedExamName = normalizeCourseName(exam.courseName)
         val compactExamTeacher = exam.teacher?.filterNot { it.isWhitespace() }.orEmpty()
 
         return myCourses.any { course ->
-            val normalizedCourseCode = course.normalizedCode
-            if (normalizedExamCode != null && normalizedCourseCode != null) {
-                normalizedExamCode == normalizedCourseCode
-            } else {
-                val courseName = course.normalizedName
-                val nameMatched = if (normalizedExamName.isNotEmpty() && courseName.isNotEmpty()) {
-                    normalizedExamName == courseName || (
-                        (normalizedExamName.contains(courseName) || courseName.contains(normalizedExamName)) &&
-                            minOf(normalizedExamName.length, courseName.length) >= 4
-                        )
-                } else {
-                    false
-                }
-
-                val teacherMatched = compactExamTeacher.isNotEmpty() &&
-                    course.teacherNames.any { teacherName ->
-                        compactExamTeacher.contains(teacherName, ignoreCase = true)
-                    }
-
-                nameMatched || teacherMatched
-            }
+            matchesByNameOrTeacher(
+                normalizedExamName = normalizedExamName,
+                compactExamTeacher = compactExamTeacher,
+                course = course
+            )
         }
+    }
+
+    private fun matchesByNameOrTeacher(
+        normalizedExamName: String,
+        compactExamTeacher: String,
+        course: NormalizedCourse
+    ): Boolean {
+        val courseName = course.normalizedName
+        val nameMatched = if (normalizedExamName.isNotEmpty() && courseName.isNotEmpty()) {
+            normalizedExamName == courseName || (
+                (normalizedExamName.contains(courseName) || courseName.contains(normalizedExamName)) &&
+                    minOf(normalizedExamName.length, courseName.length) >= 4
+                )
+        } else {
+            false
+        }
+
+        val teacherMatched = compactExamTeacher.isNotEmpty() &&
+            course.teacherNames.any { teacherName ->
+                compactExamTeacher.contains(teacherName, ignoreCase = true)
+            }
+
+        return nameMatched || teacherMatched
     }
 
     /**

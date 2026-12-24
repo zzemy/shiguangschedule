@@ -1262,7 +1262,7 @@ class JwglxtClient(
             endSection = endSection,
             weeks = weeks,
             weekText = weekText,
-            courseCode = firstString(obj, "kch", "kch_id", "courseCode"),
+            courseCode = firstString(obj, "kch", "kch_id", "kcdm", "kcbm", "kcdh", "courseCode"),
             className = firstString(obj, "jxbmc", "jxb", "className"),
             credit = firstString(obj, "xf", "credit")
         )

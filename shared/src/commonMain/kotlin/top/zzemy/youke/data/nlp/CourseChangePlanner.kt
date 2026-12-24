@@ -424,7 +424,8 @@ object CourseChangePlanner {
             customEndTime = null,
             colorInt = resolvedColorInt,
             remark = resolvedRemark,
-            credit = template?.credit
+            credit = template?.credit,
+            courseCode = template?.courseCode
         )
 
         operations.add(CourseChangeDbOperation.InsertCourse(newCourse, listOf(targetWeek)))
@@ -632,7 +633,8 @@ object CourseChangePlanner {
             customEndTime = if (usesStandardSections) null else customEnd,
             colorInt = resolvedColorInt,
             remark = change.reason?.trim()?.takeIf { it.isNotEmpty() },
-            credit = template?.credit
+            credit = template?.credit,
+            courseCode = template?.courseCode
         )
 
         val warningMessage = detectAddCourseWarning(

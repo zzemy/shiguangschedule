@@ -108,7 +108,10 @@ fun CourseInstanceListScreen(
             val presetData = PresetCourseData(
                 name = courseName,
                 startSection = 1,
-                endSection = 2
+                endSection = 2,
+                courseCode = courseInstances.firstNotNullOfOrNull {
+                    it.course.courseCode?.trim()?.takeIf(String::isNotEmpty)
+                }
             )
             AddEditCourseChannel.sendEvent(presetData)
             onNavigate(Destination.AddEditCourse(courseId = null))

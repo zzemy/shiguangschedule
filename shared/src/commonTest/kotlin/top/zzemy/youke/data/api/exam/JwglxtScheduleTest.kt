@@ -735,4 +735,56 @@ class JwglxtScheduleTest {
         assertEquals("new-1", inserted.course.id)
         assertEquals("B080010", inserted.course.courseCode)
     }
+
+    @Test
+    fun parseScheduleJson_extractsCourseCodeFromAliasFields() {
+        val mockJson = """
+            {
+              "kbList": [
+                {
+                  "kcmc": "课程1",
+                  "xqj": "1",
+                  "jc": "1-2节",
+                  "zcd": "1-16周",
+                  "kch_id": "ID1001"
+                },
+                {
+                  "kcmc": "课程2",
+                  "xqj": "2",
+                  "jc": "1-2节",
+                  "zcd": "1-16周",
+                  "kcdm": "DM2002"
+                },
+                {
+                  "kcmc": "课程3",
+                  "xqj": "3",
+                  "jc": "1-2节",
+                  "zcd": "1-16周",
+                  "kcbm": "BM3003"
+                },
+                {
+                  "kcmc": "课程4",
+                  "xqj": "4",
+                  "jc": "1-2节",
+                  "zcd": "1-16周",
+                  "kcdh": "DH4004"
+                },
+                {
+                  "kcmc": "课程5",
+                  "xqj": "5",
+                  "jc": "1-2节",
+                  "zcd": "1-16周",
+                  "kch": "  ",
+                  "courseCode": "CC5005"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val schedule = JwglxtClient().parseScheduleJson(mockJson)
+        assertEquals(
+            listOf("ID1001", "DM2002", "BM3003", "DH4004", "CC5005"),
+            schedule.entries.map { it.courseCode }
+        )
+    }
 }

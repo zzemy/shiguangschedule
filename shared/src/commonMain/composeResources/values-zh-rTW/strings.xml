@@ -635,6 +635,8 @@
     <string name="label_credit">學分</string>
     <string name="credit_error_invalid">請輸入有效的學分</string>
     <string name="credit_support_format">支援整數或小數，如 2 或 1.5</string>
+    <string name="label_course_code">課程代碼</string>
+    <string name="label_course_code_value">課程代碼：%1$s</string>
     <string name="action_select_date_range">選擇日期範圍</string>
     <string name="holiday_management_title">假期與調休管理</string>
     <string name="holiday_management_desc">節假日及調休安排</string>

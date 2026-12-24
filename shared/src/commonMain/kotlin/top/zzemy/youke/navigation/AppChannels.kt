@@ -28,7 +28,8 @@ data class PresetCourseData(
     val customEndTime: String? = null,  // 预设结束时间，格式 "HH:MM"
 
     val presetWeeks: Set<Int>? = null,  // 预设周次
-    val colorIndex: Int? = null         // 预设颜色
+    val colorIndex: Int? = null,        // 预设颜色
+    val courseCode: String? = null      // 课程代码
 )
 
 /**

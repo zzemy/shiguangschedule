@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -38,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -62,6 +64,7 @@ import youke.shared.generated.resources.action_add
 import youke.shared.generated.resources.action_cancel
 import youke.shared.generated.resources.add_24px
 import youke.shared.generated.resources.arrow_back_24px
+import youke.shared.generated.resources.code_24px
 import youke.shared.generated.resources.common_action_continue_editing
 import youke.shared.generated.resources.common_action_exit_without_save
 import youke.shared.generated.resources.common_dialog_msg_unsaved_changes
@@ -71,6 +74,7 @@ import youke.shared.generated.resources.delete_24px
 import youke.shared.generated.resources.dialog_msg_confirm_delete_course
 import youke.shared.generated.resources.error_course_name_empty
 import youke.shared.generated.resources.label_basic_info
+import youke.shared.generated.resources.label_course_code_value
 import youke.shared.generated.resources.label_course_name
 import youke.shared.generated.resources.label_course_schedule_schemes
 import youke.shared.generated.resources.label_loading
@@ -274,6 +278,9 @@ fun AddEditCourseScreen(
             }
 
             item(key = "course_name_card") {
+                val displayCourseCodes = uiState.schemes
+                    .mapNotNull { it.courseCode?.trim()?.takeIf { code -> code.isNotEmpty() } }
+                    .distinct()
                 InfoCard {
                     OutlinedTextField(
                         value = uiState.name,
@@ -294,6 +301,28 @@ fun AddEditCourseScreen(
                         },
                         shape = RoundedCornerShape(YouKeRadius.control)
                     )
+                    if (displayCourseCodes.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(YouKeSpacing.sm))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.xs)
+                        ) {
+                            Icon(
+                                imageVector = vectorResource(Res.drawable.code_24px),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(
+                                    Res.string.label_course_code_value,
+                                    displayCourseCodes.joinToString(" / ")
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
 
