@@ -7,25 +7,32 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +46,7 @@ import top.zzemy.youke.ui.components.ToastManager
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
 import org.koin.compose.viewmodel.koinViewModel
@@ -50,6 +58,7 @@ import youke.shared.generated.resources.a11y_delete
 import youke.shared.generated.resources.a11y_edit
 import youke.shared.generated.resources.a11y_save
 import youke.shared.generated.resources.action_add
+import youke.shared.generated.resources.action_auto_assign_distinct_colors
 import youke.shared.generated.resources.action_cancel
 import youke.shared.generated.resources.add_24px
 import youke.shared.generated.resources.arrow_back_24px
@@ -63,6 +72,9 @@ import youke.shared.generated.resources.dialog_title_add_table
 import youke.shared.generated.resources.dialog_title_edit_table
 import youke.shared.generated.resources.edit_24px
 import youke.shared.generated.resources.label_table_name
+import youke.shared.generated.resources.palette_24px
+import youke.shared.generated.resources.snackbar_auto_assign_colors_unchanged
+import youke.shared.generated.resources.snackbar_auto_assign_colors_updated
 import youke.shared.generated.resources.text_no_tables_hint
 import youke.shared.generated.resources.title_manage_course_tables
 import youke.shared.generated.resources.toast_add_table_success
@@ -108,6 +120,19 @@ fun ManageCourseTablesScreen(
     val dialogTitleConfirmDelete = stringResource(Res.string.confirm_delete)
     val actionDelete = stringResource(Res.string.a11y_delete)
     val toastDeleteLastFailed = stringResource(Res.string.toast_delete_last_table_failed)
+    val autoAssignButtonText = stringResource(Res.string.action_auto_assign_distinct_colors)
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(viewModel) {
+        viewModel.autoAssignResultFlow.collect { updatedCount ->
+            val msg = if (updatedCount > 0) {
+                getString(Res.string.snackbar_auto_assign_colors_updated, updatedCount)
+            } else {
+                getString(Res.string.snackbar_auto_assign_colors_unchanged)
+            }
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -119,6 +144,9 @@ fun ManageCourseTablesScreen(
                     }
                 }
             )
+        },
+        snackbarHost = {
+            SnackbarHost(hostState = snackbarHostState)
         },
         floatingActionButton = {
             FloatingActionButton(onClick = { showAddTableDialog = true }) {
@@ -138,8 +166,27 @@ fun ManageCourseTablesScreen(
                     Text(text = textNoTablesHint, style = MaterialTheme.typography.bodyLarge)
                 }
             } else {
+                if (!uiState.currentActiveTableId.isNullOrBlank()) {
+                    FilledTonalButton(
+                        onClick = { viewModel.autoAssignDistinctColorsForCurrentTable() },
+                        enabled = !uiState.isAutoAssigningColors,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp)
+                    ) {
+                        Icon(
+                            imageVector = vectorResource(Res.drawable.palette_24px),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(text = autoAssignButtonText)
+                    }
+                }
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
                     contentPadding = PaddingValues(vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {

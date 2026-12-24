@@ -5,10 +5,14 @@ import androidx.lifecycle.viewModelScope
 import top.zzemy.youke.data.db.main.CourseTable
 import top.zzemy.youke.data.repository.AppSettingsRepository
 import top.zzemy.youke.data.repository.CourseTableRepository
+import top.zzemy.youke.data.repository.StyleSettingsRepository
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.koin.core.annotation.KoinViewModel
@@ -19,17 +23,24 @@ import org.koin.core.annotation.KoinViewModel
 @KoinViewModel
 class ManageCourseTablesViewModel(
     private val appSettingsRepository: AppSettingsRepository,
-    private val courseTableRepository: CourseTableRepository
+    private val courseTableRepository: CourseTableRepository,
+    private val styleSettingsRepository: StyleSettingsRepository
 ) : ViewModel() {
 
-    // 组合两个数据流，提供一个包含课表列表和当前选中ID的单一UI状态
+    private val _isAutoAssigningColors = MutableStateFlow(false)
+    private val _autoAssignResultChannel = Channel<Int>(Channel.BUFFERED)
+    val autoAssignResultFlow = _autoAssignResultChannel.receiveAsFlow()
+
+    // 组合数据流，提供一个包含课表列表、当前选中ID与重排状态的单一UI状态
     val uiState: StateFlow<ManageCourseTablesUiState> = combine(
         courseTableRepository.getAllCourseTables(),
-        appSettingsRepository.getAppSettings()
-    ) { courseTables, appSettings ->
+        appSettingsRepository.getAppSettings(),
+        _isAutoAssigningColors
+    ) { courseTables, appSettings, isAutoAssigningColors ->
         ManageCourseTablesUiState(
             courseTables = courseTables,
-            currentActiveTableId = appSettings.currentCourseTableId
+            currentActiveTableId = appSettings.currentCourseTableId,
+            isAutoAssigningColors = isAutoAssigningColors
         )
     }.stateIn(
         scope = viewModelScope,
@@ -70,6 +81,24 @@ class ManageCourseTablesViewModel(
     }
 
     /**
+     * 为当前激活课表自动分配尽量互不重复的课程颜色，并发送修改条数通知。
+     */
+    fun autoAssignDistinctColorsForCurrentTable() {
+        val tableId = uiState.value.currentActiveTableId
+        if (tableId.isNullOrBlank() || _isAutoAssigningColors.value) return
+        viewModelScope.launch {
+            _isAutoAssigningColors.value = true
+            try {
+                val poolSize = styleSettingsRepository.getStyleOnce().courseColorMaps.size.coerceAtLeast(1)
+                val updatedCount = courseTableRepository.autoAssignDistinctColors(tableId, poolSize)
+                _autoAssignResultChannel.send(updatedCount)
+            } finally {
+                _isAutoAssigningColors.value = false
+            }
+        }
+    }
+
+    /**
      * 删除一个课表。
      * @param courseTable 要删除的课表对象。
      */
@@ -94,5 +123,6 @@ class ManageCourseTablesViewModel(
  */
 data class ManageCourseTablesUiState(
     val courseTables: List<CourseTable> = emptyList(),
-    val currentActiveTableId: String? = null
+    val currentActiveTableId: String? = null,
+    val isAutoAssigningColors: Boolean = false
 )

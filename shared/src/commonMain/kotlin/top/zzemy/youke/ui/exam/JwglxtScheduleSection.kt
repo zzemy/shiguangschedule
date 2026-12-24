@@ -69,6 +69,7 @@ import top.zzemy.youke.data.api.exam.JwglxtScheduleEntry
 import top.zzemy.youke.data.db.main.Course
 import top.zzemy.youke.data.db.main.CourseWeek
 import top.zzemy.youke.data.db.main.CourseWithWeeks
+import top.zzemy.youke.data.model.CourseColorAllocator
 import top.zzemy.youke.data.model.ScheduleGridStyle
 import top.zzemy.youke.data.model.schedule_style.CourseTextColorModeProto
 import top.zzemy.youke.data.nlp.SmartScheduleParser
@@ -213,13 +214,10 @@ internal fun planJwglxtScheduleImport(
     idGenerator: () -> String = { Uuid.random().toString() }
 ): ScheduleImportPlan {
     val safeColorSize = colorPoolSize.coerceAtLeast(1)
-    val nameToColorMap = HashMap<String, Int>()
-    for (item in existingCourses) {
-        val trimmedName = item.course.name.trim()
-        if (trimmedName.isNotEmpty() && trimmedName !in nameToColorMap) {
-            nameToColorMap[trimmedName] = item.course.colorInt.coerceIn(0, safeColorSize - 1)
-        }
-    }
+    val nameToColorMap = CourseColorAllocator.buildCourseColorMap(
+        courses = existingCourses.map { it.course },
+        poolSize = safeColorSize
+    ).toMutableMap()
 
     val existingByKey = LinkedHashMap<ScheduleImportDedupKey, CourseWithWeeks>(existingCourses.size)
     for (item in existingCourses) {
@@ -277,7 +275,20 @@ internal fun planJwglxtScheduleImport(
                     (legacyRemarkForEntry != null && existingRemark == legacyRemarkForEntry)
                 )
 
-            if (samePosition && sameTeacher && sameWeeks && sameSections && !hasLegacyRemark) {
+            val existingColorValid = existing.course.colorInt in 0 until safeColorSize
+            val resolvedExistingColor = if (existingColorValid) {
+                existing.course.colorInt
+            } else {
+                nameToColorMap[courseName] ?: CourseColorAllocator.allocateColor(
+                    existingNameToColor = nameToColorMap,
+                    courseName = courseName,
+                    poolSize = safeColorSize
+                ).also { allocated ->
+                    nameToColorMap[courseName] = allocated
+                }
+            }
+
+            if (samePosition && sameTeacher && sameWeeks && sameSections && !hasLegacyRemark && existingColorValid) {
                 skippedCount++
             } else {
                 val resolvedRemark = newRemark ?: if (hasLegacyRemark) null else existing.course.remark
@@ -292,8 +303,9 @@ internal fun planJwglxtScheduleImport(
                     isCustomTime = false,
                     customStartTime = null,
                     customEndTime = null,
-                    credit = newCredit ?: existing.course.credit,
-                    remark = resolvedRemark
+                    colorInt = resolvedExistingColor,
+                    remark = resolvedRemark,
+                    credit = newCredit ?: existing.course.credit
                 )
                 val updatedPlan = PlannedCourseUpsert(course = updatedCourse, weeks = newWeeks)
                 if (key in toInsertMap) {
@@ -307,8 +319,12 @@ internal fun planJwglxtScheduleImport(
                 )
             }
         } else {
-            val assignedColor = nameToColorMap.getOrPut(courseName) {
-                (courseName.hashCode() and 0x7FFFFFFF) % safeColorSize
+            val assignedColor = nameToColorMap[courseName] ?: CourseColorAllocator.allocateColor(
+                existingNameToColor = nameToColorMap,
+                courseName = courseName,
+                poolSize = safeColorSize
+            ).also { allocated ->
+                nameToColorMap[courseName] = allocated
             }
             val newCourse = Course(
                 id = idGenerator(),

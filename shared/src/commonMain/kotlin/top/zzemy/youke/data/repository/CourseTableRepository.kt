@@ -13,6 +13,7 @@ import top.zzemy.youke.data.db.main.CourseWithWeeks
 import top.zzemy.youke.data.db.main.MainAppDatabase
 import top.zzemy.youke.data.db.main.TimeSlot
 import top.zzemy.youke.data.db.main.TimeTable
+import top.zzemy.youke.data.model.CourseColorAllocator
 import top.zzemy.youke.data.nlp.CourseChangeDbOperation
 import top.zzemy.youke.tool.PlatformWidgetRefresher
 import kotlinx.coroutines.CoroutineScope
@@ -165,6 +166,84 @@ class CourseTableRepository(
     suspend fun updateCourseColor(courseId: String, newColorInt: Int) {
         courseDao.updateCourseColorById(courseId, newColorInt)
     }
+
+    /**
+     * 统一更新指定课表中与 [courseName] 同名（按 trim 归一化）的所有课程实例的颜色索引，并刷新小组件。
+     */
+    suspend fun updateCourseColorByName(
+        tableId: String,
+        courseName: String,
+        newColorInt: Int
+    ) {
+        if (tableId.isBlank()) return
+        val trimmedTarget = courseName.trim()
+        if (trimmedTarget.isEmpty()) return
+        val matchingIds = courseDao.getCoursesByTableId(tableId).first()
+            .filter { it.name.trim() == trimmedTarget }
+            .map { it.id }
+        if (matchingIds.isEmpty()) return
+        database.withWriteTransaction {
+            for (id in matchingIds) {
+                courseDao.updateCourseColorById(id, newColorInt)
+            }
+        }
+        PlatformWidgetRefresher.refreshNextClassWidget()
+    }
+
+    /**
+     * 为指定课表的新增或未配色课程推荐一个未被占用（或使用次数最少）的颜色索引。
+     */
+    suspend fun suggestCourseColor(
+        tableId: String,
+        poolSize: Int,
+        excludeCourseId: String? = null,
+        courseName: String = ""
+    ): Int {
+        val safePoolSize = poolSize.coerceAtLeast(1)
+        if (tableId.isBlank()) return 0
+        val existingCourses = courseDao.getCoursesByTableId(tableId).first()
+            .filter { excludeCourseId == null || it.id != excludeCourseId }
+        val nameToColorMap = CourseColorAllocator.buildCourseColorMap(existingCourses, safePoolSize)
+        return CourseColorAllocator.allocateColor(
+            existingNameToColor = nameToColorMap,
+            courseName = courseName,
+            poolSize = safePoolSize
+        )
+    }
+
+    /**
+     * 检查指定课表中是否存在不同课程颜色重复、同名课程颜色不一致或越界颜色。
+     */
+    suspend fun hasDuplicateCourseColors(tableId: String, poolSize: Int): Boolean {
+        if (tableId.isBlank()) return false
+        val courses = courseDao.getCoursesByTableId(tableId).first()
+        if (courses.isEmpty()) return false
+        return CourseColorAllocator.hasDuplicateCourseColors(courses, poolSize)
+    }
+
+    /**
+     * 按课程名分组，自动为指定课表内的不同课程分配尽量互不重复的颜色索引。
+     * 同名课程保持同色，仅批量更新颜色实际发生变化的记录。
+     *
+     * @return 实际修改的课程条数。
+     */
+    suspend fun autoAssignDistinctColors(tableId: String, poolSize: Int): Int {
+        if (tableId.isBlank()) return 0
+        val safePoolSize = poolSize.coerceAtLeast(1)
+        val courses = courseDao.getCoursesByTableId(tableId).first()
+        if (courses.isEmpty()) return 0
+        val updates = CourseColorAllocator.planAutoAssignDistinctColors(courses, safeColorSize(safePoolSize))
+        if (updates.isEmpty()) return 0
+        database.withWriteTransaction {
+            for ((courseId, newColorInt) in updates) {
+                courseDao.updateCourseColorById(courseId, newColorInt)
+            }
+        }
+        PlatformWidgetRefresher.refreshNextClassWidget()
+        return updates.size
+    }
+
+    private fun safeColorSize(poolSize: Int): Int = poolSize.coerceAtLeast(1)
 
     /**
      * 插入或更新一个课程，并同时更新其对应的周数列表。

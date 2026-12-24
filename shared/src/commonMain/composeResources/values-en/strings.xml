@@ -250,6 +250,9 @@
     <string name="toast_delete_table_success">%1$s deleted</string>
     <string name="toast_delete_last_table_failed">Cannot delete the last schedule</string>
     <string name="a11y_current_table">Current schedule</string>
+    <string name="action_auto_assign_distinct_colors">Auto-assign distinct colors</string>
+    <string name="snackbar_auto_assign_colors_updated">Reassigned colors for %1$d course entries</string>
+    <string name="snackbar_auto_assign_colors_unchanged">Course colors are already as distinct as possible</string>
     <string name="item_course_management">Course Management</string>
     <string name="desc_course_management">View and edit all courses by name</string>
 

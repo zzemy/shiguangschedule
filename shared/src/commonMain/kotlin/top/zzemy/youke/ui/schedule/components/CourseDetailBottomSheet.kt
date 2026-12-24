@@ -1,13 +1,18 @@
 package top.zzemy.youke.ui.schedule.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -43,30 +48,39 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
+import top.zzemy.youke.data.model.DualColor
 import top.zzemy.youke.ui.schedule.model.MergedCourseBlock
+import top.zzemy.youke.ui.theme.LocalIsDarkTheme
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringArrayResource
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
 import youke.shared.generated.resources.Res
+import youke.shared.generated.resources.a11y_color_selected
 import youke.shared.generated.resources.a11y_edit
 import youke.shared.generated.resources.action_double_week
 import youke.shared.generated.resources.action_single_week
 import youke.shared.generated.resources.award_star_24px
 import youke.shared.generated.resources.calendar_today_24px
+import youke.shared.generated.resources.check_24px
 import youke.shared.generated.resources.class_24px
 import youke.shared.generated.resources.edit_24px
+import youke.shared.generated.resources.label_course_color
 import youke.shared.generated.resources.label_section_range_suffix
 import youke.shared.generated.resources.location_on_24px
+import youke.shared.generated.resources.palette_24px
 import youke.shared.generated.resources.person_24px
 import youke.shared.generated.resources.schedule_24px
 import youke.shared.generated.resources.sticky_note_2_24px
@@ -87,7 +101,8 @@ private data class CourseDetailUIModel(
     val dayStr: String,
     val timeStr: String,
     val credit: Float?,
-    val remark: String?
+    val remark: String?,
+    val colorInt: Int
 )
 
 /**
@@ -98,7 +113,10 @@ private data class CourseDetailUIModel(
 fun CourseDetailBottomSheet(
     block: MergedCourseBlock,
     onDismissRequest: () -> Unit,
-    onEditClick: (String) -> Unit
+    onEditClick: (String) -> Unit,
+    colorIndex: Int = block.courses.firstOrNull()?.course?.colorInt ?: 0,
+    colorPalette: List<DualColor> = emptyList(),
+    onColorChange: (courseId: String, colorIndex: Int) -> Unit = { _, _ -> }
 ) {
     val rawCoursesList = remember(block) {
         block.clusterCourses.ifEmpty { block.courses }
@@ -128,10 +146,14 @@ fun CourseDetailBottomSheet(
                 dayStr = dayStr,
                 timeStr = timeStr,
                 credit = course.credit,
-                remark = course.remark
+                remark = course.remark,
+                colorInt = course.colorInt
             )
         }
     }
+
+    val initialFirstColor = remember(block) { block.courses.firstOrNull()?.course?.colorInt ?: 0 }
+    val localColorOverrides = remember(block) { mutableStateMapOf<String, Int>() }
 
     val clickedCourseId = block.courses.firstOrNull()?.course?.id
     val initialPageIndex = remember(block) {
@@ -185,8 +207,12 @@ fun CourseDetailBottomSheet(
     val scheduleIcon = vectorResource(Res.drawable.schedule_24px)
     val creditIcon = vectorResource(Res.drawable.award_star_24px)
     val noteIcon = vectorResource(Res.drawable.sticky_note_2_24px)
+    val paletteIcon = vectorResource(Res.drawable.palette_24px)
+    val checkIcon = vectorResource(Res.drawable.check_24px)
     val editIcon = vectorResource(Res.drawable.edit_24px)
     val editA11yText = stringResource(Res.string.a11y_edit)
+    val colorLabelText = stringResource(Res.string.label_course_color)
+    val colorSelectedA11yText = stringResource(Res.string.a11y_color_selected)
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
@@ -219,8 +245,17 @@ fun CourseDetailBottomSheet(
                                 }
                             }
                     ) {
+                        val pageModel = uiModels[page]
+                        val selectedColorIndex = localColorOverrides[pageModel.id]
+                            ?: if (uiModels.size == 1 && colorIndex != initialFirstColor) {
+                                colorIndex
+                            } else {
+                                pageModel.colorInt
+                            }
                         CourseDetailItemContent(
-                            model = uiModels[page],
+                            model = pageModel,
+                            selectedColorIndex = selectedColorIndex,
+                            colorPalette = colorPalette,
                             classIcon = classIcon,
                             personIcon = personIcon,
                             locationIcon = locationIcon,
@@ -228,9 +263,20 @@ fun CourseDetailBottomSheet(
                             scheduleIcon = scheduleIcon,
                             creditIcon = creditIcon,
                             noteIcon = noteIcon,
+                            paletteIcon = paletteIcon,
+                            checkIcon = checkIcon,
                             editIcon = editIcon,
                             editA11yText = editA11yText,
-                            onEditClick = onEditClick
+                            colorLabelText = colorLabelText,
+                            colorSelectedA11yText = colorSelectedA11yText,
+                            onEditClick = onEditClick,
+                            onColorSelect = { newIndex ->
+                                localColorOverrides[pageModel.id] = newIndex
+                                uiModels.filter { it.name == pageModel.name }.forEach { sibling ->
+                                    localColorOverrides[sibling.id] = newIndex
+                                }
+                                onColorChange(pageModel.id, newIndex)
+                            }
                         )
                     }
                 }
@@ -344,9 +390,12 @@ private fun WormPagerIndicator(
 /**
  * 课程详情内容组件
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CourseDetailItemContent(
     model: CourseDetailUIModel,
+    selectedColorIndex: Int,
+    colorPalette: List<DualColor>,
     classIcon: ImageVector,
     personIcon: ImageVector,
     locationIcon: ImageVector,
@@ -354,10 +403,16 @@ private fun CourseDetailItemContent(
     scheduleIcon: ImageVector,
     creditIcon: ImageVector,
     noteIcon: ImageVector,
+    paletteIcon: ImageVector,
+    checkIcon: ImageVector,
     editIcon: ImageVector,
     editA11yText: String,
-    onEditClick: (String) -> Unit
+    colorLabelText: String,
+    colorSelectedA11yText: String,
+    onEditClick: (String) -> Unit,
+    onColorSelect: (Int) -> Unit
 ) {
+    val isDark = LocalIsDarkTheme.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -405,6 +460,73 @@ private fun CourseDetailItemContent(
 
             if (!model.remark.isNullOrBlank()) {
                 DetailItem(noteIcon, model.remark)
+            }
+
+            if (colorPalette.isNotEmpty()) {
+                DetailItem(paletteIcon, colorLabelText) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = colorLabelText,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            colorPalette.forEachIndexed { index, dualColor ->
+                                val swatchColor = if (isDark) dualColor.dark else dualColor.light
+                                val isSelected = selectedColorIndex == index
+                                val checkTint = if (swatchColor.luminance() < 0.45f) {
+                                    Color.White
+                                } else {
+                                    Color.Black
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .then(
+                                            if (isSelected) {
+                                                Modifier.border(
+                                                    width = 2.5.dp,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    shape = CircleShape
+                                                )
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .clickable { onColorSelect(index) }
+                                        .padding(if (isSelected) 3.dp else 1.dp)
+                                        .clip(CircleShape)
+                                        .background(swatchColor)
+                                        .border(
+                                            width = 0.5.dp,
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                            shape = CircleShape
+                                        )
+                                        .semantics {
+                                            if (isSelected) {
+                                                contentDescription = colorSelectedA11yText
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = checkIcon,
+                                            contentDescription = null,
+                                            tint = checkTint,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 

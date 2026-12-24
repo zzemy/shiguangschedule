@@ -12,6 +12,7 @@ import top.zzemy.youke.data.db.main.TimeSlotDao
 import top.zzemy.youke.data.db.main.TimeTable
 import top.zzemy.youke.data.db.main.TimeTableCombo
 import top.zzemy.youke.data.db.main.TimeTableComboRule
+import top.zzemy.youke.data.model.CourseColorAllocator
 import top.zzemy.youke.data.model.CourseImportExport.ComboScheduleJsonModel
 import top.zzemy.youke.data.model.CourseImportExport.CourseConfigJsonModel
 import top.zzemy.youke.data.model.CourseImportExport.CourseTableExportModel
@@ -26,7 +27,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
 import org.koin.core.annotation.Single
-import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
@@ -116,31 +116,6 @@ class CourseConversionRepository(
         }
     }
 
-    /**
-     * 根据课程名称复用颜色或自动分配配色方案索引。
-     */
-    private fun getOrAssignColorByName(
-        jsonCourse: ImportCourseJsonModel,
-        colorSize: Int,
-        nameToColorMap: MutableMap<String, Int>,
-        getNextAutoColor: () -> Int
-    ): Int {
-        val trimmedName = jsonCourse.name.trim()
-        val existingColor = nameToColorMap[trimmedName]
-
-        if (existingColor != null) return existingColor
-
-        val importedColor = jsonCourse.color
-        val finalColor = if (importedColor != null && importedColor in 0 until colorSize) {
-            importedColor
-        } else {
-            getNextAutoColor()
-        }
-
-        nameToColorMap[trimmedName] = finalColor
-        return finalColor
-    }
-
     // 独立模块基础写入接口
 
     /**
@@ -154,29 +129,47 @@ class CourseConversionRepository(
         courses.forEach { validateCustomCourseTimeOrThrow(it) }
 
         val currentStyle = styleSettingsRepository.styleFlow.first()
-        val colorSize = currentStyle.courseColorMaps.size
+        val safeColorSize = currentStyle.courseColorMaps.size.coerceAtLeast(1)
+        val existingCourses = courseDao.getCoursesByTableId(tableId).first()
+        val existingNameToColor = CourseColorAllocator.buildCourseColorMap(existingCourses, safeColorSize)
 
         courseDao.deleteCoursesByTableId(tableId)
 
         val courseEntities = ArrayList<Course>(courses.size)
         val courseWeekEntities = mutableListOf<CourseWeek>()
 
-        val nameToColorMap = mutableMapOf<String, Int>()
-        var colorOffset = if (colorSize > 0) Random.nextInt(colorSize) else 0
+        val nameToColorMap = LinkedHashMap<String, Int>()
+        courses.forEach { jsonCourse ->
+            val trimmedName = jsonCourse.name.trim()
+            if (trimmedName.isNotEmpty() && trimmedName !in nameToColorMap) {
+                val explicitColor = jsonCourse.color?.takeIf { it in 0 until safeColorSize }
+                val knownColor = explicitColor ?: existingNameToColor[trimmedName]
+                if (knownColor != null) {
+                    nameToColorMap[trimmedName] = knownColor
+                }
+            }
+        }
 
         courses.forEach { jsonCourse ->
             val courseId = Uuid.random().toString()
+            val trimmedName = jsonCourse.name.trim()
 
-            val courseIndex = getOrAssignColorByName(
-                jsonCourse = jsonCourse,
-                colorSize = colorSize,
-                nameToColorMap = nameToColorMap,
-                getNextAutoColor = {
-                    val next = if (colorSize > 0) colorOffset % colorSize else 0
-                    colorOffset++
-                    next
+            val courseIndex = if (trimmedName.isNotEmpty()) {
+                nameToColorMap[trimmedName] ?: CourseColorAllocator.allocateColor(
+                    existingNameToColor = nameToColorMap,
+                    courseName = trimmedName,
+                    poolSize = safeColorSize
+                ).also { allocated ->
+                    nameToColorMap[trimmedName] = allocated
                 }
-            )
+            } else {
+                jsonCourse.color?.takeIf { it in 0 until safeColorSize }
+                    ?: CourseColorAllocator.allocateColor(
+                        existingNameToColor = nameToColorMap,
+                        courseName = "",
+                        poolSize = safeColorSize
+                    )
+            }
 
             courseEntities.add(
                 Course(

@@ -32,6 +32,7 @@ import top.zzemy.youke.data.repository.JwglxtGradeRepository
 import top.zzemy.youke.data.repository.JwglxtSession
 import top.zzemy.youke.data.repository.JwglxtSessionRepository
 import top.zzemy.youke.data.repository.ScheduleEventRepository
+import top.zzemy.youke.data.repository.StyleSettingsRepository
 import top.zzemy.youke.data.repository.TimeScheduleRepository
 import top.zzemy.youke.data.repository.WebVpnCredentialRepository
 import top.zzemy.youke.data.repository.WebVpnSession
@@ -81,7 +82,8 @@ class ExamCenterViewModel(
     private val jwglxtGradeRepository: JwglxtGradeRepository,
     private val jwglxtSessionRepository: JwglxtSessionRepository,
     private val examChangeSnapshotRepository: ExamChangeSnapshotRepository,
-    private val webVpnCredentialRepository: WebVpnCredentialRepository
+    private val webVpnCredentialRepository: WebVpnCredentialRepository,
+    private val styleSettingsRepository: StyleSettingsRepository
 ) : ViewModel() {
 
     companion object {
@@ -1272,11 +1274,13 @@ class ExamCenterViewModel(
                 }
 
                 val existingCourses = courseTableRepository.getCoursesWithWeeksByTableId(tableId).first()
+                val colorPoolSize = styleSettingsRepository.getStyleOnce().courseColorMaps.size.coerceAtLeast(1)
                 val plan = withContext(Dispatchers.Default) {
                     planJwglxtScheduleImport(
                         entries = schedule.entries,
                         existingCourses = existingCourses,
-                        courseTableId = tableId
+                        courseTableId = tableId,
+                        colorPoolSize = colorPoolSize
                     )
                 }
 
@@ -1286,6 +1290,9 @@ class ExamCenterViewModel(
                     }
                     for (item in plan.toUpdate) {
                         courseTableRepository.upsertCourse(item.course, item.weeks)
+                    }
+                    if (courseTableRepository.hasDuplicateCourseColors(tableId, colorPoolSize)) {
+                        courseTableRepository.autoAssignDistinctColors(tableId, colorPoolSize)
                     }
                 }
 

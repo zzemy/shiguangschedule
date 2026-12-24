@@ -690,12 +690,18 @@ private fun WeeklyScheduleContentLoaded(
 
     // 课程详情弹窗
     if (selectedBlockForDetail != null) {
+        val detailBlock = selectedBlockForDetail!!
         CourseDetailBottomSheet(
-            block = selectedBlockForDetail!!,
+            block = detailBlock,
             onDismissRequest = { selectedBlockForDetail = null },
             onEditClick = { courseId ->
                 selectedBlockForDetail = null
                 onNavigate(Destination.AddEditCourse(courseId = courseId))
+            },
+            colorIndex = detailBlock.courses.firstOrNull()?.course?.colorInt ?: 0,
+            colorPalette = uiState.style.courseColorMaps,
+            onColorChange = { courseId, idx ->
+                viewModel.updateCourseColor(courseId, idx)
             }
         )
     }

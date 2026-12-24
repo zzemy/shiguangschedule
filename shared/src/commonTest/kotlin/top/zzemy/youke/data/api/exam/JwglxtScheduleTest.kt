@@ -566,4 +566,74 @@ class JwglxtScheduleTest {
         assertTrue(isLegacyAutoScheduleRemark("(2026-2027-1)-LX1021F6S-LXY00006-1"))
         assertFalse(isLegacyAutoScheduleRemark("记得穿实验服"))
     }
+
+    @Test
+    fun planJwglxtScheduleImport_assignsDistinctColorsWithoutHashCollisions() {
+        val existingCourse = CourseWithWeeks(
+            course = Course(
+                id = "c-existing",
+                courseTableId = "table-1",
+                name = "已有课程",
+                teacher = "张老师",
+                position = "教1-101",
+                day = 1,
+                startSection = 1,
+                endSection = 2,
+                isCustomTime = false,
+                customStartTime = null,
+                customEndTime = null,
+                colorInt = 4
+            ),
+            weeks = (1..16).map { CourseWeek("c-existing", it) }
+        )
+
+        // 构造多门不同课程（包含多时段同课），确保在 12 色池内颜色互不重复
+        val newCourseNames = listOf(
+            "高等数学", "大学物理", "线性代数", "数据结构",
+            "操作系统", "计算机网络", "编译原理", "数据库系统",
+            "软件工程", "人工智能", "机器学习"
+        )
+        val entries = newCourseNames.mapIndexed { idx, name ->
+            JwglxtScheduleEntry(
+                courseName = name,
+                teacher = "教师$idx",
+                classroom = "教2-${101 + idx}",
+                weekday = (idx % 5) + 1,
+                startSection = ((idx / 5) * 2) + 1,
+                endSection = ((idx / 5) * 2) + 2,
+                weeks = (1..16).toSet(),
+                weekText = "1-16周"
+            )
+        } + JwglxtScheduleEntry(
+            courseName = "高等数学",
+            teacher = "教师0",
+            classroom = "教2-101",
+            weekday = 5,
+            startSection = 7,
+            endSection = 8,
+            weeks = (1..16).toSet(),
+            weekText = "1-16周"
+        )
+
+        var seq = 0
+        val plan = planJwglxtScheduleImport(
+            entries = entries,
+            existingCourses = listOf(existingCourse),
+            courseTableId = "table-1",
+            colorPoolSize = 12,
+            idGenerator = { "new-${++seq}" }
+        )
+
+        assertEquals(12, plan.insertedCount)
+        val colorsByName = plan.toInsert.associate { it.course.name to it.course.colorInt }
+        // 已有课程颜色 4 未被新课程占用，11 门新课程 + 1 门已有课程共 12 色全不重复
+        assertFalse(4 in colorsByName.values)
+        assertEquals(11, colorsByName.values.distinct().size)
+        assertTrue(colorsByName.values.all { it in 0 until 12 })
+
+        // 同名多时段课程颜色相同
+        val mathCourses = plan.toInsert.filter { it.course.name == "高等数学" }
+        assertEquals(2, mathCourses.size)
+        assertEquals(mathCourses[0].course.colorInt, mathCourses[1].course.colorInt)
+    }
 }

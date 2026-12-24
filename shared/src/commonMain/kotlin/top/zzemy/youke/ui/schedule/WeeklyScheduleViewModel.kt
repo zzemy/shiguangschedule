@@ -7,6 +7,7 @@ import top.zzemy.youke.data.db.main.CourseWeek
 import top.zzemy.youke.data.db.main.CourseWithWeeks
 import top.zzemy.youke.data.db.main.ScheduleEvent
 import top.zzemy.youke.data.db.main.TimeSlot
+import top.zzemy.youke.data.model.CourseColorAllocator
 import top.zzemy.youke.data.model.ScheduleGridStyle
 import top.zzemy.youke.data.model.schedule_style.ScheduleModeProto
 import top.zzemy.youke.data.repository.AppSettingsRepository
@@ -152,7 +153,26 @@ class WeeklyScheduleViewModel(
 
                 combine(coursesFlow, daySlotsFlow, eventsFlow) { courses, daySlots, events ->
                     val weekNumber = pageWeekNum ?: -1
-                    val eventCourses = events.mapNotNull { it.toPseudoCourse(weekNumber, daySlots) }
+                    val poolSize = style.courseColorMaps.size.coerceAtLeast(1)
+                    val workingColorMap = CourseColorAllocator.buildCourseColorMap(
+                        courses = courses.map { it.course },
+                        poolSize = poolSize
+                    ).toMutableMap()
+                    val eventCourses = events.mapNotNull { event ->
+                        val eventCourseName = event.toPseudoCourseName()
+                        val resolvedColor = event.colorInt?.takeIf { it in 0 until poolSize }
+                            ?: workingColorMap[eventCourseName]
+                            ?: CourseColorAllocator.allocateColor(
+                                existingNameToColor = workingColorMap,
+                                courseName = eventCourseName,
+                                poolSize = poolSize
+                            ).also { allocated ->
+                                if (eventCourseName.isNotBlank()) {
+                                    workingColorMap[eventCourseName] = allocated
+                                }
+                            }
+                        event.toPseudoCourse(weekNumber, daySlots, resolvedColor)
+                    }
                     day.toString() to mergeCourses(courses + eventCourses, daySlots, weekNumber, mode)
                 }
             }) { results -> results.toMap() }
@@ -198,7 +218,11 @@ class WeeklyScheduleViewModel(
                 } else 0L
 
                 val currentWeekCourses = cache[configPkg.mondayDate.toString()] ?: emptyList()
-                fixInvalidCourseColors(currentWeekCourses.flatMap { it.courses }, configPkg.style)
+                fixInvalidCourseColors(
+                    tableId = configPkg.settings.currentCourseTableId,
+                    courses = currentWeekCourses.flatMap { it.courses },
+                    style = configPkg.style
+                )
 
                 val wallpaperPath = appSettingsRepository.getActiveWallpaperPath(isDark)
 
@@ -265,18 +289,42 @@ class WeeklyScheduleViewModel(
     }
 
     /**
+     * 更新课程颜色，同时将当前课表中与该课程同名的所有课程实例一并更新。
+     */
+    fun updateCourseColor(courseId: String, colorIndex: Int) {
+        viewModelScope.launch {
+            val tableId = appSettingsRepository.getAppSettingsOnce().currentCourseTableId
+            if (tableId.isBlank()) return@launch
+            val validRange = _uiState.value.style.courseColorMaps.indices
+            if (colorIndex !in validRange) return@launch
+
+            val allCourses = courseTableRepository.getCoursesWithWeeksByTableId(tableId).firstOrNull()
+                ?: return@launch
+            val targetCourse = allCourses.find { it.course.id == courseId }?.course ?: return@launch
+            courseTableRepository.updateCourseColorByName(
+                tableId = tableId,
+                courseName = targetCourse.name,
+                newColorInt = colorIndex
+            )
+        }
+    }
+
+    private fun ScheduleEvent.toPseudoCourseName(): String = when (type) {
+        "EXAM" -> "[考试] $title"
+        "MAKEUP" -> "[补课] $title"
+        else -> title
+    }
+
+    /**
      * 将补课/考试事件映射为仅用于周课表渲染的伪课程。
      * 日期或时间不合法时返回 null，交由调用方跳过。
      */
     private fun ScheduleEvent.toPseudoCourse(
         weekNumber: Int,
-        timeSlots: List<TimeSlot>
+        timeSlots: List<TimeSlot>,
+        fallbackColorInt: Int
     ): CourseWithWeeks? = runCatching {
-        val name = when (type) {
-            "EXAM" -> "[考试] $title"
-            "MAKEUP" -> "[补课] $title"
-            else -> title
-        }
+        val name = toPseudoCourseName()
         val startSlot = timeSlots.find { it.startTime == startTime }
         val endSlot = timeSlots.find { it.endTime == endTime }
         val usesStandardSection = startTime != null && endTime != null &&
@@ -295,18 +343,30 @@ class WeeklyScheduleViewModel(
             isCustomTime = !usesStandardSection,
             customStartTime = if (usesStandardSection) null else startTime,
             customEndTime = if (usesStandardSection) null else endTime,
-            colorInt = colorInt ?: 0
+            colorInt = colorInt ?: fallbackColorInt
         )
         CourseWithWeeks(course, listOf(CourseWeek(course.id, weekNumber)))
     }.getOrNull()
 
-    private fun fixInvalidCourseColors(courses: List<CourseWithWeeks>, style: ScheduleGridStyle) {
+    private fun fixInvalidCourseColors(
+        tableId: String,
+        courses: List<CourseWithWeeks>,
+        style: ScheduleGridStyle
+    ) {
+        val validRange = style.courseColorMaps.indices
+        val invalidCourses = courses.filter { it.course.colorInt !in validRange }
+        if (invalidCourses.isEmpty() || tableId.isBlank()) return
+
         viewModelScope.launch {
-            val validRange = style.courseColorMaps.indices
-            courses.forEach { cw ->
-                if (cw.course.colorInt !in validRange) {
-                    courseTableRepository.updateCourseColor(cw.course.id, style.generateRandomColorIndex())
-                }
+            val poolSize = style.courseColorMaps.size.coerceAtLeast(1)
+            invalidCourses.forEach { cw ->
+                val suggested = courseTableRepository.suggestCourseColor(
+                    tableId = tableId,
+                    poolSize = poolSize,
+                    excludeCourseId = cw.course.id,
+                    courseName = cw.course.name
+                )
+                courseTableRepository.updateCourseColor(cw.course.id, suggested)
             }
         }
     }

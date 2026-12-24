@@ -117,14 +117,26 @@ class AddEditCourseViewModel(
                     flowOf(emptyList())
                 }
             ) { timeSlots, appSettings, courseConfig, currentStyle, relatedCourseWithWeeks ->
+                val currentColorMaps = currentStyle.courseColorMaps
+                val needsSuggestedColor = courseId == null &&
+                    initialPresetData?.colorIndex == null &&
+                    !_uiState.value.isDataLoaded
+                val suggestedNewColor = if (needsSuggestedColor) {
+                    courseTableRepository.suggestCourseColor(
+                        tableId = appSettings.currentCourseTableId,
+                        poolSize = currentColorMaps.size,
+                        courseName = initialPresetData?.name.orEmpty()
+                    )
+                } else {
+                    0
+                }
+
                 _uiState.update { currentState ->
                     val totalWeeks = courseConfig?.semesterTotalWeeks ?: 20
-                    val currentColorMaps = currentStyle.courseColorMaps
 
                     if (currentState.schemes.isEmpty() && !currentState.isDataLoaded) {
                         // 仅在初次加载数据时进行排序，确保进入页面时列表是整齐的
                         val schemes = if (courseId == null) {
-                            val newColor = currentStyle.generateRandomColorIndex()
                             listOf(
                                 CourseScheme(
                                     teacher = initialPresetData?.teacher.orEmpty(),
@@ -138,7 +150,7 @@ class AddEditCourseViewModel(
                                     customStartTime = initialPresetData?.customStartTime ?: "08:00",
                                     customEndTime = initialPresetData?.customEndTime ?: "09:35",
                                     weeks = initialPresetData?.presetWeeks ?: (1..totalWeeks).toSet(),
-                                    colorIndex = initialPresetData?.colorIndex ?: newColor
+                                    colorIndex = initialPresetData?.colorIndex ?: suggestedNewColor
                                 )
                             )
                         } else {

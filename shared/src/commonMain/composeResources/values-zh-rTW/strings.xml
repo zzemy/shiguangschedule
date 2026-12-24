@@ -250,6 +250,9 @@
     <string name="toast_delete_table_success">%1$s 已刪除</string>
     <string name="toast_delete_last_table_failed">不能刪除最後一個課表</string>
     <string name="a11y_current_table">目前課表</string>
+    <string name="action_auto_assign_distinct_colors">自動分配不同顏色</string>
+    <string name="snackbar_auto_assign_colors_updated">已為目前課表自動分配顏色，更新 %1$d 筆課程記錄</string>
+    <string name="snackbar_auto_assign_colors_unchanged">目前課表課程顏色已盡量區分，無需調整</string>
     <string name="item_course_management">課程管理</string>
     <string name="desc_course_management">按名稱查看和編輯所有課程</string>
 
