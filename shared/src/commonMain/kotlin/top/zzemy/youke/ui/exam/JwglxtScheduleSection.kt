@@ -2,6 +2,7 @@ package top.zzemy.youke.ui.exam
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,7 +56,10 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
@@ -76,9 +80,12 @@ import top.zzemy.youke.data.db.main.CourseWeek
 import top.zzemy.youke.data.db.main.CourseWithWeeks
 import top.zzemy.youke.data.model.CourseColorAllocator
 import top.zzemy.youke.data.model.ScheduleGridStyle
+import top.zzemy.youke.data.model.schedule_style.BorderTypeProto
 import top.zzemy.youke.data.model.schedule_style.CourseTextColorModeProto
 import top.zzemy.youke.data.nlp.SmartScheduleParser
 import top.zzemy.youke.ui.components.StatusPlaceholder
+import top.zzemy.youke.ui.theme.CourseTextColorUtils
+import top.zzemy.youke.ui.theme.CourseTextColors
 import top.zzemy.youke.ui.theme.LocalIsDarkTheme
 import top.zzemy.youke.ui.theme.YouKeRadius
 import top.zzemy.youke.ui.theme.rememberCourseTextColors
@@ -1070,6 +1077,105 @@ internal fun ScheduleEmptyWeekCard(selectedWeek: Int) {
     )
 }
 
+internal fun jwglxtCourseColorKey(entry: JwglxtScheduleEntry): String {
+    return entry.courseCode?.trim()?.takeIf { it.isNotEmpty() } ?: entry.courseName.trim()
+}
+
+/**
+ * 为教务课表条目按课程（优先课程代码，缺省回退课程名）分配确定性颜色索引。
+ *
+ * 使用 [CourseColorAllocator.allocateColors] 避免简单 hash 取模撞色，
+ * 当课程门数不超过调色盘大小时确保不同课程获得互不重复的颜色索引。
+ */
+internal fun allocateJwglxtCourseColorIndices(
+    entries: List<JwglxtScheduleEntry>,
+    poolSize: Int
+): Map<String, Int> {
+    val safePoolSize = poolSize.coerceAtLeast(1)
+    val distinctKeys = entries.mapNotNull { entry ->
+        jwglxtCourseColorKey(entry).takeIf { it.isNotEmpty() }
+    }.distinct()
+    if (distinctKeys.isEmpty()) return emptyMap()
+    return CourseColorAllocator.allocateColors(
+        existingNameToColor = emptyMap(),
+        courseNames = distinctKeys,
+        poolSize = safePoolSize
+    )
+}
+
+internal data class JwglxtCourseBlockVisuals(
+    val baseColor: Color,
+    val blockColor: Color,
+    val effectiveBackground: Color,
+    val cornerRadiusDp: Float,
+    val borderAlpha: Float,
+    val borderType: BorderTypeProto
+)
+
+internal data class JwglxtCourseBlockStyleResolved(
+    val visuals: JwglxtCourseBlockVisuals,
+    val textColors: CourseTextColors
+)
+
+/**
+ * 根据全局 [ScheduleGridStyle] 解析单个教务课程块的背景色、合成底色、圆角与边框样式。
+ */
+internal fun resolveJwglxtCourseBlockVisuals(
+    colorIndex: Int,
+    gridStyle: ScheduleGridStyle,
+    isDarkTheme: Boolean,
+    cellBackground: Color
+): JwglxtCourseBlockVisuals {
+    val palette = gridStyle.courseColorMaps.ifEmpty { ScheduleGridStyle.DEFAULT_COLOR_MAPS }
+    val safeIndex = colorIndex.coerceIn(0, palette.lastIndex)
+    val baseDual = palette[safeIndex]
+    val baseColor = if (isDarkTheme) baseDual.dark else baseDual.light
+    val blockAlpha = gridStyle.courseBlockAlphaFloat.coerceIn(0f, 1f)
+    val blockColor = baseColor.copy(alpha = blockAlpha)
+    val effectiveBackground = blockColor.compositeOver(cellBackground)
+    // 教务周视图单元格尺寸较紧凑，限制最大圆角以防窄列课程文字被裁切
+    val cornerRadiusDp = gridStyle.courseBlockCornerRadiusDp.coerceIn(0f, 12f)
+    return JwglxtCourseBlockVisuals(
+        baseColor = baseColor,
+        blockColor = blockColor,
+        effectiveBackground = effectiveBackground,
+        cornerRadiusDp = cornerRadiusDp,
+        borderAlpha = blockAlpha,
+        borderType = gridStyle.borderType
+    )
+}
+
+/**
+ * 纯逻辑解析教务课程块的完整配色（含文字对比度计算），便于在单元测试中验证。
+ */
+internal fun resolveJwglxtCourseBlockStyle(
+    colorIndex: Int,
+    gridStyle: ScheduleGridStyle,
+    isDarkTheme: Boolean,
+    cellBackground: Color,
+    fallbackTextColor: Color
+): JwglxtCourseBlockStyleResolved {
+    val visuals = resolveJwglxtCourseBlockVisuals(
+        colorIndex = colorIndex,
+        gridStyle = gridStyle,
+        isDarkTheme = isDarkTheme,
+        cellBackground = cellBackground
+    )
+    val textColors = CourseTextColorUtils.resolve(
+        background = visuals.effectiveBackground,
+        mode = gridStyle.courseTextColorMode,
+        globalColor = gridStyle.courseTextColorLong?.let(::Color),
+        fallback = fallbackTextColor,
+        tintStrength = gridStyle.courseTextTintStrength,
+        contrastTarget = gridStyle.courseTextContrastRatio,
+        sourceColor = visuals.baseColor
+    )
+    return JwglxtCourseBlockStyleResolved(
+        visuals = visuals,
+        textColors = textColors
+    )
+}
+
 /**
  * 教务课表原生周视图网格。
  *
@@ -1082,8 +1188,18 @@ internal fun JwglxtScheduleWeekGrid(
     maxSection: Int,
     todayWeekday: Int? = null,
     currentSectionPosition: Float? = null,
+    gridStyle: ScheduleGridStyle = ScheduleGridStyle(),
+    courseColorIndices: Map<String, Int>? = null,
+    selectedEntry: JwglxtScheduleEntry? = null,
     onCourseClick: (JwglxtScheduleEntry) -> Unit
 ) {
+    val palette = gridStyle.courseColorMaps.ifEmpty { ScheduleGridStyle.DEFAULT_COLOR_MAPS }
+    val resolvedColorIndices = remember(courseColorIndices, placedCourses, palette.size) {
+        courseColorIndices ?: allocateJwglxtCourseColorIndices(
+            entries = placedCourses.map { it.entry },
+            poolSize = palette.size
+        )
+    }
     val effectiveMaxSection = remember(maxSection) {
         val normalized = maxOf(12, maxSection)
         if (normalized % 2 == 0) normalized else normalized + 1
@@ -1091,7 +1207,9 @@ internal fun JwglxtScheduleWeekGrid(
     val pairCount = effectiveMaxSection / 2
     val totalGridHeight = SCHEDULE_SECTION_HEIGHT * effectiveMaxSection
     val gridLineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    val gridSurfaceColor = MaterialTheme.colorScheme.surfaceContainerLow
     val todayColumnBgColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
+    val todayCellSurfaceColor = todayColumnBgColor.compositeOver(gridSurfaceColor)
     val currentSectionAccentColor = MaterialTheme.colorScheme.primary
     val density = LocalDensity.current
     val sectionHeightPx = with(density) { SCHEDULE_SECTION_HEIGHT.toPx() }
@@ -1102,7 +1220,7 @@ internal fun JwglxtScheduleWeekGrid(
     OutlinedCard(
         shape = RoundedCornerShape(YouKeRadius.card),
         colors = CardDefaults.outlinedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            containerColor = gridSurfaceColor
         ),
         border = BorderStroke(
             width = 0.75.dp,
@@ -1240,9 +1358,21 @@ internal fun JwglxtScheduleWeekGrid(
                 Layout(
                     content = {
                         placedCourses.forEach { item ->
+                            val colorKey = jwglxtCourseColorKey(item.entry)
+                            val colorIndex = resolvedColorIndices[colorKey] ?: 0
+                            val isTodayColumn = todayWeekday != null && item.columnIndex == todayWeekday - 1
+                            val cellBackground = if (isTodayColumn) {
+                                todayCellSurfaceColor
+                            } else {
+                                gridSurfaceColor
+                            }
                             JwglxtScheduleCourseBlock(
                                 entry = item.entry,
+                                gridStyle = gridStyle,
+                                colorIndex = colorIndex,
+                                cellBackground = cellBackground,
                                 hasConflict = item.hasConflict,
+                                isSelected = selectedEntry == item.entry,
                                 onClick = { onCourseClick(item.entry) }
                             )
                         }
@@ -1334,39 +1464,66 @@ internal fun JwglxtScheduleWeekGrid(
 }
 
 /**
- * 单个教务课表课程色块：展示课程名、教室与教师，点击查看完整详情。
+ * 单个教务课表课程色块：复用全局 [ScheduleGridStyle] 渲染颜色、透明度、圆角、边框与文字对比度，
+ * 展示课程名、教室与教师，点击查看完整详情。
  */
 @Composable
 private fun JwglxtScheduleCourseBlock(
     entry: JwglxtScheduleEntry,
+    gridStyle: ScheduleGridStyle,
+    colorIndex: Int,
+    cellBackground: Color,
     hasConflict: Boolean = false,
+    isSelected: Boolean = false,
     onClick: () -> Unit
 ) {
     val isDarkTheme = LocalIsDarkTheme.current
-    val colorMaps = ScheduleGridStyle.DEFAULT_COLOR_MAPS
-    val colorIndex = remember(entry.courseCode, entry.courseName) {
-        val key = entry.courseCode?.takeIf { it.isNotBlank() } ?: entry.courseName
-        (key.hashCode() and 0x7FFFFFFF) % colorMaps.size
+    val visuals = remember(colorIndex, gridStyle, isDarkTheme, cellBackground) {
+        resolveJwglxtCourseBlockVisuals(
+            colorIndex = colorIndex,
+            gridStyle = gridStyle,
+            isDarkTheme = isDarkTheme,
+            cellBackground = cellBackground
+        )
     }
-    val baseDual = colorMaps[colorIndex]
-    val blockColor = if (isDarkTheme) baseDual.dark else baseDual.light
-    val effectiveBackground = blockColor.compositeOver(MaterialTheme.colorScheme.surface)
     val textColors = rememberCourseTextColors(
-        background = effectiveBackground,
-        mode = CourseTextColorModeProto.COURSE_TEXT_COLOR_TONAL,
-        globalColor = null,
-        tintStrength = 0.8f,
-        contrastTarget = 6.0f,
-        sourceColor = blockColor
+        background = visuals.effectiveBackground,
+        mode = gridStyle.courseTextColorMode,
+        globalColor = gridStyle.courseTextColorLong?.let(::Color),
+        tintStrength = gridStyle.courseTextTintStrength,
+        contrastTarget = gridStyle.courseTextContrastRatio,
+        sourceColor = visuals.baseColor
     )
 
-    val shape = RoundedCornerShape(6.dp)
+    val shape = RoundedCornerShape(visuals.cornerRadiusDp.dp)
+    val outlineColor = MaterialTheme.colorScheme.outline
+    val selectedBorderColor = MaterialTheme.colorScheme.primary
+    val borderModifier = when {
+        isSelected -> Modifier.border(1.5.dp, selectedBorderColor, shape)
+        visuals.borderType == BorderTypeProto.BORDER_TYPE_SOLID -> {
+            Modifier.border(1.dp, outlineColor.copy(alpha = visuals.borderAlpha), shape)
+        }
+        visuals.borderType == BorderTypeProto.BORDER_TYPE_DASHED -> {
+            Modifier.drawBehind {
+                val strokeWidth = 1.dp.toPx()
+                val dashPathEffect = PathEffect.dashPathEffect(floatArrayOf(20f, 10f), 0f)
+                drawOutline(
+                    outline = shape.createOutline(size, layoutDirection, this),
+                    color = outlineColor.copy(alpha = visuals.borderAlpha),
+                    style = Stroke(width = strokeWidth, pathEffect = dashPathEffect)
+                )
+            }
+        }
+        else -> Modifier
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .padding(1.5.dp)
+            .then(borderModifier)
             .clip(shape)
-            .background(blockColor)
+            .background(visuals.blockColor)
             .clickable(onClick = onClick)
     ) {
         Column(
@@ -1412,11 +1569,12 @@ private fun JwglxtScheduleCourseBlock(
         if (hasConflict) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopStart)
+                    .align(Alignment.TopEnd)
                     .padding(2.dp)
-                    .size(5.dp)
+                    .size(6.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.error)
+                    .border(1.dp, MaterialTheme.colorScheme.surfaceContainerLow, CircleShape)
             )
         }
     }

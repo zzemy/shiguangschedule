@@ -26,6 +26,7 @@ import top.zzemy.youke.data.api.exam.filterClassrooms
 import top.zzemy.youke.data.api.exam.semesterSortPair
 import top.zzemy.youke.data.db.main.ScheduleEvent
 import top.zzemy.youke.data.db.main.TimeSlot
+import top.zzemy.youke.data.model.ScheduleGridStyle
 import top.zzemy.youke.data.nlp.AiGradeAnalysisPromptBuilder
 import top.zzemy.youke.data.repository.AiConfigRepository
 import top.zzemy.youke.data.repository.AppSettingsRepository
@@ -149,6 +150,10 @@ class ExamCenterViewModel(
     /** 当前本地课表对应的教学周次；无法确定时为 null。 */
     val currentTeachingWeek: StateFlow<Int?> = appSettingsRepository.calculateCurrentWeekFromDb()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    /** 全局课表样式配置，随「设置 → 课表样式」实时更新。 */
+    val gridStyle: StateFlow<ScheduleGridStyle> = styleSettingsRepository.styleFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ScheduleGridStyle())
 
     /** 当前本地课表今天生效的节次作息列表。 */
     @OptIn(ExperimentalCoroutinesApi::class)

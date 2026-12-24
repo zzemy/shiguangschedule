@@ -190,6 +190,7 @@ fun ExamCenterScreen(
     val importedExams by viewModel.importedExams.collectAsState()
     val currentTeachingWeek by viewModel.currentTeachingWeek.collectAsState()
     val effectiveTimeSlots by viewModel.effectiveTimeSlots.collectAsState()
+    val gridStyle by viewModel.gridStyle.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(state.syncStatusMessage) {
@@ -252,6 +253,11 @@ fun ExamCenterScreen(
     val placedScheduleCourses = remember(state.schedule, effectiveSelectedWeek) {
         val entries = state.schedule?.entries ?: emptyList()
         layoutJwglxtScheduleWeek(entries, effectiveSelectedWeek)
+    }
+    val scheduleCourseColorIndices = remember(state.schedule, gridStyle.courseColorMaps.size) {
+        val entries = state.schedule?.entries ?: emptyList()
+        val poolSize = gridStyle.courseColorMaps.size.coerceAtLeast(1)
+        allocateJwglxtCourseColorIndices(entries, poolSize)
     }
     val maxScheduleSection = remember(placedScheduleCourses) {
         placedScheduleCourses.maxOfOrNull { it.entry.endSection } ?: 12
@@ -1079,6 +1085,9 @@ fun ExamCenterScreen(
                                         maxSection = maxScheduleSection,
                                         todayWeekday = todayWeekday,
                                         currentSectionPosition = currentSectionPosition,
+                                        gridStyle = gridStyle,
+                                        courseColorIndices = scheduleCourseColorIndices,
+                                        selectedEntry = selectedScheduleEntryForDetail,
                                         onCourseClick = { entry -> selectedScheduleEntryForDetail = entry }
                                     )
                                 }

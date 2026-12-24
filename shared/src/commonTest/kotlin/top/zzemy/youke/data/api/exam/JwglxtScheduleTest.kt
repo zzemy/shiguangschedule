@@ -1,15 +1,26 @@
 package top.zzemy.youke.data.api.exam
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.toArgb
 import top.zzemy.youke.data.db.main.Course
 import top.zzemy.youke.data.db.main.CourseWeek
 import top.zzemy.youke.data.db.main.CourseWithWeeks
+import top.zzemy.youke.data.model.DualColor
+import top.zzemy.youke.data.model.ScheduleGridStyle
+import top.zzemy.youke.data.model.schedule_style.BorderTypeProto
+import top.zzemy.youke.data.model.schedule_style.CourseTextColorModeProto
+import top.zzemy.youke.ui.exam.allocateJwglxtCourseColorIndices
 import top.zzemy.youke.ui.exam.computeCurrentSectionLinePosition
 import top.zzemy.youke.ui.exam.countTodayWeekCourses
 import top.zzemy.youke.ui.exam.findNextUpcomingCourse
 import top.zzemy.youke.ui.exam.isLegacyAutoScheduleRemark
+import top.zzemy.youke.ui.exam.jwglxtCourseColorKey
 import top.zzemy.youke.ui.exam.layoutJwglxtScheduleWeek
 import top.zzemy.youke.ui.exam.planJwglxtScheduleImport
+import top.zzemy.youke.ui.exam.resolveJwglxtCourseBlockStyle
 import top.zzemy.youke.ui.exam.summarizeScheduleForImport
+import top.zzemy.youke.ui.theme.CourseTextColorUtils
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -786,5 +797,135 @@ class JwglxtScheduleTest {
             listOf("ID1001", "DM2002", "BM3003", "DH4004", "CC5005"),
             schedule.entries.map { it.courseCode }
         )
+    }
+
+    @Test
+    fun allocateJwglxtCourseColorIndices_avoidsCollisionsAndReusesSameCourseColor() {
+        val entries = (1..12).map { idx ->
+            JwglxtScheduleEntry(
+                courseName = "课程$idx",
+                weekday = ((idx - 1) % 5) + 1,
+                startSection = 1,
+                endSection = 2,
+                weeks = setOf(1),
+                weekText = "1周",
+                courseCode = "C${idx.toString().padStart(3, '0')}"
+            )
+        } + listOf(
+            // 同课多时段：与第 1 门课程同 courseCode，应复用同色号
+            JwglxtScheduleEntry(
+                courseName = "课程1",
+                weekday = 3,
+                startSection = 3,
+                endSection = 4,
+                weeks = setOf(1),
+                weekText = "1周",
+                courseCode = " C001 "
+            ),
+            // 超出色盘大小后按最少使用次数循环分配，且缺省 courseCode 时回退课程名
+            JwglxtScheduleEntry(
+                courseName = "额外课程",
+                weekday = 4,
+                startSection = 5,
+                endSection = 6,
+                weeks = setOf(1),
+                weekText = "1周",
+                courseCode = null
+            )
+        )
+
+        val map = allocateJwglxtCourseColorIndices(entries, poolSize = 12)
+        val first12Indices = (1..12).map { idx -> map.getValue("C${idx.toString().padStart(3, '0')}") }
+        assertEquals(12, first12Indices.distinct().size)
+        assertEquals(first12Indices.first(), map[jwglxtCourseColorKey(entries[12])])
+        assertEquals(0, map["额外课程"])
+    }
+
+    @Test
+    fun resolveJwglxtCourseBlockStyle_appliesCustomPaletteAlphaCornerBorderAndTonalContrast() {
+        val customPalette = listOf(
+            DualColor(light = Color(0xFF42A5F5), dark = Color(0xFF1565C0)),
+            DualColor(light = Color(0xFFFF7043), dark = Color(0xFFBF360C))
+        )
+        val style = ScheduleGridStyle(
+            courseColorMaps = customPalette,
+            courseBlockAlphaFloat = 0.5f,
+            courseBlockCornerRadiusDp = 18f,
+            borderType = BorderTypeProto.BORDER_TYPE_SOLID,
+            courseTextColorMode = CourseTextColorModeProto.COURSE_TEXT_COLOR_TONAL,
+            courseTextTintStrength = 0.8f,
+            courseTextContrastRatio = 6.0f
+        )
+
+        val lightCell = Color(0xFFF7F2FA)
+        val lightResolved = resolveJwglxtCourseBlockStyle(
+            colorIndex = 1,
+            gridStyle = style,
+            isDarkTheme = false,
+            cellBackground = lightCell,
+            fallbackTextColor = Color.Black
+        )
+        assertEquals(customPalette[1].light, lightResolved.visuals.baseColor)
+        assertEquals(customPalette[1].light.copy(alpha = 0.5f), lightResolved.visuals.blockColor)
+        assertEquals(0.5f, lightResolved.visuals.borderAlpha)
+        assertEquals(12f, lightResolved.visuals.cornerRadiusDp)
+        assertEquals(BorderTypeProto.BORDER_TYPE_SOLID, lightResolved.visuals.borderType)
+        val expectedLightEffective = customPalette[1].light.copy(alpha = 0.5f).compositeOver(lightCell)
+        assertEquals(expectedLightEffective, lightResolved.visuals.effectiveBackground)
+        assertEquals(1f, lightResolved.textColors.primary.alpha)
+        assertTrue(
+            CourseTextColorUtils.contrastRatio(
+                lightResolved.textColors.primary,
+                lightResolved.visuals.effectiveBackground
+            ) >= 4.5f
+        )
+
+        val darkCell = Color(0xFF141218)
+        val darkResolved = resolveJwglxtCourseBlockStyle(
+            colorIndex = 1,
+            gridStyle = style,
+            isDarkTheme = true,
+            cellBackground = darkCell,
+            fallbackTextColor = Color.White
+        )
+        assertEquals(customPalette[1].dark, darkResolved.visuals.baseColor)
+        assertEquals(customPalette[1].dark.copy(alpha = 0.5f), darkResolved.visuals.blockColor)
+        assertEquals(1f, darkResolved.textColors.primary.alpha)
+        assertTrue(
+            CourseTextColorUtils.contrastRatio(
+                darkResolved.textColors.primary,
+                darkResolved.visuals.effectiveBackground
+            ) >= 4.5f
+        )
+    }
+
+    @Test
+    fun resolveJwglxtCourseBlockStyle_globalTextColorUsesConfiguredColorOrFallback() {
+        val customTextColor = Color(0xFF223344)
+        val styleWithGlobal = ScheduleGridStyle(
+            courseBlockAlphaFloat = 0.35f,
+            courseBlockCornerRadiusDp = 6f,
+            courseTextColorMode = CourseTextColorModeProto.COURSE_TEXT_COLOR_GLOBAL,
+            courseTextColorLong = customTextColor.toArgb().toLong()
+        )
+        val resolvedCustom = resolveJwglxtCourseBlockStyle(
+            colorIndex = 0,
+            gridStyle = styleWithGlobal,
+            isDarkTheme = false,
+            cellBackground = Color.White,
+            fallbackTextColor = Color.Black
+        )
+        assertEquals(customTextColor, resolvedCustom.textColors.primary)
+        assertEquals(6f, resolvedCustom.visuals.cornerRadiusDp)
+
+        val styleWithDefaultFallback = styleWithGlobal.copy(courseTextColorLong = null)
+        val resolvedFallback = resolveJwglxtCourseBlockStyle(
+            colorIndex = 0,
+            gridStyle = styleWithDefaultFallback,
+            isDarkTheme = true,
+            cellBackground = Color.Black,
+            fallbackTextColor = Color.White
+        )
+        assertEquals(Color.White, resolvedFallback.textColors.primary)
     }
 }
