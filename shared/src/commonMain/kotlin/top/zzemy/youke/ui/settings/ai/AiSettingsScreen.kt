@@ -30,8 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -48,7 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -114,10 +113,11 @@ fun AiSettingsScreen(
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopAppBar(
+            CenterAlignedTopAppBar(
                 title = {
                     Text(
                         text = "AI 设置",
+                        style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
                 },
@@ -128,7 +128,11 @@ fun AiSettingsScreen(
                             contentDescription = stringResource(Res.string.a11y_back)
                         )
                     }
-                }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surface
+                )
             )
         },
         snackbarHost = {
@@ -234,21 +238,22 @@ fun AiSettingsContent(
                 }
             }
 
-            // 解密失败警告卡
+            // 解密失败提示（轻量描边提示条）
             AnimatedVisibility(visible = state.decryptionError) {
-                Card(
+                Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(YouKeRadius.cardLarge),
-                    elevation = CardDefaults.cardElevation(defaultElevation = YouKeElevation.none),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
+                    shape = RoundedCornerShape(YouKeRadius.control),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.24f),
+                    border = BorderStroke(
+                        YouKeStroke.hairline,
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.25f)
                     )
                 ) {
                     Text(
                         text = "本地保存的 API Key 解密失败（可能由于系统密钥变更或设备迁移），请重新输入并保存。",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(YouKeSpacing.cardPadding)
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                     )
                 }
             }
@@ -346,6 +351,7 @@ fun AiSettingsContent(
                                 FilterChip(
                                     selected = state.selectedPreset == preset,
                                     onClick = { onPresetSelected(preset) },
+                                    shape = RoundedCornerShape(10.dp),
                                     label = { Text(preset.displayName, maxLines = 1, softWrap = false) }
                                 )
                             }
@@ -454,6 +460,7 @@ fun AiSettingsContent(
                                 FilterChip(
                                     selected = state.timeoutSeconds == seconds,
                                     onClick = { onTimeoutSecondsChanged(seconds) },
+                                    shape = RoundedCornerShape(10.dp),
                                     label = { Text("${seconds}s", maxLines = 1, softWrap = false) }
                                 )
                             }
@@ -577,18 +584,22 @@ fun AiSettingsContent(
             Column(modifier = Modifier.fillMaxWidth()) {
                 HorizontalDivider(
                     thickness = YouKeStroke.hairline,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
                 )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = YouKeSpacing.pageHorizontal, vertical = YouKeSpacing.sm),
+                        .padding(horizontal = YouKeSpacing.pageHorizontal, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
                 ) {
                     OutlinedButton(
                         onClick = onTestConnection,
                         enabled = !state.isTesting && !state.isSaving,
                         shape = RoundedCornerShape(YouKeRadius.button),
+                        border = BorderStroke(
+                            YouKeStroke.hairline,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                        ),
                         modifier = Modifier
                             .weight(1f)
                             .defaultMinSize(minHeight = 46.dp)
@@ -610,7 +621,7 @@ fun AiSettingsContent(
                         enabled = !state.isSaving && !state.isTesting,
                         shape = RoundedCornerShape(YouKeRadius.button),
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(1.35f)
                             .defaultMinSize(minHeight = 46.dp)
                     ) {
                         if (state.isSaving) {

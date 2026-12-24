@@ -1,7 +1,11 @@
 package top.zzemy.youke.ui.ai
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -17,12 +21,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,7 +36,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -50,7 +52,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -73,6 +77,7 @@ import top.zzemy.youke.data.nlp.CourseChangeAction
 import top.zzemy.youke.data.nlp.CourseChangeEditDraft
 import top.zzemy.youke.data.nlp.CourseChangePlanner
 import top.zzemy.youke.data.nlp.CourseChangePreviewItem
+import top.zzemy.youke.ui.theme.LocalIsDarkTheme
 import top.zzemy.youke.ui.theme.YouKeElevation
 import top.zzemy.youke.ui.theme.YouKeRadius
 import top.zzemy.youke.ui.theme.YouKeSpacing
@@ -81,6 +86,7 @@ import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.action_cancel
 import youke.shared.generated.resources.action_confirm
 import youke.shared.generated.resources.calendar_today_24px
+import youke.shared.generated.resources.check_24px
 import youke.shared.generated.resources.edit_24px
 import youke.shared.generated.resources.update_24px
 import kotlin.time.Instant
@@ -96,20 +102,118 @@ private val WEEKDAY_OPTIONS = listOf(
 )
 
 @Composable
+internal fun rememberSuccessAccentColor(): Color =
+    if (LocalIsDarkTheme.current) Color(0xFF66D19E) else Color(0xFF1F8456)
+
+@Composable
+internal fun rememberWarningAccentColor(): Color =
+    if (LocalIsDarkTheme.current) Color(0xFFFFB74D) else Color(0xFFC27200)
+
+@Composable
 internal fun PreviewBadgeChip(
     text: String,
     accent: Color
 ) {
     Surface(
-        color = accent.copy(alpha = 0.09f),
-        shape = RoundedCornerShape(6.dp)
+        color = accent.copy(alpha = 0.08f),
+        shape = RoundedCornerShape(5.dp)
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Medium,
             color = accent,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+        )
+    }
+}
+
+@Composable
+private fun LowKeyTypeLabel(text: String) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
+        shape = RoundedCornerShape(5.dp)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+        )
+    }
+}
+
+@Composable
+private fun PreviewCircleCheckbox(
+    checked: Boolean,
+    enabled: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(
+                enabled = enabled,
+                role = Role.Checkbox,
+                onClickLabel = if (checked) "取消勾选" else "勾选",
+                onClick = onToggle
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(20.dp)
+                .clip(CircleShape)
+                .then(
+                    when {
+                        checked -> Modifier.background(MaterialTheme.colorScheme.primary, CircleShape)
+                        enabled -> Modifier.border(
+                            width = 1.5.dp,
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                            shape = CircleShape
+                        )
+                        else -> Modifier.border(
+                            width = 1.25.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                            shape = CircleShape
+                        )
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            if (checked) {
+                Icon(
+                    painter = painterResource(Res.drawable.check_24px),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppliedInlineTag() {
+    val successColor = rememberSuccessAccentColor()
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Icon(
+            painter = painterResource(Res.drawable.check_24px),
+            contentDescription = null,
+            tint = successColor,
+            modifier = Modifier.size(13.dp)
+        )
+        Text(
+            text = "已应用",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = successColor
         )
     }
 }
@@ -123,23 +227,32 @@ internal fun PreviewEditIconButton(
     IconButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.size(36.dp)
+        modifier = modifier.size(48.dp)
     ) {
         Icon(
             painter = painterResource(Res.drawable.edit_24px),
             contentDescription = "编辑",
             tint = if (enabled) {
-                MaterialTheme.colorScheme.onSurfaceVariant
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
             } else {
-                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.32f)
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.30f)
             },
             modifier = Modifier.size(18.dp)
         )
     }
 }
 
+internal fun deduplicateCandidateDetail(detail: String?, weekLabel: String?): String? {
+    val trimmed = detail?.trim()?.takeIf { it.isNotBlank() } ?: return null
+    val week = weekLabel?.trim()?.takeIf { it.isNotBlank() } ?: return trimmed
+    val parts = trimmed.split("·")
+        .map { it.trim() }
+        .filter { it.isNotBlank() && it != week }
+    return parts.joinToString(" · ").takeIf { it.isNotBlank() }
+}
+
 /**
- * AI 助手与今日页共用的课程/考试变更预览卡片。
+ * AI 助手与今日页共用的课程/考试变更预览条目。
  */
 @Composable
 internal fun SharedCourseChangeItemCard(
@@ -149,129 +262,151 @@ internal fun SharedCourseChangeItemCard(
     checkboxEnabled: Boolean,
     editEnabled: Boolean,
     onToggle: () -> Unit,
-    onEdit: () -> Unit
+    onEdit: () -> Unit,
+    embedded: Boolean = false
 ) {
-    val (actionLabel, accentColor) = courseChangeActionMeta(item.change)
+    val (actionLabel, _) = courseChangeActionMeta(item.change)
+    val warningColor = rememberWarningAccentColor()
 
-    val containerColor = when {
-        applied -> Color(0xFF2E9E6B).copy(alpha = 0.08f)
-        !item.canApply -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
-        selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-        else -> MaterialTheme.colorScheme.surface
-    }
-
-    OutlinedCard(
-        onClick = onToggle,
-        enabled = checkboxEnabled,
-        shape = RoundedCornerShape(YouKeRadius.control),
-        border = BorderStroke(
-            width = YouKeStroke.hairline,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
-        ),
-        colors = CardDefaults.outlinedCardColors(
-            containerColor = containerColor,
-            disabledContainerColor = containerColor
-        ),
-        modifier = Modifier.fillMaxWidth()
-    ) {
+    val rowContent: @Composable () -> Unit = {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 4.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                .then(
+                    if (!applied && editEnabled) {
+                        Modifier.clickable(onClick = onEdit)
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(
+                    start = if (applied) 12.dp else 0.dp,
+                    end = if (applied) 12.dp else 2.dp,
+                    top = 10.dp,
+                    bottom = 10.dp
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Checkbox(
-                checked = applied || selected,
-                enabled = checkboxEnabled,
-                onCheckedChange = { if (checkboxEnabled) onToggle() }
-            )
+            if (!applied) {
+                PreviewCircleCheckbox(
+                    checked = selected,
+                    enabled = checkboxEnabled,
+                    onToggle = onToggle
+                )
+            }
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    PreviewBadgeChip(text = actionLabel, accent = accentColor)
+                    LowKeyTypeLabel(text = actionLabel)
                     if (applied) {
-                        PreviewBadgeChip(text = "已应用", accent = Color(0xFF2E9E6B))
+                        AppliedInlineTag()
                     } else if (!item.canApply) {
-                        PreviewBadgeChip(
+                        Text(
                             text = when (item.change.action) {
                                 CourseChangeAction.ADD_COURSE -> "未解析"
                                 CourseChangeAction.EXAM_CHANGE -> "未匹配到已导入考试"
                                 else -> "未匹配"
                             },
-                            accent = MaterialTheme.colorScheme.error
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.error
                         )
                     } else if (!item.warningMessage.isNullOrBlank()) {
-                        PreviewBadgeChip(text = "冲突提醒", accent = Color(0xFFE68A00))
+                        Text(
+                            text = "时间冲突",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = warningColor
+                        )
                     }
                 }
                 Text(
                     text = item.change.courseName,
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (applied) {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 val arrangementText = when {
                     item.originalSummary != null && item.targetSummary != null ->
                         "${item.originalSummary} → ${item.targetSummary}"
-                    item.targetSummary != null ->
-                        if (item.change.action == CourseChangeAction.ADD_COURSE) {
-                            "新增课程：${item.targetSummary}"
-                        } else {
-                            "新安排：${item.targetSummary}"
-                        }
-                    item.originalSummary != null -> "原安排：${item.originalSummary}"
+                    item.targetSummary != null -> item.targetSummary
+                    item.originalSummary != null -> "原 ${item.originalSummary}"
                     else -> null
                 }
                 arrangementText?.let { summary ->
                     Text(
                         text = summary,
                         style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = if (item.canApply) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
+                        color = if (item.canApply && !applied) {
                             MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
                         }
                     )
                 }
-                item.warningMessage?.takeIf { it.isNotBlank() && item.canApply }?.let { warning ->
+                item.warningMessage?.takeIf { it.isNotBlank() && item.canApply && !applied }?.let { warning ->
                     Text(
                         text = warning,
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFE68A00)
+                        color = warningColor
                     )
                 }
                 item.change.reason?.takeIf { it.isNotBlank() }?.let { reason ->
                     Text(
-                        text = "说明：$reason",
+                        text = reason,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (!item.canApply) {
+                if (!item.canApply && !applied) {
                     Text(
-                        text = item.mismatchReason ?: "未匹配到本地课程，无法勾选应用",
+                        text = item.mismatchReason ?: "未匹配到本地课程，点此编辑调整",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error
                     )
                 }
             }
-            PreviewEditIconButton(
-                enabled = editEnabled,
-                onClick = onEdit
-            )
+            if (!applied) {
+                PreviewEditIconButton(
+                    enabled = editEnabled,
+                    onClick = onEdit
+                )
+            }
+        }
+    }
+
+    if (embedded) {
+        rowContent()
+    } else {
+        Surface(
+            shape = RoundedCornerShape(YouKeRadius.control),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(
+                width = YouKeStroke.hairline,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            rowContent()
         }
     }
 }
 
 /**
- * AI 助手与今日页共用的日程/考试候选项预览卡片。
+ * AI 助手与今日页共用的日程/考试候选项预览条目。
  */
 @Composable
 internal fun SharedEventCandidateItemCard(
@@ -283,56 +418,63 @@ internal fun SharedEventCandidateItemCard(
     editEnabled: Boolean,
     onToggle: () -> Unit,
     onEdit: () -> Unit,
-    onFillToForm: (() -> Unit)? = null
+    onFillToForm: (() -> Unit)? = null,
+    embedded: Boolean = false
 ) {
-    val (typeLabel, accentColor) = when (candidate.type) {
-        "EXAM" -> "考试" to Color(0xFFE0523F)
-        "MAKEUP" -> "补课" to Color(0xFF2E9E6B)
-        else -> "日程" to Color(0xFF3B78E7)
+    val typeLabel = when (candidate.type) {
+        "EXAM" -> "考试"
+        "MAKEUP" -> "补课"
+        else -> "日程"
     }
     val timeLabel = when {
         candidate.isAllDay || candidate.startTime.isNullOrBlank() -> "全天"
         candidate.endTime.isNullOrBlank() -> candidate.startTime
-        else -> "${candidate.startTime} - ${candidate.endTime}"
+        else -> "${candidate.startTime}-${candidate.endTime}"
     }
-    val containerColor = when {
-        applied -> Color(0xFF2E9E6B).copy(alpha = 0.08f)
-        !candidate.canApply -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
-        showCheckbox && selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-        else -> MaterialTheme.colorScheme.surface
+    val cleanDetail = remember(candidate.detail, candidate.weekLabel) {
+        deduplicateCandidateDetail(candidate.detail, candidate.weekLabel)
+    }
+    val secondaryLine = remember(
+        candidate.weekLabel,
+        candidate.date,
+        timeLabel,
+        candidate.location,
+        candidate.teacher
+    ) {
+        listOfNotNull(
+            candidate.weekLabel?.takeIf { it.isNotBlank() },
+            "${candidate.date} $timeLabel",
+            candidate.location?.takeIf { it.isNotBlank() },
+            candidate.teacher?.takeIf { it.isNotBlank() }
+        ).joinToString(" · ")
     }
 
-    OutlinedCard(
-        onClick = {
-            if (showCheckbox) {
-                if (checkboxEnabled) onToggle()
-            } else {
-                onFillToForm?.invoke()
-            }
-        },
-        enabled = if (showCheckbox) checkboxEnabled else onFillToForm != null,
-        shape = RoundedCornerShape(YouKeRadius.control),
-        border = BorderStroke(
-            width = YouKeStroke.hairline,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
-        ),
-        colors = CardDefaults.outlinedCardColors(
-            containerColor = containerColor,
-            disabledContainerColor = containerColor
-        ),
-        modifier = Modifier.fillMaxWidth()
-    ) {
+    val rowContent: @Composable () -> Unit = {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = if (showCheckbox) 4.dp else 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                .then(
+                    when {
+                        !showCheckbox && onFillToForm != null ->
+                            Modifier.clickable(onClick = onFillToForm)
+                        !applied && editEnabled ->
+                            Modifier.clickable(onClick = onEdit)
+                        else -> Modifier
+                    }
+                )
+                .padding(
+                    start = if (showCheckbox && !applied) 0.dp else 12.dp,
+                    end = if (applied && onFillToForm == null) 12.dp else 2.dp,
+                    top = 10.dp,
+                    bottom = 10.dp
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (showCheckbox) {
-                Checkbox(
-                    checked = applied || selected,
+            if (showCheckbox && !applied) {
+                PreviewCircleCheckbox(
+                    checked = selected,
                     enabled = checkboxEnabled,
-                    onCheckedChange = { if (checkboxEnabled) onToggle() }
+                    onToggle = onToggle
                 )
             }
             Column(
@@ -341,94 +483,106 @@ internal fun SharedEventCandidateItemCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    PreviewBadgeChip(text = typeLabel, accent = accentColor)
-                    candidate.weekLabel?.takeIf { it.isNotBlank() }?.let { weekBadge ->
-                        PreviewBadgeChip(text = weekBadge, accent = MaterialTheme.colorScheme.secondary)
-                    }
+                    LowKeyTypeLabel(text = typeLabel)
                     if (applied) {
-                        PreviewBadgeChip(text = "已应用", accent = Color(0xFF2E9E6B))
+                        AppliedInlineTag()
                     } else if (!candidate.canApply) {
-                        PreviewBadgeChip(text = "不可应用", accent = MaterialTheme.colorScheme.error)
+                        Text(
+                            text = "不可应用",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.error
+                        )
                     }
                 }
                 Text(
                     text = candidate.title,
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (applied) {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "${candidate.date} · $timeLabel",
+                    text = secondaryLine,
                     style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
-                    color = if (candidate.canApply) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
+                    color = if (candidate.canApply && !applied) {
                         MaterialTheme.colorScheme.onSurfaceVariant
-                    }
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                    },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
-                candidate.location?.takeIf { it.isNotBlank() }?.let { location ->
+                cleanDetail?.let { note ->
                     Text(
-                        text = "地点：$location",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                candidate.teacher?.takeIf { it.isNotBlank() }?.let { teacher ->
-                    Text(
-                        text = "教师：$teacher",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                candidate.detail?.takeIf { it.isNotBlank() }?.let { detail ->
-                    Text(
-                        text = "备注：$detail",
+                        text = note,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (!candidate.canApply) {
+                if (!candidate.canApply && !applied) {
                     Text(
-                        text = candidate.invalidReason ?: "该日程当前不可应用",
+                        text = candidate.invalidReason ?: "该日程当前不可应用，点此编辑",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error
                     )
                 }
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                PreviewEditIconButton(
-                    enabled = editEnabled,
-                    onClick = onEdit
-                )
-                if (onFillToForm != null) {
-                    OutlinedButton(
-                        onClick = onFillToForm,
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        modifier = Modifier.height(32.dp)
-                    ) {
-                        Text(
-                            text = "填入表单",
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            softWrap = false
+            if (!applied || onFillToForm != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (!applied) {
+                        PreviewEditIconButton(
+                            enabled = editEnabled,
+                            onClick = onEdit
                         )
+                    }
+                    if (onFillToForm != null) {
+                        OutlinedButton(
+                            onClick = onFillToForm,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .height(32.dp)
+                        ) {
+                            Text(
+                                text = "填入表单",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
             }
+        }
+    }
+
+    if (embedded) {
+        rowContent()
+    } else {
+        Surface(
+            shape = RoundedCornerShape(YouKeRadius.control),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(
+                width = YouKeStroke.hairline,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            rowContent()
         }
     }
 }
