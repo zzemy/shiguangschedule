@@ -175,4 +175,28 @@ class EmptyClassroomIntentParserTest {
         assertTrue(resolved.onlyBorrowable)
         assertNotNull(resolved.periodSummary)
     }
+
+    @Test
+    fun handlesCrossYearDatesAndMultiCampusMultiPeriodQueries() {
+        val crossYearResolved = EmptyClassroomIntentParser.mergeAndResolve(
+            aiParams = null,
+            inputText = "1月4日下午仙林有空教室吗",
+            today = today,
+            currentWeek = currentWeek,
+            semesterStartDate = semesterStart
+        )
+        assertEquals(LocalDate(2027, 1, 4), crossYearResolved.date)
+        assertEquals("仙林", crossYearResolved.campusLabel)
+
+        val multiResolved = EmptyClassroomIntentParser.mergeAndResolve(
+            aiParams = null,
+            inputText = "明天上午和下午仙林和本部哪里有空教室",
+            today = today,
+            currentWeek = currentWeek,
+            semesterStartDate = semesterStart
+        )
+        assertEquals("仙林", multiResolved.campusLabel)
+        assertTrue(multiResolved.assumptions.any { it.contains("多个校区") })
+        assertTrue(multiResolved.assumptions.any { it.contains("多个时段") })
+    }
 }

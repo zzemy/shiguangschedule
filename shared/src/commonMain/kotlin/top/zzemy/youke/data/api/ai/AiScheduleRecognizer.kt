@@ -105,7 +105,10 @@ class AiScheduleRecognizer(
         timeSlots: List<TimeSlot> = emptyList(),
         userImageUrls: List<String> = emptyList(),
         allExams: List<ScheduleEvent> = emptyList(),
-        todayEvents: List<ScheduleEvent> = emptyList()
+        todayEvents: List<ScheduleEvent> = emptyList(),
+        hasCourseTable: Boolean = true,
+        isHoliday: Boolean = false,
+        semesterTotalWeeks: Int? = null
     ): AiAssistantParsedResponse {
         val trimmedInput = userMessage.trim()
         val validImages = userImageUrls.map { it.trim() }.filter { it.isNotEmpty() }
@@ -128,7 +131,10 @@ class AiScheduleRecognizer(
             timeSlots = timeSlots,
             userImageUrls = validImages,
             allExams = allExams,
-            todayEvents = todayEvents
+            todayEvents = todayEvents,
+            hasCourseTable = hasCourseTable,
+            isHoliday = isHoliday,
+            semesterTotalWeeks = semesterTotalWeeks
         )
     }
 
@@ -146,7 +152,10 @@ class AiScheduleRecognizer(
         timeSlots: List<TimeSlot> = emptyList(),
         userImageUrls: List<String> = emptyList(),
         allExams: List<ScheduleEvent> = emptyList(),
-        todayEvents: List<ScheduleEvent> = emptyList()
+        todayEvents: List<ScheduleEvent> = emptyList(),
+        hasCourseTable: Boolean = true,
+        isHoliday: Boolean = false,
+        semesterTotalWeeks: Int? = null
     ): AiAssistantParsedResponse {
         val trimmedInput = userMessage.trim()
         val validImages = userImageUrls.map { it.trim() }.filter { it.isNotEmpty() }
@@ -159,17 +168,21 @@ class AiScheduleRecognizer(
             upcomingExams = upcomingExams,
             allCourses = allCourses,
             timeSlots = timeSlots,
-            todayEvents = todayEvents
+            todayEvents = todayEvents,
+            hasCourseTable = hasCourseTable,
+            isHoliday = isHoliday,
+            semesterTotalWeeks = semesterTotalWeeks
         )
 
         val userChatMessage = AiVisionImageUtils.buildVisionUserMessage(
             text = trimmedInput,
             imageDataUrls = validImages
         )
+        val trimmedHistory = trimConversationHistory(conversationHistory)
 
         val messages = buildList {
             add(AiChatMessage.system(systemPrompt))
-            addAll(conversationHistory.filter { it.role != AiChatMessage.ROLE_SYSTEM })
+            addAll(trimmedHistory)
             add(userChatMessage)
         }
 
@@ -183,7 +196,7 @@ class AiScheduleRecognizer(
         val parsed = AiAssistantResponseParser.parse(rawContent).getOrElse { firstParseError ->
             // 仅在模型返回异常结构时做 1 次严格 JSON 提醒重试；API/网络/鉴权/限流错误已在上一步直接抛出
             val retryMessages = messages + listOf(
-                AiChatMessage.assistant(rawContent),
+                AiChatMessage.assistant(rawContent.take(2_000)),
                 AiChatMessage.user(
                     "请严格仅输出一个合法的 JSON 对象（包含 intent、reply、emptyClassroomQuery、events、courseChanges），不要输出额外说明或残缺 JSON。"
                 )
@@ -289,23 +302,23 @@ class AiScheduleRecognizer(
         if (error is CancellationException) throw error
         return when (error) {
             is AiClientException.WifiRequired ->
-                error.message ?: "已开启「仅 Wi-Fi 使用」，当前网络不可用"
+                error.message ?: "已开启「仅 Wi-Fi 使用」，当前网络不可用，请连接 Wi-Fi 或在 AI 设置中关闭限制"
             is AiClientException.InvalidConfig ->
-                error.message ?: "AI 尚未启用或配置不完整"
+                error.message ?: "AI 尚未启用或配置不完整，请前往 AI 设置检查"
             is AiClientException.AuthError ->
-                error.message ?: "API Key 无效或无权访问该模型"
+                error.message ?: "API Key 无效或无权访问该模型，请前往 AI 设置检查密钥"
             is AiClientException.RateLimitError ->
-                error.message ?: "AI 请求过于频繁或余额不足，请稍后再试"
+                error.message ?: "AI 请求过于频繁或账户余额不足，请稍后再试"
             is AiClientException.ModelOrEndpointError -> {
-                val base = error.message ?: "AI 接口地址或模型配置有误"
+                val base = error.message ?: "AI 接口地址或模型名称配置有误，请前往 AI 设置检查"
                 if (hasImage) {
-                    "当前模型或接口可能不支持图片识别，请更换支持视觉（Vision）的模型后再试：$base"
+                    "当前模型或接口可能不支持图片识别，请前往 AI 设置更换支持视觉（Vision）的模型后再试：$base"
                 } else {
                     base
                 }
             }
             is AiClientException.NetworkError ->
-                error.message ?: "网络连接失败或超时，请稍后重试"
+                error.message ?: "网络连接失败或超时，请检查网络后重试"
             is AiClientException.ResponseFormatError ->
                 if (hasImage) {
                     "AI 未返回有效 JSON 格式（当前模型可能不支持图片识别），请重试或更换支持图片的模型"
@@ -324,12 +337,67 @@ class AiScheduleRecognizer(
                 } else {
                     "${error.message ?: "未解析出有效日程"}，可使用下方本地识别或手动填写"
                 }
-            else ->
-                error.message?.takeIf { it.isNotBlank() } ?: if (forAssistant) {
+            else -> {
+                val safeMsg = error.message?.let { OpenAiCompatibleClient.sanitizeSecrets(it) }
+                    ?.takeIf { it.isNotBlank() }
+                safeMsg ?: if (forAssistant) {
                     "AI 回复失败，请稍后重试"
                 } else {
                     "AI 识别失败，请稍后重试"
                 }
+            }
+        }
+    }
+
+    companion object {
+        const val MAX_HISTORY_MESSAGES = 8
+        const val MAX_HISTORY_TOTAL_CHARS = 4_000
+        const val MAX_HISTORY_ITEM_CHARS = 800
+
+        /**
+         * 裁剪对话历史以控制上下文长度：保留最近 [maxMessages] 条且总字符数不超过 [maxTotalChars]，
+         * 单条超过 [maxItemChars] 自动截断；始终保持时间顺序，且绝不影响 system 上下文与当前用户消息。
+         */
+        fun trimConversationHistory(
+            history: List<AiChatMessage>,
+            maxMessages: Int = MAX_HISTORY_MESSAGES,
+            maxTotalChars: Int = MAX_HISTORY_TOTAL_CHARS,
+            maxItemChars: Int = MAX_HISTORY_ITEM_CHARS
+        ): List<AiChatMessage> {
+            if (history.isEmpty() || maxMessages <= 0 || maxTotalChars <= 0) return emptyList()
+            val filtered = history.filter { msg ->
+                msg.role != AiChatMessage.ROLE_SYSTEM &&
+                    (!msg.text.isNullOrBlank() || msg.imageUrls.isNotEmpty())
+            }
+            if (filtered.isEmpty()) return emptyList()
+
+            val keptReversed = mutableListOf<AiChatMessage>()
+            var remainingBudget = maxTotalChars
+
+            for (msg in filtered.asReversed()) {
+                if (keptReversed.size >= maxMessages) break
+                val rawText = msg.text.orEmpty().trim()
+                val cappedText = if (rawText.length > maxItemChars) {
+                    rawText.take(maxItemChars).trimEnd() + "…"
+                } else {
+                    rawText
+                }
+                val cost = cappedText.length.coerceAtLeast(1)
+                if (keptReversed.isNotEmpty() && cost > remainingBudget) {
+                    break
+                }
+                val finalText = if (cost > remainingBudget && remainingBudget > 1) {
+                    cappedText.take(remainingBudget - 1).trimEnd() + "…"
+                } else {
+                    cappedText
+                }
+                // 历史消息不重复回传旧图片的 base64，避免请求体膨胀
+                keptReversed.add(msg.copy(text = finalText, imageUrls = emptyList()))
+                remainingBudget -= finalText.length.coerceAtLeast(1)
+                if (remainingBudget <= 0) break
+            }
+
+            return keptReversed.asReversed()
         }
     }
 }

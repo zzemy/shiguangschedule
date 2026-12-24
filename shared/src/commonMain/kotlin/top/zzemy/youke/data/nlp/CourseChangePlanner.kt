@@ -127,9 +127,10 @@ object CourseChangePlanner {
         val examOperations = mutableListOf<ExamChangeDbOperation>()
         val previews = mutableListOf<CourseChangePreviewItem>()
         val skipped = mutableListOf<CourseChangePreviewItem>()
+        val appliedIndices = mutableSetOf<Int>()
         var appliedCount = 0
 
-        changes.forEach { rawChange ->
+        changes.forEachIndexed { index, rawChange ->
             val change = normalizeChange(rawChange)
             val previewId = idGenerator()
             val outcome = when (change.action) {
@@ -188,6 +189,7 @@ object CourseChangePlanner {
             previews.add(outcome)
             if (outcome.canApply) {
                 appliedCount++
+                appliedIndices.add(index)
             } else {
                 skipped.add(outcome)
             }
@@ -199,7 +201,8 @@ object CourseChangePlanner {
                 operations = operations,
                 appliedCount = appliedCount,
                 skippedItems = skipped,
-                examOperations = examOperations
+                examOperations = examOperations,
+                appliedChangeIndices = appliedIndices
             )
         )
     }
@@ -275,6 +278,24 @@ object CourseChangePlanner {
             position = targetPosition
         )
 
+        if (targetWeek == fromWeek &&
+            targetDay == matchedCourse.day &&
+            updatedFieldsCourse.startSection == matchedCourse.startSection &&
+            updatedFieldsCourse.endSection == matchedCourse.endSection &&
+            updatedFieldsCourse.isCustomTime == matchedCourse.isCustomTime &&
+            updatedFieldsCourse.customStartTime == matchedCourse.customStartTime &&
+            updatedFieldsCourse.customEndTime == matchedCourse.customEndTime &&
+            updatedFieldsCourse.position.trim() == matchedCourse.position.trim()
+        ) {
+            return unmatchedPreview(
+                id = previewId,
+                change = change,
+                originalSummary = formatCourseSlot(fromWeek, matchedCourse),
+                targetSummary = formatCourseSlot(targetWeek, updatedFieldsCourse),
+                reason = "调整前后周次、时段与地点完全一致，无需变更"
+            )
+        }
+
         val warningMessage: String?
         if (remainingWeeks.isEmpty()) {
             val conflicts = findConflictingCourses(
@@ -283,9 +304,11 @@ object CourseChangePlanner {
                 candidateWeeks = listOf(targetWeek),
                 excludeCourseId = matchedCourse.id
             )
-            warningMessage = conflicts.firstOrNull()?.let { conflict ->
-                "注意：调整后的时段与已有课程「${conflict.course.name}」冲突（${formatConflictBrief(conflict)}），仍可勾选应用"
-            }
+            warningMessage = formatConflictWarning(
+                conflicts = conflicts,
+                selfCourseName = matchedCourse.name,
+                prefix = "注意：调整后的时段与已有课程"
+            )
             operations.add(CourseChangeDbOperation.UpdateCourse(updatedFieldsCourse))
             operations.add(CourseChangeDbOperation.UpdateCourseWeeks(matchedCourse.id, listOf(targetWeek)))
             replaceWorkingCourse(
@@ -314,9 +337,11 @@ object CourseChangePlanner {
                 candidateCourse = clonedCourse,
                 candidateWeeks = listOf(targetWeek)
             )
-            warningMessage = conflicts.firstOrNull()?.let { conflict ->
-                "注意：调整后的时段与已有课程「${conflict.course.name}」冲突（${formatConflictBrief(conflict)}），仍可勾选应用"
-            }
+            warningMessage = formatConflictWarning(
+                conflicts = conflicts,
+                selfCourseName = matchedCourse.name,
+                prefix = "注意：调整后的时段与已有课程"
+            )
             working.add(
                 CourseWithWeeks(
                     course = clonedCourse,
@@ -331,7 +356,7 @@ object CourseChangePlanner {
             canApply = true,
             matchedCourseId = matchedCourse.id,
             originalSummary = formatCourseSlot(fromWeek, matchedCourse),
-            targetSummary = formatCandidateSlot(targetWeek, targetDay, targetStart, targetEnd, targetPosition),
+            targetSummary = formatCourseSlot(targetWeek, updatedFieldsCourse),
             warningMessage = warningMessage
         )
     }
@@ -447,13 +472,16 @@ object CourseChangePlanner {
             courseCode = template?.courseCode
         )
 
-        val warningMessage = findConflictingCourses(
+        val conflicts = findConflictingCourses(
             working = working,
             candidateCourse = newCourse,
             candidateWeeks = listOf(targetWeek)
-        ).firstOrNull()?.let { conflict ->
-            "注意：与课表已有课程「${conflict.course.name}」时段冲突（${formatConflictBrief(conflict)}），仍可勾选应用"
-        }
+        )
+        val warningMessage = formatConflictWarning(
+            conflicts = conflicts,
+            selfCourseName = newCourse.name,
+            prefix = "注意：与课表已有课程"
+        )
 
         operations.add(CourseChangeDbOperation.InsertCourse(newCourse, listOf(targetWeek)))
         working.add(
@@ -518,6 +546,15 @@ object CourseChangePlanner {
         val matched = (match as MatchOutcome.Matched).item
         val matchedCourse = matched.course
         val weekToChange = targetWeek!!
+        if (newLocation == matchedCourse.position.trim()) {
+            return unmatchedPreview(
+                id = previewId,
+                change = change,
+                originalSummary = formatCourseSlot(weekToChange, matchedCourse),
+                targetSummary = formatCourseSlot(weekToChange, matchedCourse),
+                reason = "新教室与原教室一致（$newLocation），无需修改"
+            )
+        }
         val existingWeeks = matched.weeks.map { it.weekNumber }.distinct().sorted()
         val remainingWeeks = existingWeeks.filter { it != weekToChange }
 
@@ -556,13 +593,7 @@ object CourseChangePlanner {
             canApply = true,
             matchedCourseId = matchedCourse.id,
             originalSummary = formatCourseSlot(weekToChange, matchedCourse),
-            targetSummary = formatCandidateSlot(
-                week = weekToChange,
-                day = matchedCourse.day,
-                startSection = matchedCourse.startSection,
-                endSection = matchedCourse.endSection,
-                location = newLocation
-            )
+            targetSummary = formatCourseSlot(weekToChange, updatedCourse)
         )
     }
 
@@ -725,7 +756,7 @@ object CourseChangePlanner {
                 val keyExact = working.filter { normalizeCourseKey(it.course.name) == normalizedKey }
                 if (keyExact.isNotEmpty()) {
                     keyExact
-                } else {
+                } else if (normalizedKey.length >= 2) {
                     val fuzzy = working.filter { item ->
                         val candidate = normalizeCourseKey(item.course.name)
                         candidate.isNotEmpty() && (candidate.contains(normalizedKey) || normalizedKey.contains(candidate))
@@ -742,6 +773,8 @@ object CourseChangePlanner {
                         )
                     }
                     fuzzy
+                } else {
+                    emptyList()
                 }
             }
         }
@@ -890,6 +923,16 @@ object CourseChangePlanner {
         val matchedExam = candidates.single()
         val originalSummary = "${matchedExam.title} · ${formatExamSlotSummary(matchedExam)}"
 
+        if (matchedExam.title.contains("已取消") || matchedExam.detail?.contains("已取消") == true) {
+            return unmatchedPreview(
+                id = previewId,
+                change = change,
+                originalSummary = originalSummary,
+                targetSummary = if (change.examCancel) "已取消" else null,
+                reason = "该场考试已标记为取消，无需重复变更"
+            )
+        }
+
         if (change.examCancel) {
             examOperations.add(ExamChangeDbOperation.DeleteExam(matchedExam))
             workingExams.removeAll { it.id == matchedExam.id }
@@ -983,6 +1026,11 @@ object CourseChangePlanner {
         if (nameMatches.isEmpty()) {
             return MatchOutcome.Unmatched("未匹配到本地课程「$cleanName」，请先去课表确认课程")
         }
+        val distinctMatchedNames = nameMatches.map { normalizeCourseKey(it.course.name) }.distinct()
+        if (distinctMatchedNames.size > 1) {
+            val labels = nameMatches.map { it.course.name.trim() }.distinct().take(3).joinToString("、")
+            return MatchOutcome.Unmatched("匹配到多门同名或相近课程（$labels），请补充完整课程名称")
+        }
 
         if (targetWeek == null || targetWeek !in 1..MAX_WEEK_NUMBER) {
             return MatchOutcome.Unmatched("未匹配到本地课程（缺少原周次，请先去课表确认）")
@@ -1006,28 +1054,46 @@ object CourseChangePlanner {
         }
 
         val (reqStart, reqEnd) = normalizeSectionPair(startSection, endSection ?: startSection)
-        if (reqStart != null && reqEnd != null) {
-            val exactSectionMatch = dayMatches.firstOrNull { item ->
+        val finalCandidates = if (reqStart != null && reqEnd != null) {
+            val exactSectionMatches = dayMatches.filter { item ->
                 item.course.startSection == reqStart && item.course.endSection == reqEnd
             }
-            if (exactSectionMatch != null) return MatchOutcome.Matched(exactSectionMatch)
-
-            val overlapSectionMatch = dayMatches.firstOrNull { item ->
-                val s = item.course.startSection
-                val e = item.course.endSection
-                s != null && e != null && maxOf(s, reqStart) <= minOf(e, reqEnd)
+            if (exactSectionMatches.isNotEmpty()) {
+                exactSectionMatches
+            } else {
+                val reqTimeRange = sectionMinuteRange(reqStart, reqEnd)
+                val overlapMatches = dayMatches.filter { item ->
+                    val s = item.course.startSection
+                    val e = item.course.endSection
+                    if (s != null && e != null) {
+                        maxOf(s, reqStart) <= minOf(e, reqEnd)
+                    } else if (item.course.isCustomTime && reqTimeRange != null) {
+                        val customRange = courseMinuteRange(item.course)
+                        customRange != null &&
+                            maxOf(customRange.first, reqTimeRange.first) < minOf(customRange.second, reqTimeRange.second)
+                    } else {
+                        false
+                    }
+                }
+                if (overlapMatches.isEmpty()) {
+                    return MatchOutcome.Unmatched(
+                        "未匹配到本地课程（第${targetWeek}周第${reqStart}-${reqEnd}节无「$cleanName」排课）"
+                    )
+                }
+                overlapMatches
             }
-            if (overlapSectionMatch != null) return MatchOutcome.Matched(overlapSectionMatch)
-
-            val hasStandardSections = dayMatches.any { it.course.startSection != null && it.course.endSection != null }
-            if (hasStandardSections) {
-                return MatchOutcome.Unmatched(
-                    "未匹配到本地课程（第${targetWeek}周第${reqStart}-${reqEnd}节无「$cleanName」排课）"
-                )
-            }
+        } else {
+            dayMatches
         }
 
-        return MatchOutcome.Matched(dayMatches.first())
+        if (finalCandidates.size > 1) {
+            val brief = finalCandidates.take(3).joinToString("；") { formatConflictBrief(it) }
+            return MatchOutcome.Unmatched(
+                "匹配到 ${finalCandidates.size} 个「$cleanName」时段（$brief），请补充星期或节次以区分"
+            )
+        }
+
+        return MatchOutcome.Matched(finalCandidates.single())
     }
 
     internal fun findMatchingCoursesByName(
@@ -1359,6 +1425,29 @@ object CourseChangePlanner {
             return "提示：课表中已有同名课程「${newCourse.name}」，将复用配色并新增此时段"
         }
         return null
+    }
+
+    private fun formatConflictWarning(
+        conflicts: List<CourseWithWeeks>,
+        selfCourseName: String,
+        prefix: String
+    ): String? {
+        if (conflicts.isEmpty()) return null
+        val selfKey = normalizeCourseKey(selfCourseName)
+        val sameName = conflicts.firstOrNull { normalizeCourseKey(it.course.name) == selfKey }
+        if (sameName != null) {
+            return "警告：目标时段已存在同名课程「${sameName.course.name}」（${formatConflictBrief(sameName)}），请确认是否重复，仍可勾选应用"
+        }
+        val first = conflicts.first()
+        return "$prefix「${first.course.name}」冲突（${formatConflictBrief(first)}），仍可勾选应用"
+    }
+
+    private fun sectionMinuteRange(startSection: Int, endSection: Int): Pair<Int, Int>? {
+        val low = minOf(startSection, endSection)
+        val high = maxOf(startSection, endSection)
+        val s = SmartScheduleParser.SECTION_TIME_RANGES.getOrNull(low - 1)?.first ?: return null
+        val e = SmartScheduleParser.SECTION_TIME_RANGES.getOrNull(high - 1)?.second ?: return null
+        return s to e
     }
 
     private fun formatConflictBrief(item: CourseWithWeeks): String {

@@ -39,8 +39,10 @@ object AiAssistantResponseParser {
         isLenient = true
     }
 
-    private val THINK_BLOCK_REGEX = Regex("""(?is)<think>[\s\S]*?</think>""")
+    private const val MAX_ASSISTANT_RAW_CHARS = 60_000
+    private const val MAX_REPLY_CHARS = 4_000
     private val CODE_FENCE_REGEX = Regex("""```([a-zA-Z0-9_-]*)\s*([\s\S]*?)\s*```""")
+    private val JSON_SCHEMA_HINT_REGEX = Regex(""""(?:intent|reply|events|courseChanges|emptyClassroomQuery|classroomQuery)"\s*:""")
 
     /**
      * 解析模型原始输出为 [Result]<[AiAssistantParsedResponse]>。
@@ -53,9 +55,20 @@ object AiAssistantResponseParser {
      * 解析模型原始输出为 [AiAssistantParsedResponse]，失败时抛出 [AiScheduleParseException]。
      */
     fun parseOrThrow(rawResponse: String): AiAssistantParsedResponse {
-        val withoutThink = THINK_BLOCK_REGEX.replace(rawResponse, "").trim()
+        val withoutThink = AiScheduleResponseParser.stripThinkBlocks(rawResponse)
         if (withoutThink.isEmpty()) {
             throw AiScheduleParseException("AI 返回内容为空")
+        }
+
+        if (withoutThink.length > MAX_ASSISTANT_RAW_CHARS) {
+            val trimmedStart = withoutThink.trimStart()
+            if (trimmedStart.startsWith("{") ||
+                CODE_FENCE_REGEX.containsMatchIn(withoutThink) ||
+                JSON_SCHEMA_HINT_REGEX.containsMatchIn(withoutThink)
+            ) {
+                throw AiScheduleParseException("AI 返回内容过长，请缩小问题范围后重试")
+            }
+            return buildPlainTextFallback(withoutThink.take(MAX_REPLY_CHARS) + "…（内容过长已截断）")
         }
 
         val jsonPayload = extractAssistantJsonPayloadOrNull(withoutThink)
@@ -87,8 +100,12 @@ object AiAssistantResponseParser {
             else -> throw AiScheduleParseException("AI 返回的 courseChanges 字段格式不正确")
         }
 
-        val parsedEvents = rawEventObjects.mapNotNull { AiScheduleResponseParser.normalizeEvent(it) }
-        val parsedCourseChanges = rawChangeObjects.mapNotNull { AiScheduleResponseParser.normalizeCourseChange(it) }
+        val parsedEvents = AiScheduleResponseParser.deduplicateAndCapEvents(
+            rawEventObjects.mapNotNull { AiScheduleResponseParser.normalizeEvent(it) }
+        )
+        val parsedCourseChanges = AiScheduleResponseParser.deduplicateAndCapCourseChanges(
+            rawChangeObjects.mapNotNull { AiScheduleResponseParser.normalizeCourseChange(it) }
+        )
 
         val rawClassroomElem = root["emptyClassroomQuery"] ?: root["classroomQuery"]
         val emptyClassroomParams = when {
@@ -107,7 +124,8 @@ object AiAssistantResponseParser {
             null, is JsonNull -> null
             is JsonPrimitive -> replyElem.contentOrNull?.trim()?.takeIf {
                 it.isNotEmpty() && !it.equals("null", ignoreCase = true)
-            }
+            }?.let { AiScheduleResponseParser.sanitizeBoundedText(it, MAX_REPLY_CHARS, preserveNewlines = true) }
+                ?.takeIf { it.isNotEmpty() }
             else -> throw AiScheduleParseException("AI 返回的 reply 字段格式不正确")
         }
 
@@ -135,36 +153,34 @@ object AiAssistantResponseParser {
      * 若发现明确意图为 JSON 但损坏/不完整的结构，则抛出 [AiScheduleParseException]。
      */
     private fun extractAssistantJsonPayloadOrNull(withoutThink: String): String? {
-        val fenceMatch = CODE_FENCE_REGEX.find(withoutThink)
-        if (fenceMatch != null) {
+        val fenceMatches = CODE_FENCE_REGEX.findAll(withoutThink).toList()
+        var sawExplicitJsonFenceFailure = false
+        for (fenceMatch in fenceMatches) {
             val lang = fenceMatch.groupValues[1].trim().lowercase()
             val body = fenceMatch.groupValues[2].trim()
-            val isExplicitJsonFence = lang == "json"
-            val bodyFirstObj = body.indexOf('{')
-            val bodyLastObj = body.lastIndexOf('}')
-            if (isExplicitJsonFence || body.trimStart().startsWith("{")) {
-                if (bodyFirstObj == -1 || bodyLastObj <= bodyFirstObj) {
-                    throw AiScheduleParseException("AI 返回的 JSON 对象不完整")
-                }
-                return body.substring(bodyFirstObj, bodyLastObj + 1)
+            val isExplicitJsonFence = lang == "json" || body.trimStart().startsWith("{")
+            val fenceScan = AiScheduleResponseParser.scanBalancedJsonSegments(body, '{', '}')
+            val validInFence = selectPreferredAssistantJson(fenceScan.candidates)
+            if (validInFence != null) {
+                return validInFence
             }
-            if (bodyFirstObj != -1 && bodyLastObj > bodyFirstObj) {
-                val candidate = body.substring(bodyFirstObj, bodyLastObj + 1)
-                if (runCatching { json.parseToJsonElement(candidate) }.getOrNull() is JsonObject) {
-                    return candidate
-                }
+            if (isExplicitJsonFence) {
+                sawExplicitJsonFenceFailure = true
             }
+        }
+        if (sawExplicitJsonFenceFailure) {
+            throw AiScheduleParseException("AI 返回的 JSON 对象不完整")
         }
 
         val trimmedStart = withoutThink.trimStart()
-        val firstObj = withoutThink.indexOf('{')
-        val lastObj = withoutThink.lastIndexOf('}')
+        val scan = AiScheduleResponseParser.scanBalancedJsonSegments(withoutThink, '{', '}')
+        val preferred = selectPreferredAssistantJson(scan.candidates)
+        if (preferred != null) {
+            return preferred
+        }
 
         if (trimmedStart.startsWith("{")) {
-            if (lastObj <= firstObj) {
-                throw AiScheduleParseException("AI 返回的 JSON 对象不完整")
-            }
-            return withoutThink.substring(firstObj, lastObj + 1)
+            throw AiScheduleParseException("AI 返回的 JSON 对象不完整")
         }
 
         if (trimmedStart.startsWith("[") && withoutThink.trimEnd().endsWith("]")) {
@@ -174,14 +190,32 @@ object AiAssistantResponseParser {
             }
         }
 
-        if (firstObj != -1 && lastObj > firstObj) {
-            val candidate = withoutThink.substring(firstObj, lastObj + 1)
-            if (runCatching { json.parseToJsonElement(candidate) }.getOrNull() is JsonObject) {
-                return candidate
-            }
+        if ((scan.hasUnclosedStart || trimmedStart.startsWith("```json", ignoreCase = true)) &&
+            JSON_SCHEMA_HINT_REGEX.containsMatchIn(withoutThink)
+        ) {
+            throw AiScheduleParseException("AI 返回的 JSON 对象不完整")
         }
 
         return null
+    }
+
+    private fun selectPreferredAssistantJson(candidates: List<String>): String? {
+        if (candidates.isEmpty()) return null
+        val parsedObjects = candidates.mapNotNull { cand ->
+            val obj = runCatching { json.parseToJsonElement(cand) }.getOrNull() as? JsonObject
+            if (obj != null) cand to obj else null
+        }
+        if (parsedObjects.isEmpty()) return null
+
+        return parsedObjects.maxByOrNull { (_, obj) ->
+            var score = 0
+            if (obj.containsKey("reply")) score += 4
+            if (obj.containsKey("events")) score += 3
+            if (obj.containsKey("courseChanges")) score += 3
+            if (obj.containsKey("emptyClassroomQuery") || obj.containsKey("classroomQuery")) score += 3
+            if (obj.containsKey("intent")) score += 2
+            score
+        }?.first
     }
 
     private fun buildPlainTextFallback(withoutThink: String): AiAssistantParsedResponse {
@@ -199,8 +233,17 @@ object AiAssistantResponseParser {
             throw AiScheduleParseException("AI 返回内容异常，请重试")
         }
 
+        val bounded = AiScheduleResponseParser.sanitizeBoundedText(
+            raw = unfenced,
+            maxLength = MAX_REPLY_CHARS,
+            preserveNewlines = true
+        )
+        if (bounded.isEmpty()) {
+            throw AiScheduleParseException("AI 返回内容为空")
+        }
+
         return AiAssistantParsedResponse(
-            reply = unfenced,
+            reply = bounded,
             events = emptyList(),
             courseChanges = emptyList(),
             intent = AiAssistantIntent.CHAT,

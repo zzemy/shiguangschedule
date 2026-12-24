@@ -1,8 +1,10 @@
 package top.zzemy.youke.data.nlp
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.datetime.LocalDate
 import org.koin.core.annotation.Single
+import top.zzemy.youke.data.api.ai.OpenAiCompatibleClient
 import top.zzemy.youke.data.db.main.CourseWithWeeks
 import top.zzemy.youke.data.db.main.ScheduleEvent
 import top.zzemy.youke.data.repository.AppSettingsRepository
@@ -16,7 +18,12 @@ data class AiApplyResult(
     val appliedEventsCount: Int = 0,
     val appliedChangesCount: Int = 0,
     val refreshedCourseChanges: List<CourseChangePreviewItem>? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val appliedCourseChangeIndices: Set<Int> = emptySet(),
+    val appliedCandidateIds: Set<String> = emptySet(),
+    val skippedCandidateReasons: Map<String, String> = emptyMap(),
+    val skippedChangesCount: Int = 0,
+    val isPreviewStale: Boolean = false
 ) {
     val totalAppliedCount: Int get() = appliedEventsCount + appliedChangesCount
 }
@@ -30,7 +37,12 @@ data class AiApplyPlan(
     val examOperations: List<ExamChangeDbOperation> = emptyList(),
     val appliedChangesCount: Int = 0,
     val refreshedCourseChanges: List<CourseChangePreviewItem>? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val appliedCourseChangeIndices: Set<Int> = emptySet(),
+    val skippedCourseChangeItems: List<CourseChangePreviewItem> = emptyList(),
+    val appliedCandidateIds: Set<String> = emptySet(),
+    val skippedCandidateReasons: Map<String, String> = emptyMap(),
+    val isPreviewStale: Boolean = false
 )
 
 /**
@@ -88,7 +100,8 @@ class AiScheduleApplier(
         allCourseChanges: List<AiParsedCourseChange>,
         today: LocalDate? = null,
         currentWeek: Int? = null,
-        semesterStartDate: LocalDate? = null
+        semesterStartDate: LocalDate? = null,
+        expectedCourseTableId: String? = null
     ): AiApplyResult {
         if (selectedCandidates.isEmpty() && selectedCourseChanges.isEmpty()) {
             return AiApplyResult()
@@ -104,6 +117,13 @@ class AiScheduleApplier(
         } else {
             emptyList()
         }
+        val existingEvents = if (selectedCandidates.isNotEmpty() && tableId.isNotBlank()) {
+            selectedCandidates.map { it.date.toString() }.distinct().flatMap { dateStr ->
+                scheduleEventRepository.getEventsForDateFlow(tableId, dateStr).first()
+            }
+        } else {
+            emptyList()
+        }
 
         val plan = planApply(
             tableId = tableId,
@@ -114,27 +134,85 @@ class AiScheduleApplier(
             latestExams = latestExams,
             today = today,
             currentWeek = currentWeek,
-            semesterStartDate = semesterStartDate
+            semesterStartDate = semesterStartDate,
+            expectedCourseTableId = expectedCourseTableId,
+            existingEvents = existingEvents
         )
 
+        val nonExamAppliedIndices = plan.appliedCourseChangeIndices
+            .filter { selectedCourseChanges[it].action != CourseChangeAction.EXAM_CHANGE }
+            .toSet()
+        val examAppliedIndices = plan.appliedCourseChangeIndices
+            .filter { selectedCourseChanges[it].action == CourseChangeAction.EXAM_CHANGE }
+            .sorted()
+
+        val succeededChangeIndices = mutableSetOf<Int>()
+        val succeededCandidateIds = mutableSetOf<String>()
+        val runtimeErrors = mutableListOf<String>()
+
         if (plan.courseOperations.isNotEmpty()) {
-            courseTableRepository.applyCourseChangeOperations(plan.courseOperations)
-        }
-        for (examOp in plan.examOperations) {
-            when (examOp) {
-                is ExamChangeDbOperation.UpdateExam -> scheduleEventRepository.updateEvent(examOp.event)
-                is ExamChangeDbOperation.DeleteExam -> scheduleEventRepository.deleteEvent(examOp.event)
+            try {
+                courseTableRepository.applyCourseChangeOperations(plan.courseOperations)
+                succeededChangeIndices.addAll(nonExamAppliedIndices)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                val safeMsg = e.message?.let { OpenAiCompatibleClient.sanitizeSecrets(it) }
+                    ?.takeIf { it.isNotBlank() } ?: "数据库写入失败"
+                runtimeErrors.add("课表变更应用失败（$safeMsg）")
             }
         }
-        if (plan.eventsToInsert.isNotEmpty()) {
-            scheduleEventRepository.insertEvents(plan.eventsToInsert)
+
+        if (plan.examOperations.isNotEmpty()) {
+            var examFailCount = 0
+            plan.examOperations.forEachIndexed { opIndex, examOp ->
+                try {
+                    when (examOp) {
+                        is ExamChangeDbOperation.UpdateExam -> scheduleEventRepository.updateEvent(examOp.event)
+                        is ExamChangeDbOperation.DeleteExam -> scheduleEventRepository.deleteEvent(examOp.event)
+                    }
+                    examAppliedIndices.getOrNull(opIndex)?.let { succeededChangeIndices.add(it) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    examFailCount++
+                }
+            }
+            if (examFailCount > 0) {
+                runtimeErrors.add("${examFailCount} 项考试变更写入失败")
+            }
         }
 
+        var appliedEventsCount = 0
+        if (plan.eventsToInsert.isNotEmpty()) {
+            try {
+                scheduleEventRepository.insertEvents(plan.eventsToInsert)
+                appliedEventsCount = plan.eventsToInsert.size
+                succeededCandidateIds.addAll(plan.appliedCandidateIds)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                val safeMsg = e.message?.let { OpenAiCompatibleClient.sanitizeSecrets(it) }
+                    ?.takeIf { it.isNotBlank() } ?: "数据库写入失败"
+                runtimeErrors.add("日程写入失败（$safeMsg）")
+            }
+        }
+
+        val combinedError = listOfNotNull(
+            plan.errorMessage,
+            runtimeErrors.takeIf { it.isNotEmpty() }?.joinToString("；")
+        ).joinToString("；").ifBlank { null }
+
         return AiApplyResult(
-            appliedEventsCount = plan.eventsToInsert.size,
-            appliedChangesCount = plan.appliedChangesCount,
+            appliedEventsCount = appliedEventsCount,
+            appliedChangesCount = succeededChangeIndices.size,
             refreshedCourseChanges = plan.refreshedCourseChanges,
-            errorMessage = plan.errorMessage
+            errorMessage = combinedError,
+            appliedCourseChangeIndices = succeededChangeIndices,
+            appliedCandidateIds = succeededCandidateIds,
+            skippedCandidateReasons = plan.skippedCandidateReasons,
+            skippedChangesCount = plan.skippedCourseChangeItems.size,
+            isPreviewStale = plan.isPreviewStale
         )
     }
 
@@ -151,17 +229,36 @@ class AiScheduleApplier(
             latestExams: List<ScheduleEvent> = emptyList(),
             today: LocalDate? = null,
             currentWeek: Int? = null,
-            semesterStartDate: LocalDate? = null
+            semesterStartDate: LocalDate? = null,
+            expectedCourseTableId: String? = null,
+            existingEvents: List<ScheduleEvent> = emptyList()
         ): AiApplyPlan {
             if (selectedCandidates.isEmpty() && selectedCourseChanges.isEmpty()) {
                 return AiApplyPlan()
             }
 
+            if (tableId.isBlank()) {
+                return AiApplyPlan(
+                    errorMessage = "当前未选择有效课表，预览已失效，请先配置课表后重新识别",
+                    isPreviewStale = true
+                )
+            }
+
+            if (!expectedCourseTableId.isNullOrBlank() && expectedCourseTableId != tableId) {
+                return AiApplyPlan(
+                    errorMessage = "预览已失效（当前课表已切换），请重新识别",
+                    isPreviewStale = true
+                )
+            }
+
             var courseOperations: List<CourseChangeDbOperation> = emptyList()
             var examOperations: List<ExamChangeDbOperation> = emptyList()
             var appliedChangesCount = 0
+            var appliedCourseChangeIndices: Set<Int> = emptySet()
+            var skippedCourseChangeItems: List<CourseChangePreviewItem> = emptyList()
             var refreshedPreviews: List<CourseChangePreviewItem>? = null
-            var errorMessage: String? = null
+            val errorParts = mutableListOf<String>()
+            var isPreviewStale = false
 
             if (selectedCourseChanges.isNotEmpty()) {
                 val plan = CourseChangePlanner.planCourseChanges(
@@ -173,7 +270,14 @@ class AiScheduleApplier(
                     currentWeek = currentWeek,
                     semesterStartDate = semesterStartDate
                 )
-                if (plan.operations.isEmpty() && plan.examOperations.isEmpty()) {
+                courseOperations = plan.operations
+                examOperations = plan.examOperations
+                appliedChangesCount = plan.appliedCount
+                appliedCourseChangeIndices = plan.appliedChangeIndices
+                skippedCourseChangeItems = plan.skippedItems
+
+                if (plan.skippedItems.isNotEmpty()) {
+                    isPreviewStale = true
                     refreshedPreviews = CourseChangePlanner.previewChanges(
                         coursesWithWeeks = latestCourses,
                         changes = allCourseChanges,
@@ -183,22 +287,39 @@ class AiScheduleApplier(
                         currentWeek = currentWeek,
                         semesterStartDate = semesterStartDate
                     )
-                    errorMessage = "所选课程或考试变更与当前本地数据冲突或已失效，请确认后重试"
-                } else {
-                    courseOperations = plan.operations
-                    examOperations = plan.examOperations
-                    appliedChangesCount = plan.appliedCount
+                    val firstReason = plan.skippedItems.first().mismatchReason
+                        ?: "本地数据已变更或冲突"
+                    if (plan.operations.isEmpty() && plan.examOperations.isEmpty()) {
+                        errorParts.add("预览已失效，请重新识别（$firstReason）")
+                    } else {
+                        errorParts.add("${plan.skippedItems.size} 项变更预览已失效，请重新识别（$firstReason）")
+                    }
                 }
             }
 
-            val applicableCandidates = selectedCandidates.filter { it.canApply }
-            val eventsToInsert = if (applicableCandidates.isNotEmpty()) {
-                AiScheduleEventConverter.toScheduleEvents(
-                    candidates = applicableCandidates,
-                    courseTableId = tableId
+            val eventsToInsert = mutableListOf<ScheduleEvent>()
+            val appliedCandidateIds = mutableSetOf<String>()
+            val skippedCandidateReasons = mutableMapOf<String, String>()
+
+            if (selectedCandidates.isNotEmpty()) {
+                val revalidated = AiPreviewEditor.revalidateEventCandidates(
+                    candidates = selectedCandidates,
+                    selectedIds = selectedCandidates.map { it.id }.toSet(),
+                    existingEvents = existingEvents
                 )
-            } else {
-                emptyList()
+                for (cand in revalidated.candidates) {
+                    if (cand.canApply) {
+                        eventsToInsert.add(cand.toScheduleEvent(courseTableId = tableId))
+                        appliedCandidateIds.add(cand.id)
+                    } else {
+                        skippedCandidateReasons[cand.id] = cand.invalidReason ?: "日程已存在或字段无效"
+                    }
+                }
+                if (skippedCandidateReasons.isNotEmpty()) {
+                    isPreviewStale = true
+                    val firstReason = skippedCandidateReasons.values.first()
+                    errorParts.add("${skippedCandidateReasons.size} 项日程预览已失效或已存在（$firstReason），请重新识别")
+                }
             }
 
             return AiApplyPlan(
@@ -207,7 +328,12 @@ class AiScheduleApplier(
                 examOperations = examOperations,
                 appliedChangesCount = appliedChangesCount,
                 refreshedCourseChanges = refreshedPreviews,
-                errorMessage = errorMessage
+                errorMessage = errorParts.takeIf { it.isNotEmpty() }?.joinToString("；"),
+                appliedCourseChangeIndices = appliedCourseChangeIndices,
+                skippedCourseChangeItems = skippedCourseChangeItems,
+                appliedCandidateIds = appliedCandidateIds,
+                skippedCandidateReasons = skippedCandidateReasons,
+                isPreviewStale = isPreviewStale
             )
         }
     }

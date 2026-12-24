@@ -56,7 +56,8 @@ object AiScheduleResponseParser {
         isLenient = true
     }
 
-    private val THINK_BLOCK_REGEX = Regex("""(?is)<think>[\s\S]*?</think>""")
+    private val THINK_CLOSED_REGEX = Regex("""(?is)<think>[\s\S]*?</think>""")
+    private val THINK_UNCLOSED_REGEX = Regex("""(?is)<think>[\s\S]*$""")
     private val CODE_FENCE_REGEX = Regex("""```(?:[a-zA-Z0-9_-]+)?\s*([\s\S]*?)\s*```""")
     private val ISO_DATE_REGEX = Regex("""^\d{4}-\d{2}-\d{2}$""")
     private val TIME_HH_MM_REGEX = Regex("""^([01]?\d|2[0-3]):([0-5]\d)$""")
@@ -66,6 +67,15 @@ object AiScheduleResponseParser {
         SmartScheduleParser.TYPE_MAKEUP
     )
 
+    internal const val MAX_RAW_RESPONSE_CHARS = 60_000
+    internal const val MAX_EVENTS_COUNT = 30
+    internal const val MAX_COURSE_CHANGES_COUNT = 20
+    internal const val MAX_TITLE_CHARS = 80
+    internal const val MAX_LOCATION_CHARS = 60
+    internal const val MAX_TEACHER_CHARS = 40
+    internal const val MAX_DETAIL_CHARS = 300
+    internal const val MAX_REASON_CHARS = 200
+    internal const val MAX_WEEKS_TEXT_CHARS = 60
     private const val MAX_WEEK_NUMBER = 60
     private const val MAX_WEEKS_COUNT = 30
     private const val MAX_SECTION_NUMBER = 20
@@ -103,6 +113,9 @@ object AiScheduleResponseParser {
         rawResponse: String,
         requireEvents: Boolean
     ): AiParsedScheduleResult {
+        if (rawResponse.length > MAX_RAW_RESPONSE_CHARS) {
+            throw AiScheduleParseException("AI 返回内容过长，请简化输入后重试")
+        }
         val jsonPayload = extractJsonPayload(rawResponse)
         val root = try {
             json.parseToJsonElement(jsonPayload)
@@ -139,8 +152,10 @@ object AiScheduleResponseParser {
             else -> throw AiScheduleParseException("AI 返回的 JSON 根节点必须是对象或数组")
         }
 
-        val parsedEvents = rawEventObjects.mapNotNull { normalizeEvent(it) }
-        val parsedCourseChanges = rawCourseChangeObjects.mapNotNull { normalizeCourseChange(it) }
+        val parsedEvents = deduplicateAndCapEvents(rawEventObjects.mapNotNull { normalizeEvent(it) })
+        val parsedCourseChanges = deduplicateAndCapCourseChanges(
+            rawCourseChangeObjects.mapNotNull { normalizeCourseChange(it) }
+        )
 
         if (requireEvents && parsedEvents.isEmpty()) {
             throw AiScheduleParseException("未从 AI 返回中解析出有效日程")
@@ -154,40 +169,207 @@ object AiScheduleResponseParser {
         )
     }
 
+    internal fun stripThinkBlocks(raw: String): String {
+        val withoutClosed = THINK_CLOSED_REGEX.replace(raw, "")
+        return THINK_UNCLOSED_REGEX.replace(withoutClosed, "").trim()
+    }
+
+    internal data class BalancedJsonScan(
+        val candidates: List<String>,
+        val hasUnclosedStart: Boolean
+    )
+
+    internal fun scanBalancedJsonSegments(
+        text: String,
+        openChar: Char = '{',
+        closeChar: Char = '}'
+    ): BalancedJsonScan {
+        val candidates = mutableListOf<String>()
+        var depth = 0
+        var startIdx = -1
+        var inString = false
+        var escaped = false
+
+        for (i in text.indices) {
+            val ch = text[i]
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == '"') {
+                    inString = false
+                }
+                continue
+            }
+
+            if (ch == '"') {
+                if (depth > 0) inString = true
+                continue
+            }
+
+            if (ch == openChar) {
+                if (depth == 0) startIdx = i
+                depth++
+            } else if (ch == closeChar && depth > 0) {
+                depth--
+                if (depth == 0 && startIdx >= 0) {
+                    candidates.add(text.substring(startIdx, i + 1))
+                    startIdx = -1
+                }
+            }
+        }
+        return BalancedJsonScan(
+            candidates = candidates,
+            hasUnclosedStart = depth > 0 && startIdx >= 0
+        )
+    }
+
+    internal fun sanitizeBoundedText(
+        raw: String,
+        maxLength: Int,
+        preserveNewlines: Boolean = false
+    ): String {
+        val cleaned = buildString(minOf(raw.length, maxLength + 16)) {
+            for (ch in raw) {
+                if (ch == '\uFFFD') continue
+                if (ch.isISOControl()) {
+                    if (preserveNewlines && (ch == '\n' || ch == '\t')) {
+                        append(ch)
+                    } else if (ch == '\r') {
+                        // skip \r
+                    } else {
+                        append(' ')
+                    }
+                } else {
+                    append(ch)
+                }
+            }
+        }.let { text ->
+            if (preserveNewlines) {
+                text.replace(Regex("""\n{3,}"""), "\n\n").trim()
+            } else {
+                text.replace(Regex("""\s+"""), " ").trim()
+            }
+        }
+        if (cleaned.length <= maxLength) return cleaned
+        return cleaned.take(maxLength).trimEnd() + "…"
+    }
+
+    internal fun deduplicateAndCapEvents(events: List<AiParsedEvent>): List<AiParsedEvent> {
+        if (events.isEmpty()) return emptyList()
+        return events.distinctBy { ev ->
+            listOf(
+                ev.type,
+                ev.title.lowercase(),
+                ev.date.toString(),
+                ev.isAllDay.toString(),
+                ev.startTime.orEmpty(),
+                ev.endTime.orEmpty(),
+                ev.location.orEmpty().lowercase(),
+                ev.weeks?.joinToString(",").orEmpty()
+            ).joinToString("|")
+        }.take(MAX_EVENTS_COUNT)
+    }
+
+    internal fun deduplicateAndCapCourseChanges(
+        changes: List<AiParsedCourseChange>
+    ): List<AiParsedCourseChange> {
+        if (changes.isEmpty()) return emptyList()
+        return changes.distinctBy { ch ->
+            listOf(
+                ch.action.name,
+                CourseChangePlanner.cleanCourseName(ch.courseName).lowercase(),
+                ch.fromWeek?.toString().orEmpty(),
+                ch.fromDay?.toString().orEmpty(),
+                ch.fromStartSection?.toString().orEmpty(),
+                ch.toWeek?.toString().orEmpty(),
+                ch.toDay?.toString().orEmpty(),
+                ch.toStartSection?.toString().orEmpty(),
+                ch.weeks?.joinToString(",").orEmpty(),
+                ch.fromDate.orEmpty(),
+                ch.toDate.orEmpty(),
+                ch.toStartTime.orEmpty(),
+                ch.examCancel.toString(),
+                ch.location.orEmpty().lowercase()
+            ).joinToString("|")
+        }.take(MAX_COURSE_CHANGES_COUNT)
+    }
+
     internal fun extractJsonPayload(rawResponse: String): String {
-        val withoutThink = THINK_BLOCK_REGEX.replace(rawResponse, "").trim()
+        val withoutThink = stripThinkBlocks(rawResponse)
         if (withoutThink.isEmpty()) {
             throw AiScheduleParseException("AI 返回内容为空")
         }
 
-        val fenceMatch = CODE_FENCE_REGEX.find(withoutThink)
-        val unfenced = (fenceMatch?.groupValues?.getOrNull(1) ?: withoutThink).trim()
+        val fenceBodies = CODE_FENCE_REGEX.findAll(withoutThink)
+            .map { it.groupValues[1].trim() }
+            .filter { it.isNotEmpty() }
+            .toList()
+        val searchTargets = if (fenceBodies.isNotEmpty()) fenceBodies + withoutThink else listOf(withoutThink)
 
-        val firstObj = unfenced.indexOf('{')
-        val firstArr = unfenced.indexOf('[')
+        var sawUnclosedObject = false
+        var sawUnclosedArray = false
 
-        return when {
-            firstObj == -1 && firstArr == -1 ->
-                throw AiScheduleParseException("AI 返回内容中未找到 JSON 结构")
-            firstObj != -1 && (firstArr == -1 || firstObj < firstArr) -> {
-                val lastObj = unfenced.lastIndexOf('}')
-                if (lastObj <= firstObj) {
-                    throw AiScheduleParseException("AI 返回的 JSON 对象不完整")
+        for (target in searchTargets) {
+            val firstObjIdx = target.indexOf('{')
+            val firstArrIdx = target.indexOf('[')
+            val arrayFirst = firstArrIdx != -1 && (firstObjIdx == -1 || firstArrIdx < firstObjIdx)
+
+            val objScan = scanBalancedJsonSegments(target, '{', '}')
+            val arrScan = scanBalancedJsonSegments(target, '[', ']')
+            if (objScan.hasUnclosedStart) sawUnclosedObject = true
+            if (arrScan.hasUnclosedStart) sawUnclosedArray = true
+
+            if (arrayFirst) {
+                val validArr = arrScan.candidates.firstOrNull { cand ->
+                    runCatching { json.parseToJsonElement(cand) }.getOrNull() is JsonArray
                 }
-                unfenced.substring(firstObj, lastObj + 1)
+                if (validArr != null) {
+                    return validArr
+                }
             }
-            else -> {
-                val lastArr = unfenced.lastIndexOf(']')
-                if (lastArr <= firstArr) {
-                    throw AiScheduleParseException("AI 返回的 JSON 数组不完整")
+
+            val validObjects = objScan.candidates.mapNotNull { cand ->
+                val elem = runCatching { json.parseToJsonElement(cand) }.getOrNull() as? JsonObject
+                if (elem != null) cand to elem else null
+            }
+            val preferredObj = validObjects.firstOrNull { (_, obj) ->
+                obj.containsKey("events") || obj.containsKey("courseChanges")
+            } ?: validObjects.firstOrNull()
+            if (preferredObj != null) {
+                return preferredObj.first
+            }
+
+            if (!arrayFirst) {
+                val validArr = arrScan.candidates.firstOrNull { cand ->
+                    runCatching { json.parseToJsonElement(cand) }.getOrNull() is JsonArray
                 }
-                unfenced.substring(firstArr, lastArr + 1)
+                if (validArr != null) {
+                    return validArr
+                }
             }
         }
+
+        if (sawUnclosedObject) {
+            throw AiScheduleParseException("AI 返回的 JSON 对象不完整")
+        }
+        if (sawUnclosedArray) {
+            throw AiScheduleParseException("AI 返回的 JSON 数组不完整")
+        }
+
+        val joined = searchTargets.first()
+        val firstObj = joined.indexOf('{')
+        val firstArr = joined.indexOf('[')
+        if (firstObj == -1 && firstArr == -1) {
+            throw AiScheduleParseException("AI 返回内容中未找到 JSON 结构")
+        }
+        throw AiScheduleParseException("AI 返回内容不是合法 JSON")
     }
 
     internal fun normalizeEvent(obj: JsonObject): AiParsedEvent? {
-        val title = obj["title"].asTrimmedStringOrNull() ?: return null
+        val rawTitle = obj["title"].asTrimmedStringOrNull() ?: return null
+        val title = sanitizeBoundedText(rawTitle, MAX_TITLE_CHARS).ifEmpty { return null }
         val date = obj["date"].asIsoLocalDateOrNull() ?: return null
 
         val rawType = obj["type"].asTrimmedStringOrNull()?.uppercase()
@@ -214,9 +396,15 @@ object AiScheduleResponseParser {
             isAllDay = isAllDay,
             startTime = startTime,
             endTime = endTime,
-            location = obj["location"].asTrimmedStringOrNull(),
-            teacher = obj["teacher"].asTrimmedStringOrNull(),
-            detail = obj["detail"].asTrimmedStringOrNull(),
+            location = obj["location"].asTrimmedStringOrNull()
+                ?.let { sanitizeBoundedText(it, MAX_LOCATION_CHARS) }
+                ?.takeIf { it.isNotEmpty() },
+            teacher = obj["teacher"].asTrimmedStringOrNull()
+                ?.let { sanitizeBoundedText(it, MAX_TEACHER_CHARS) }
+                ?.takeIf { it.isNotEmpty() },
+            detail = obj["detail"].asTrimmedStringOrNull()
+                ?.let { sanitizeBoundedText(it, MAX_DETAIL_CHARS, preserveNewlines = true) }
+                ?.takeIf { it.isNotEmpty() },
             weeks = weeks
         )
     }
@@ -228,7 +416,10 @@ object AiScheduleResponseParser {
             ?: obj["examName"].asTrimmedStringOrNull()
             ?: obj["title"].asTrimmedStringOrNull()
             ?: return null
-        val courseName = CourseChangePlanner.cleanCourseName(rawName)
+        val courseName = sanitizeBoundedText(
+            CourseChangePlanner.cleanCourseName(rawName),
+            MAX_TITLE_CHARS
+        )
         if (courseName.isEmpty()) return null
 
         val fromWeek = obj["fromWeek"].asBoundedIntOrNull(1, MAX_WEEK_NUMBER)
@@ -248,9 +439,11 @@ object AiScheduleResponseParser {
                 ?: obj["endSection"].asBoundedIntOrNull(1, MAX_SECTION_NUMBER)
         )
 
-        val weeksText = obj["weeksText"].asTrimmedStringOrNull()
+        val weeksText = (obj["weeksText"].asTrimmedStringOrNull()
             ?: obj["weekRange"].asTrimmedStringOrNull()
-            ?: (obj["weeks"] as? JsonPrimitive)?.takeIf { it.isString }?.asTrimmedStringOrNull()
+            ?: (obj["weeks"] as? JsonPrimitive)?.takeIf { it.isString }?.asTrimmedStringOrNull())
+            ?.let { sanitizeBoundedText(it, MAX_WEEKS_TEXT_CHARS) }
+            ?.takeIf { it.isNotEmpty() }
         val weeksArray = (obj["weeks"] as? JsonArray)?.asNormalizedWeeksOrNull(maxCount = MAX_WEEK_NUMBER)
         val weeks = weeksArray ?: weeksText?.let { CourseChangePlanner.parseWeeksText(it) }?.takeIf { it.isNotEmpty() }
 
@@ -260,17 +453,26 @@ object AiScheduleResponseParser {
         val fromDate = obj["fromDate"].asIsoLocalDateOrNull()?.toString()
         val fromStartTime = obj["fromStartTime"].asNormalizedTimeOrNull()
         val fromEndTime = obj["fromEndTime"].asNormalizedTimeOrNull()
-        val fromLocation = obj["fromLocation"].asTrimmedStringOrNull()?.let(::normalizeDashes)
+        val fromLocation = obj["fromLocation"].asTrimmedStringOrNull()
+            ?.let(::normalizeDashes)
+            ?.let { sanitizeBoundedText(it, MAX_LOCATION_CHARS) }
+            ?.takeIf { it.isNotEmpty() }
         val toDate = obj["toDate"].asIsoLocalDateOrNull()?.toString()
         val toStartTime = obj["toStartTime"].asNormalizedTimeOrNull()
         val toEndTime = obj["toEndTime"].asNormalizedTimeOrNull()
         val newTitle = obj["newTitle"].asTrimmedStringOrNull()
+            ?.let { sanitizeBoundedText(it, MAX_TITLE_CHARS) }
+            ?.takeIf { it.isNotEmpty() }
 
         val location = obj["location"].asTrimmedStringOrNull()?.let(::normalizeDashes)?.takeIf {
             it != "不变" && it != "原地点"
-        }
+        }?.let { sanitizeBoundedText(it, MAX_LOCATION_CHARS) }?.takeIf { it.isNotEmpty() }
         val teacher = obj["teacher"].asTrimmedStringOrNull()
+            ?.let { sanitizeBoundedText(it, MAX_TEACHER_CHARS) }
+            ?.takeIf { it.isNotEmpty() }
         val reason = obj["reason"].asTrimmedStringOrNull()
+            ?.let { sanitizeBoundedText(it, MAX_REASON_CHARS) }
+            ?.takeIf { it.isNotEmpty() }
 
         return AiParsedCourseChange(
             action = action,

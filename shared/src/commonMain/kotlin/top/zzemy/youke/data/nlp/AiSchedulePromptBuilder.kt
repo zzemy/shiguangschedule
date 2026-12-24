@@ -25,7 +25,10 @@ object AiSchedulePromptBuilder {
     ): String {
         val weekdayCn = weekdayNameCn(today.dayOfWeek)
         val semesterStartText = semesterStartDate?.toString() ?: "未设置"
-        val currentWeekText = currentWeek?.let { "第${it}周" } ?: "未知"
+        val currentWeekText = currentWeek?.let { week ->
+            val parity = if (week % 2 == 1) "单周" else "双周"
+            "第${week}周（$parity）"
+        } ?: "未知（未配置开学日期或不在学期周次内）"
         val sectionTable = formatSectionTimeTable()
         val coursesText = formatCoursesContext(courses)
         val examsText = formatUpcomingExamsContext(upcomingExams)
@@ -203,18 +206,52 @@ object AiSchedulePromptBuilder {
         upcomingExams: List<ScheduleEvent> = emptyList(),
         allCourses: List<CourseWithWeeks> = emptyList(),
         timeSlots: List<TimeSlot> = emptyList(),
-        todayEvents: List<ScheduleEvent> = emptyList()
+        todayEvents: List<ScheduleEvent> = emptyList(),
+        hasCourseTable: Boolean = true,
+        isHoliday: Boolean = false,
+        semesterTotalWeeks: Int? = null
     ): String {
         val weekdayCn = weekdayNameCn(today.dayOfWeek)
         val semesterStartText = semesterStartDate?.toString() ?: "未设置"
-        val currentWeekText = currentWeek?.let { "第${it}周" } ?: "未知"
-        val tableNameText = courseTableName?.trim()?.takeIf { it.isNotEmpty() } ?: "当前课表"
+        val currentWeekText = when {
+            currentWeek != null -> {
+                val parity = if (currentWeek % 2 == 1) "单周" else "双周"
+                val boundary = when {
+                    currentWeek == 1 -> "，第1周"
+                    semesterTotalWeeks != null && currentWeek == semesterTotalWeeks -> "，本学期最后一周（共${semesterTotalWeeks}周）"
+                    semesterTotalWeeks != null -> "，共${semesterTotalWeeks}周"
+                    else -> ""
+                }
+                "第${currentWeek}周（$parity$boundary）"
+            }
+            !hasCourseTable -> "未知（未选择课表）"
+            semesterStartDate == null -> "未知（未设置开学日期）"
+            today < semesterStartDate -> "未知（假期中，尚未开学）"
+            semesterTotalWeeks != null -> "未知（当前日期已超出第1-${semesterTotalWeeks}周）"
+            else -> "未知"
+        }
+        val tableNameText = if (!hasCourseTable) {
+            "未配置课表"
+        } else {
+            courseTableName?.trim()?.takeIf { it.isNotEmpty() } ?: "当前课表"
+        }
         val sectionTable = formatSectionTimeTable()
         val dedupEvents = deduplicateTodayEvents(todayCourses, todayEvents, timeSlots)
-        val todayCoursesText = formatTodayCoursesContext(todayCourses, timeSlots)
+        val todayCoursesText = when {
+            !hasCourseTable -> "  （当前尚未配置或选择课表，无法查询常规课程；如有补课/考试/日程请以今日事件列表为准）"
+            isHoliday -> "  （今日为假期，常规课表课程停上；如今日有补课/考试/日程事件，仍以下方今日事件列表为准）"
+            semesterStartDate == null || currentWeek == null ->
+                "  （当前未配置学期开学日期或教学周未知，无法确定今日常规课程；请如实提示用户先设置开学日期，切勿编造或猜测常规课）"
+            else -> formatTodayCoursesContext(todayCourses, timeSlots)
+        }
         val todayEventsText = formatTodayEventsContext(dedupEvents, timeSlots)
         val upcomingExamsText = formatUpcomingExamsContext(upcomingExams)
-        val allCoursesText = formatCoursesContext(allCourses)
+        val allCoursesText = when {
+            !hasCourseTable -> "  （当前未配置课表）"
+            allCourses.isEmpty() -> "  （当前课表为空，暂无课程记录）"
+            else -> formatCoursesContext(allCourses)
+        }
+        val holidayFlagText = if (isHoliday) "是（假期）" else "否"
         val daysUntilNextWeekMonday = 8 - today.dayOfWeek.isoDayNumber
         val dNextWednesday = today.plusDays(daysUntilNextWeekMonday + 2)
         val nextWeekNumText = currentWeek?.let { "第${it + 1}周" } ?: "下一周"
@@ -226,6 +263,7 @@ object AiSchedulePromptBuilder {
             appendLine()
             appendLine("当前上下文：")
             appendLine("- 今天日期：$today（$weekdayCn）")
+            appendLine("- 今日是否假期：$holidayFlagText")
             appendLine("- 学期开学日期（第1周周一）：$semesterStartText")
             appendLine("- 当前教学周：$currentWeekText")
             appendLine("- 当前课表名称：$tableNameText")
@@ -313,7 +351,7 @@ object AiSchedulePromptBuilder {
             appendLine("     * 今日的考试（EXAM）和日常日程（DAILY）也必须一并说明；")
             appendLine("     * 若今日事件与今日课程在时间上冲突或重叠，必须把两者都列出并提醒用户存在时间冲突/重叠。")
             appendLine("2. 若用户在查询空教室/自习教室/可借用教室（如“周三下午哪里有空教室”“明天 3-4 节仙林有空教室吗”“第17周周五 1-2 节空教室”），设置 intent=\"EMPTY_CLASSROOM\"，在 emptyClassroomQuery 中尽量提取 date/week/weekday/period/startSection/endSection/campus/building/minSeats/onlyBorrowable，reply 简短说明即将为其查询空教室，events 和 courseChanges 均返回 []。")
-            appendLine("3. 严禁编造上方上下文与用户输入中未出现的课程、考试、教室、教师、时间或座位号；上下文没有时如实说明暂无记录。")
+            appendLine("3. 严禁编造上方上下文与用户输入中未出现的课程、考试、教室、教师、时间或座位号；若当前未配置课表、未设置开学日期、处于假期或当前教学周未知，必须如实说明原因（绝不猜测或虚构课程），同时若有今日补课/考试/日程事件仍需如实列出。")
             appendLine("4. 若用户粘贴了日程或调课/停课/补课/改教室/加删课/改考试通知，或发送了课表/通知/考试截图，设置 intent=\"SCHEDULE_OR_CHANGE\"，在 reply 中简要说明识别结果与注意事项（提示确认预览后应用），并把结构化提案放入 events / courseChanges；emptyClassroomQuery 填 null。")
             appendLine("5. 日期与周次换算规则（极其重要）：")
             appendLine("   - 原文出现明确公历日期（如 `YYYY-MM-DD`、`12月30日`、`12.30`、`下周三（12月30日）`）时，必须直接以该明确日期为准填入 date，优先于周次或相对周换算；严禁用今天日期或当前教学周覆盖原文明确日期。")
@@ -521,7 +559,10 @@ object AiSchedulePromptBuilder {
     ): String {
         val weekdayCn = weekdayNameCn(today.dayOfWeek)
         val semesterStartText = semesterStartDate?.toString() ?: "未设置"
-        val currentWeekText = currentWeek?.let { "第${it}周" } ?: "未知"
+        val currentWeekText = currentWeek?.let { week ->
+            val parity = if (week % 2 == 1) "单周" else "双周"
+            "第${week}周（$parity）"
+        } ?: "未知（未配置开学日期或不在学期周次内）"
 
         return buildString {
             appendLine("你是“邮课”校园智能助手，服务于南京邮电大学学生日常学习与校园事务。")

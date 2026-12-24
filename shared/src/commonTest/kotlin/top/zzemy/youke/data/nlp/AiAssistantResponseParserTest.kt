@@ -326,4 +326,84 @@ class AiAssistantResponseParserTest {
         assertTrue(refined.events.isEmpty())
         assertTrue(refined.courseChanges.isEmpty())
     }
+
+    @Test
+    fun extractsBestObjectFromMultipleJsonObjectsAndRejectsTruncatedJson() {
+        val multiJson = """
+            好的，解析如下：
+            {"note":"auxiliary metadata"}
+            {"intent":"SCHEDULE_OR_CHANGE","reply":"已识别考试。","events":[{"type":"EXAM","title":"概率论考试","date":"2027-01-04","isAllDay":false,"startTime":"09:00","endTime":"11:00"}],"courseChanges":[]}
+        """.trimIndent()
+        val parsed = AiAssistantResponseParser.parseOrThrow(multiJson)
+        assertEquals(AiAssistantIntent.SCHEDULE_OR_CHANGE, parsed.intent)
+        assertEquals("已识别考试。", parsed.reply)
+        assertEquals(1, parsed.events.size)
+        assertEquals("概率论考试", parsed.events.single().title)
+
+        val truncatedWithProse = """
+            好的，为您整理结果：
+            {"intent":"CHAT","reply":"今天第3-4节有课
+        """.trimIndent()
+        val truncatedErr = assertFailsWith<AiScheduleParseException> {
+            AiAssistantResponseParser.parseOrThrow(truncatedWithProse)
+        }
+        assertTrue(truncatedErr.message!!.contains("不完整"))
+
+        val unclosedThink = "<think>正在推理中但被截断"
+        val unclosedThinkErr = assertFailsWith<AiScheduleParseException> {
+            AiAssistantResponseParser.parseOrThrow(unclosedThink)
+        }
+        assertTrue(unclosedThinkErr.message!!.contains("空"))
+
+        val plainMathBraces = AiAssistantResponseParser.parseOrThrow("集合定义为 A = {1, 2, 3}，属于基础概念。")
+        assertTrue(plainMathBraces.isPlainTextFallback)
+        assertTrue(plainMathBraces.reply.contains("{1, 2, 3}"))
+    }
+
+    @Test
+    fun deduplicatesCapsAndSanitizesOversizedEventsAndReply() {
+        val hugeTitle = "超长课程名称" + "甲".repeat(120)
+        val hugeDetail = "详细说明" + "乙".repeat(450)
+        val hugeReply = "回复正文" + "丙".repeat(4500)
+        val raw = """
+            {
+              "intent": "SCHEDULE_OR_CHANGE",
+              "reply": "$hugeReply",
+              "events": [
+                null,
+                123,
+                {"title": 456, "date": "2026-12-25"},
+                {
+                  "type": "DAILY",
+                  "title": "$hugeTitle",
+                  "date": "2026-12-25",
+                  "isAllDay": true,
+                  "detail": "$hugeDetail"
+                },
+                {
+                  "type": "DAILY",
+                  "title": "$hugeTitle",
+                  "date": "2026-12-25",
+                  "isAllDay": true,
+                  "detail": "$hugeDetail"
+                }
+              ],
+              "courseChanges": [
+                "invalid",
+                {"action": "UNKNOWN_OP", "courseName": "高数"},
+                {"action": "CANCEL", "courseName": "高数", "fromWeek": 16, "fromDay": 1},
+                {"action": "CANCEL", "courseName": "高数", "fromWeek": 16, "fromDay": 1}
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = AiAssistantResponseParser.parseOrThrow(raw)
+        assertTrue(parsed.reply.length <= 4015)
+        assertTrue(parsed.reply.endsWith("…"))
+        assertEquals(1, parsed.events.size)
+        assertTrue(parsed.events.single().title.length <= 81)
+        assertTrue(parsed.events.single().detail!!.length <= 301)
+        assertEquals(1, parsed.courseChanges.size)
+        assertEquals(CourseChangeAction.CANCEL, parsed.courseChanges.single().action)
+    }
 }

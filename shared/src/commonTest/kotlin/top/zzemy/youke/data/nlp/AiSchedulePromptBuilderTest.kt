@@ -286,4 +286,52 @@ class AiSchedulePromptBuilderTest {
         )
         assertEquals(listOf(dailyEvent), deduped)
     }
+
+    @Test
+    fun assistantPromptReflectsNoTableNoSemesterHolidayLastWeekAndCrossYearWithoutFabrication() {
+        val noTablePrompt = AiSchedulePromptBuilder.buildAssistantSystemPrompt(
+            today = LocalDate(2026, 12, 24),
+            currentWeek = null,
+            semesterStartDate = null,
+            courseTableName = null,
+            hasCourseTable = false
+        )
+        assertTrue(noTablePrompt.contains("未配置课表"))
+        assertTrue(noTablePrompt.contains("切勿编造") || noTablePrompt.contains("严禁编造"))
+
+        val noSemesterPrompt = AiSchedulePromptBuilder.buildAssistantSystemPrompt(
+            today = LocalDate(2026, 12, 24),
+            currentWeek = null,
+            semesterStartDate = null,
+            courseTableName = "我的课表",
+            hasCourseTable = true
+        )
+        assertTrue(noSemesterPrompt.contains("未设置开学日期"))
+
+        val holidayPrompt = AiSchedulePromptBuilder.buildAssistantSystemPrompt(
+            today = LocalDate(2026, 12, 24),
+            currentWeek = 17,
+            semesterStartDate = LocalDate(2026, 8, 31),
+            courseTableName = "我的课表",
+            hasCourseTable = true,
+            isHoliday = true,
+            semesterTotalWeeks = 17
+        )
+        assertTrue(holidayPrompt.contains("是（假期）"))
+        assertTrue(holidayPrompt.contains("今日为假期"))
+        assertTrue(holidayPrompt.contains("第17周（单周，本学期最后一周"))
+
+        // 跨年周次 2026-12-28 (周一) -> 下周三 2027-01-06
+        val crossYearPrompt = AiSchedulePromptBuilder.buildAssistantSystemPrompt(
+            today = LocalDate(2026, 12, 28),
+            currentWeek = 18,
+            semesterStartDate = LocalDate(2026, 8, 31),
+            courseTableName = "我的课表",
+            semesterTotalWeeks = 20
+        )
+        assertTrue(crossYearPrompt.contains("第18周（双周"))
+        assertTrue(crossYearPrompt.contains("2027-01-06"))
+        assertFalse(crossYearPrompt.contains("sk-"))
+        assertFalse(crossYearPrompt.contains("JSESSIONID"))
+    }
 }

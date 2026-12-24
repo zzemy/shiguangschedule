@@ -529,4 +529,109 @@ class CourseChangePlannerTest {
         assertEquals("exam-math-2", updatedMathOp.event.id)
         assertEquals("教4-101", updatedMathOp.event.location)
     }
+
+    @Test
+    fun rejectsAmbiguousMultiSlotCourseAndHandlesCustomTimeAndNoOpAndCancelledExam() {
+        val gfxMon = sampleGraphicsCourse(weeks = listOf(16))
+        val gfxMonSecondSlot = CourseWithWeeks(
+            course = gfxMon.course.copy(id = "course-gfx-2", startSection = 6, endSection = 7),
+            weeks = listOf(CourseWeek("course-gfx-2", 16))
+        )
+        val ambiguousCancel = AiParsedCourseChange(
+            action = CourseChangeAction.CANCEL,
+            courseName = "计算机图形学",
+            fromWeek = 16,
+            fromDay = 4
+        )
+        val ambiguousPreview = CourseChangePlanner.previewChanges(
+            coursesWithWeeks = listOf(gfxMon, gfxMonSecondSlot),
+            changes = listOf(ambiguousCancel)
+        ).single()
+        assertFalse(ambiguousPreview.canApply)
+        assertTrue(ambiguousPreview.mismatchReason!!.contains("2 个"))
+
+        // 自定义时间课程：节次不重叠拒绝，重叠命中且保留自定义时间摘要
+        val customCourse = CourseWithWeeks(
+            course = Course(
+                id = "c-custom",
+                courseTableId = "table-1",
+                name = "创新研讨课",
+                teacher = "刘老师",
+                position = "教1-102",
+                day = 2,
+                startSection = null,
+                endSection = null,
+                isCustomTime = true,
+                customStartTime = "14:00",
+                customEndTime = "16:00",
+                colorInt = 1
+            ),
+            weeks = listOf(CourseWeek("c-custom", 16))
+        )
+        val customMismatch = AiParsedCourseChange(
+            action = CourseChangeAction.CHANGE_LOCATION,
+            courseName = "创新研讨课",
+            fromWeek = 16,
+            fromDay = 2,
+            fromStartSection = 1,
+            fromEndSection = 2,
+            location = "教2-201"
+        )
+        val customMismatchPreview = CourseChangePlanner.previewChanges(
+            coursesWithWeeks = listOf(customCourse),
+            changes = listOf(customMismatch)
+        ).single()
+        assertFalse(customMismatchPreview.canApply)
+
+        val customMatch = AiParsedCourseChange(
+            action = CourseChangeAction.CHANGE_LOCATION,
+            courseName = "创新研讨课",
+            fromWeek = 16,
+            fromDay = 2,
+            fromStartSection = 6,
+            fromEndSection = 7,
+            location = "教2-201"
+        )
+        val customMatchPreview = CourseChangePlanner.previewChanges(
+            coursesWithWeeks = listOf(customCourse),
+            changes = listOf(customMatch)
+        ).single()
+        assertTrue(customMatchPreview.canApply)
+        assertTrue(customMatchPreview.targetSummary!!.contains("14:00-16:00"))
+        assertTrue(customMatchPreview.targetSummary!!.contains("教2-201"))
+
+        // 无实质变更（同时间同地点）与已取消考试拒绝
+        val noOpLoc = AiParsedCourseChange(
+            action = CourseChangeAction.CHANGE_LOCATION,
+            courseName = "计算机图形学",
+            fromWeek = 16,
+            fromDay = 4,
+            fromStartSection = 3,
+            fromEndSection = 4,
+            location = "教4-415"
+        )
+        assertFalse(CourseChangePlanner.previewChanges(listOf(gfxMon), listOf(noOpLoc)).single().canApply)
+
+        val cancelledExam = ScheduleEvent(
+            id = "ex-cancelled",
+            courseTableId = "table-1",
+            title = "物理实验（已取消）",
+            type = "EXAM",
+            date = "2026-12-29",
+            startTime = "09:00",
+            endTime = "11:00"
+        )
+        val cancelAgain = AiParsedCourseChange(
+            action = CourseChangeAction.EXAM_CHANGE,
+            courseName = "物理实验",
+            examCancel = true
+        )
+        val cancelPreview = CourseChangePlanner.previewChanges(
+            coursesWithWeeks = emptyList(),
+            changes = listOf(cancelAgain),
+            existingExams = listOf(cancelledExam)
+        ).single()
+        assertFalse(cancelPreview.canApply)
+        assertTrue(cancelPreview.mismatchReason!!.contains("取消"))
+    }
 }

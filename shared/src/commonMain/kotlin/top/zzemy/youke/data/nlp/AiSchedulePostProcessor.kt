@@ -608,8 +608,8 @@ internal object AiSchedulePostProcessor {
         }
 
         return AiParsedScheduleResult(
-            events = refinedEvents,
-            courseChanges = mergedChanges
+            events = AiScheduleResponseParser.deduplicateAndCapEvents(refinedEvents),
+            courseChanges = AiScheduleResponseParser.deduplicateAndCapCourseChanges(mergedChanges)
         )
     }
 

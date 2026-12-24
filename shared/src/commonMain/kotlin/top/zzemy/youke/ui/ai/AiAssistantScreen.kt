@@ -73,6 +73,7 @@ import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -221,6 +222,12 @@ fun AiAssistantScreen(
     LaunchedEffect(AiAssistantPendingRequest.openSettings) {
         if (AiAssistantPendingRequest.consumeOpenSettings()) {
             openSettings()
+        }
+    }
+
+    DisposableEffect(viewModel) {
+        onDispose {
+            viewModel.cancelSending()
         }
     }
 
@@ -575,14 +582,28 @@ fun AiAssistantScreen(
                                 modifier = Modifier.weight(1f)
                             )
 
-                            val canSend = (uiState.inputText.isNotBlank() || uiState.pendingImage != null) && !uiState.isSending
+                            val canSend = uiState.inputText.isNotBlank() || uiState.pendingImage != null
                             FilledIconButton(
-                                onClick = { dispatchSend(null) },
-                                enabled = canSend,
+                                onClick = {
+                                    if (uiState.isSending) {
+                                        viewModel.cancelSending()
+                                    } else {
+                                        dispatchSend(null)
+                                    }
+                                },
+                                enabled = uiState.isSending || canSend,
                                 shape = CircleShape,
                                 colors = IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    containerColor = if (uiState.isSending) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
+                                    contentColor = if (uiState.isSending) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    },
                                     disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                                     disabledContentColor = MaterialTheme.colorScheme.outline
                                 ),
@@ -591,10 +612,10 @@ fun AiAssistantScreen(
                                     .size(44.dp)
                             ) {
                                 if (uiState.isSending) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.primary
+                                    Icon(
+                                        painter = painterResource(Res.drawable.close_24px),
+                                        contentDescription = "取消发送",
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 } else {
                                     Icon(

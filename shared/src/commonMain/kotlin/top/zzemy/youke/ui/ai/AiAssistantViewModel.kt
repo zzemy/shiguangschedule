@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import top.zzemy.youke.data.api.ai.AiChatMessage
 import top.zzemy.youke.data.api.ai.AiClientException
 import top.zzemy.youke.data.api.ai.AiScheduleRecognizer
+import top.zzemy.youke.data.api.ai.OpenAiCompatibleClient
 import top.zzemy.youke.data.api.exam.JwglxtClassroom
 import top.zzemy.youke.data.api.exam.classroomFavoriteKey
 import top.zzemy.youke.data.api.exam.isClassroomFavorite
@@ -33,6 +34,7 @@ import top.zzemy.youke.data.repository.ScheduleEventRepository
 import top.zzemy.youke.data.repository.TimeScheduleRepository
 import top.zzemy.youke.ui.today.AiAvailabilityState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -90,6 +92,7 @@ data class AssistantChatMessage(
     val showConfigureAiAction: Boolean = false,
     val retryPrompt: String? = null,
     val classroomQuery: AssistantClassroomQueryResult? = null,
+    val previewCourseTableId: String? = null,
     val courseChanges: List<CourseChangePreviewItem> = emptyList(),
     val selectedCourseChangeIds: Set<String> = emptySet(),
     val appliedCourseChangeIds: Set<String> = emptySet(),
@@ -133,7 +136,11 @@ data class AssistantContextSummary(
     val todayCourseCount: Int = 0,
     val todayMakeupCount: Int = 0,
     val todayOtherEventCount: Int = 0,
-    val upcomingExamCount: Int = 0
+    val upcomingExamCount: Int = 0,
+    val hasCourseTable: Boolean = false,
+    val hasSemesterConfig: Boolean = false,
+    val isHoliday: Boolean = false,
+    val semesterTotalWeeks: Int? = null
 )
 
 internal fun buildAssistantContextSummary(
@@ -142,7 +149,11 @@ internal fun buildAssistantContextSummary(
     todayCourses: List<CourseWithWeeks>,
     todayEvents: List<ScheduleEvent>,
     timeSlots: List<TimeSlot> = emptyList(),
-    upcomingExamsCount: Int = 0
+    upcomingExamsCount: Int = 0,
+    hasCourseTable: Boolean = tableName.isNotBlank(),
+    hasSemesterConfig: Boolean = currentWeek != null,
+    isHoliday: Boolean = false,
+    semesterTotalWeeks: Int? = null
 ): AssistantContextSummary {
     val dedupEvents = AiSchedulePromptBuilder.deduplicateTodayEvents(
         todayCourses = todayCourses,
@@ -161,15 +172,29 @@ internal fun buildAssistantContextSummary(
         todayCourseCount = todayCourses.size + makeupCount,
         todayMakeupCount = makeupCount,
         todayOtherEventCount = otherEventCount,
-        upcomingExamCount = upcomingExamsCount
+        upcomingExamCount = upcomingExamsCount,
+        hasCourseTable = hasCourseTable,
+        hasSemesterConfig = hasSemesterConfig,
+        isHoliday = isHoliday,
+        semesterTotalWeeks = semesterTotalWeeks
     )
 }
 
 internal fun formatTodaySummaryText(summary: AssistantContextSummary): String {
-    val base = if (summary.todayMakeupCount > 0) {
-        "今日 ${summary.todayCourseCount} 节课（含 ${summary.todayMakeupCount} 节补课）"
-    } else {
-        "今日 ${summary.todayCourseCount} 节课"
+    if (!summary.hasCourseTable) {
+        return "尚未配置课表"
+    }
+    val base = when {
+        summary.isHoliday && summary.todayMakeupCount > 0 ->
+            "今日假期 · 含 ${summary.todayMakeupCount} 节补课"
+        summary.isHoliday ->
+            "今日假期"
+        !summary.hasSemesterConfig ->
+            "未设置开学日期"
+        summary.todayMakeupCount > 0 ->
+            "今日 ${summary.todayCourseCount} 节课（含 ${summary.todayMakeupCount} 节补课）"
+        else ->
+            "今日 ${summary.todayCourseCount} 节课"
     }
     return if (summary.todayOtherEventCount > 0) {
         "$base · ${summary.todayOtherEventCount} 项日程/考试"
@@ -209,14 +234,17 @@ class AiAssistantViewModel(
     private val jwglxtClassroomRepository: JwglxtClassroomRepository
 ) : ViewModel() {
 
-    companion object {
+    internal companion object {
         private const val HISTORY_MESSAGE_LIMIT = 8
         private const val EXAM_LOOKAHEAD_DAYS = 30
+        internal var testScopeProvider: (() -> CoroutineScope)? = null
     }
+
+    private val activeScope: CoroutineScope = testScopeProvider?.invoke() ?: viewModelScope
 
     val aiAvailability: StateFlow<AiAvailabilityState> = aiConfigRepository.snapshotFlow
         .map { it.toAvailabilityState() }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AiAvailabilityState())
+        .stateIn(activeScope, SharingStarted.WhileSubscribed(5000), AiAvailabilityState())
 
     val contextSummary: StateFlow<AssistantContextSummary> = appSettingsRepository.getAppSettings()
         .flatMapLatest { settings ->
@@ -231,11 +259,21 @@ class AiAssistantViewModel(
             combine(
                 courseTableRepository.getAllCourseTables(),
                 appSettingsRepository.calculateCurrentWeekFromDb(),
+                appSettingsRepository.getCourseTableConfigFlow(tableId),
                 scheduleEventRepository.getUpcomingExamsFlow(tableId, today.toString()),
                 scheduleEventRepository.getEventsForDateFlow(tableId, today.toString()),
                 timeScheduleRepository.observeEffectiveTimeSlots(tableId, today)
-            ) { tables, week, exams, todayEvents, timeSlots ->
-                SummarySnapshot(tables, week, exams, todayEvents, timeSlots)
+            ) { values ->
+                @Suppress("UNCHECKED_CAST")
+                SummarySnapshot(
+                    tables = values[0] as List<top.zzemy.youke.data.db.main.CourseTable>,
+                    week = values[1] as Int?,
+                    totalWeeks = (values[2] as? top.zzemy.youke.data.db.main.CourseTableConfig)?.semesterTotalWeeks,
+                    hasSemesterStart = (values[2] as? top.zzemy.youke.data.db.main.CourseTableConfig)?.semesterStartDate != null,
+                    exams = values[3] as List<ScheduleEvent>,
+                    todayEvents = values[4] as List<ScheduleEvent>,
+                    timeSlots = values[5] as List<TimeSlot>
+                )
             }.flatMapLatest { snapshot ->
                 val coursesFlow = if (snapshot.week != null && !isHoliday) {
                     courseTableRepository.getCoursesForDay(tableId, snapshot.week, today.dayOfWeek.isoDayNumber)
@@ -243,7 +281,8 @@ class AiAssistantViewModel(
                     flowOf(emptyList())
                 }
                 coursesFlow.map { todayCourses ->
-                    val tableName = snapshot.tables.firstOrNull { it.id == tableId }?.name.orEmpty()
+                    val table = snapshot.tables.firstOrNull { it.id == tableId }
+                    val tableName = table?.name.orEmpty()
                     val upcomingExamsCount = snapshot.exams.count { it.date <= endDateStr }
                     buildAssistantContextSummary(
                         tableName = tableName,
@@ -251,17 +290,25 @@ class AiAssistantViewModel(
                         todayCourses = todayCourses,
                         todayEvents = snapshot.todayEvents,
                         timeSlots = snapshot.timeSlots,
-                        upcomingExamsCount = upcomingExamsCount
+                        upcomingExamsCount = upcomingExamsCount,
+                        hasCourseTable = table != null,
+                        hasSemesterConfig = snapshot.hasSemesterStart && snapshot.week != null,
+                        isHoliday = isHoliday,
+                        semesterTotalWeeks = snapshot.totalWeeks
                     )
                 }
             }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AssistantContextSummary())
+        .stateIn(activeScope, SharingStarted.WhileSubscribed(5000), AssistantContextSummary())
 
     private val _uiState = MutableStateFlow(AiAssistantUiState())
     val uiState: StateFlow<AiAssistantUiState> = _uiState.asStateFlow()
 
     private var sendJob: Job? = null
+    private var sendSeq: Long = 0L
+    private var activeSendToken: Long = 0L
+    private var conversationEpoch: Long = 0L
+    private val inFlightApplyMessageIds = mutableSetOf<String>()
     private val classroomQueryJobs = mutableMapOf<String, Job>()
 
     fun onInputTextChanged(text: String) {
@@ -293,7 +340,7 @@ class AiAssistantViewModel(
     }
 
     fun acknowledgeAiPrivacy() {
-        viewModelScope.launch {
+        activeScope.launch {
             aiConfigRepository.acknowledgePrivacy()
         }
     }
@@ -302,11 +349,24 @@ class AiAssistantViewModel(
         _uiState.update { it.copy(feedbackMessage = null) }
     }
 
+    /**
+     * 取消正在进行中的 AI 对话请求并立即复位发送状态，避免产生幽灵消息。
+     */
+    fun cancelSending() {
+        activeSendToken = 0L
+        sendJob?.cancel()
+        sendJob = null
+        _uiState.update { it.copy(isSending = false) }
+    }
+
     fun clearConversation() {
+        conversationEpoch++
+        activeSendToken = 0L
         sendJob?.cancel()
         sendJob = null
         classroomQueryJobs.values.forEach { it.cancel() }
         classroomQueryJobs.clear()
+        inFlightApplyMessageIds.clear()
         _uiState.update {
             it.copy(
                 messages = emptyList(),
@@ -316,15 +376,14 @@ class AiAssistantViewModel(
     }
 
     fun sendMessage(overrideText: String? = null) {
-        if (_uiState.value.isSending) return
+        if (_uiState.value.isSending || sendJob?.isActive == true) return
         val rawText = overrideText ?: _uiState.value.inputText
         val trimmed = rawText.trim()
         val attachedImage = if (overrideText == null) _uiState.value.pendingImage else null
         if (trimmed.isEmpty() && attachedImage == null) return
 
-        val historySnapshot = _uiState.value.messages
+        val rawHistory = _uiState.value.messages
             .filter { !it.isError && (it.text.isNotBlank() || it.imageBitmap != null) }
-            .takeLast(HISTORY_MESSAGE_LIMIT)
             .map { msg ->
                 val msgText = msg.text.ifBlank { "[用户发送了一张图片]" }
                 when (msg.sender) {
@@ -332,6 +391,10 @@ class AiAssistantViewModel(
                     ChatSender.ASSISTANT -> AiChatMessage.assistant(msgText)
                 }
             }
+        val historySnapshot = AiScheduleRecognizer.trimConversationHistory(
+            history = rawHistory,
+            maxMessages = HISTORY_MESSAGE_LIMIT
+        )
 
         val userMessage = AssistantChatMessage(
             id = Uuid.random().toString(),
@@ -340,6 +403,10 @@ class AiAssistantViewModel(
             timestamp = currentTimeHHmm(),
             imageBitmap = attachedImage?.previewBitmap
         )
+
+        val requestToken = ++sendSeq
+        activeSendToken = requestToken
+        val capturedEpoch = conversationEpoch
 
         _uiState.update { state ->
             state.copy(
@@ -351,7 +418,7 @@ class AiAssistantViewModel(
         }
 
         sendJob?.cancel()
-        sendJob = viewModelScope.launch {
+        sendJob = activeScope.launch {
             try {
                 val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
                 val settings = appSettingsRepository.getAppSettingsOnce()
@@ -361,34 +428,36 @@ class AiAssistantViewModel(
                     runCatching { LocalDate.parse(it) }.getOrNull()
                 }
                 val currentWeek = appSettingsRepository.calculateCurrentWeekFromDb().first()
-                val tableName = if (tableId.isNotBlank()) {
-                    courseTableRepository.getCourseTableById(tableId)?.name
+                val table = if (tableId.isNotBlank()) {
+                    courseTableRepository.getCourseTableById(tableId)
                 } else {
                     null
                 }
-                val allCourses = if (tableId.isNotBlank()) {
+                val tableName = table?.name
+                val hasCourseTable = tableId.isNotBlank() && table != null
+                val allCourses = if (hasCourseTable) {
                     courseTableRepository.getCoursesWithWeeksByTableId(tableId).first()
                 } else {
                     emptyList()
                 }
                 val isHoliday = settings.holidays.any { it.isHoliday && it.dates.contains(today) }
-                val todayCourses = if (tableId.isNotBlank() && currentWeek != null && !isHoliday) {
+                val todayCourses = if (hasCourseTable && currentWeek != null && !isHoliday) {
                     courseTableRepository.getCoursesForDay(tableId, currentWeek, today.dayOfWeek.isoDayNumber).first()
                 } else {
                     emptyList()
                 }
-                val timeSlots = if (tableId.isNotBlank()) {
+                val timeSlots = if (hasCourseTable) {
                     timeScheduleRepository.observeEffectiveTimeSlots(tableId, today).first()
                 } else {
                     emptyList()
                 }
-                val allExams = if (tableId.isNotBlank()) {
+                val allExams = if (hasCourseTable) {
                     scheduleEventRepository.getAllExams(tableId)
                 } else {
                     emptyList()
                 }
                 val todayStr = today.toString()
-                val todayEvents = if (tableId.isNotBlank()) {
+                val todayEvents = if (hasCourseTable) {
                     scheduleEventRepository.getEventsForDateFlow(tableId, todayStr).first()
                 } else {
                     emptyList()
@@ -411,8 +480,15 @@ class AiAssistantViewModel(
                     timeSlots = timeSlots,
                     userImageUrls = listOfNotNull(attachedImage?.dataUrl),
                     allExams = allExams,
-                    todayEvents = todayEvents
+                    todayEvents = todayEvents,
+                    hasCourseTable = hasCourseTable,
+                    isHoliday = isHoliday,
+                    semesterTotalWeeks = config?.semesterTotalWeeks
                 )
+
+                if (activeSendToken != requestToken || conversationEpoch != capturedEpoch) {
+                    return@launch
+                }
 
                 if (parsed.intent == AiAssistantIntent.EMPTY_CLASSROOM) {
                     val resolvedQuery = EmptyClassroomIntentParser.mergeAndResolve(
@@ -473,6 +549,7 @@ class AiAssistantViewModel(
                     sender = ChatSender.ASSISTANT,
                     text = parsed.reply,
                     timestamp = currentTimeHHmm(),
+                    previewCourseTableId = tableId.takeIf { it.isNotBlank() },
                     courseChanges = courseChanges,
                     selectedCourseChangeIds = courseChanges.filter { it.canApply }.map { it.id }.toSet(),
                     events = candidates,
@@ -486,9 +563,14 @@ class AiAssistantViewModel(
                     )
                 }
             } catch (e: CancellationException) {
-                _uiState.update { it.copy(isSending = false) }
+                if (activeSendToken == requestToken) {
+                    _uiState.update { it.copy(isSending = false) }
+                }
                 throw e
             } catch (e: Throwable) {
+                if (activeSendToken != requestToken || conversationEpoch != capturedEpoch) {
+                    return@launch
+                }
                 val errorText = aiScheduleRecognizer.toUserMessage(
                     error = e,
                     forAssistant = true,
@@ -496,6 +578,7 @@ class AiAssistantViewModel(
                 )
                 val needsConfig = e is AiClientException.InvalidConfig ||
                     e is AiClientException.AuthError ||
+                    e is AiClientException.ModelOrEndpointError ||
                     !aiAvailability.value.isReady
                 val errorMessage = AssistantChatMessage(
                     id = Uuid.random().toString(),
@@ -511,6 +594,12 @@ class AiAssistantViewModel(
                         messages = state.messages + errorMessage,
                         isSending = false
                     )
+                }
+            } finally {
+                if (activeSendToken == requestToken) {
+                    activeSendToken = 0L
+                    sendJob = null
+                    _uiState.update { it.copy(isSending = false) }
                 }
             }
         }
@@ -574,7 +663,7 @@ class AiAssistantViewModel(
         if (message.isApplying || candidateId in message.appliedEventIds) return
         val target = message.events.firstOrNull { it.id == candidateId } ?: return
 
-        viewModelScope.launch {
+        activeScope.launch {
             val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
             val settings = appSettingsRepository.getAppSettingsOnce()
             val tableId = settings.currentCourseTableId
@@ -632,7 +721,7 @@ class AiAssistantViewModel(
         if (message.isApplying || previewId in message.appliedCourseChangeIds) return
         if (message.courseChanges.none { it.id == previewId }) return
 
-        viewModelScope.launch {
+        activeScope.launch {
             val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
             val settings = appSettingsRepository.getAppSettingsOnce()
             val tableId = settings.currentCourseTableId
@@ -685,7 +774,7 @@ class AiAssistantViewModel(
 
     fun applyMessageSelections(messageId: String) {
         val message = _uiState.value.messages.firstOrNull { it.id == messageId } ?: return
-        if (message.isApplying) return
+        if (message.isApplying || messageId in inFlightApplyMessageIds) return
 
         val selectedChanges = message.courseChanges.filter {
             it.canApply && it.id in message.selectedCourseChangeIds && it.id !in message.appliedCourseChangeIds
@@ -695,11 +784,13 @@ class AiAssistantViewModel(
         }
         if (selectedChanges.isEmpty() && selectedEvents.isEmpty()) return
 
+        inFlightApplyMessageIds.add(messageId)
+        val capturedEpoch = conversationEpoch
         updateMessage(messageId) {
             it.copy(isApplying = true, applyStatusMessage = null, isApplyError = false)
         }
 
-        viewModelScope.launch {
+        activeScope.launch {
             try {
                 val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
                 val settings = appSettingsRepository.getAppSettingsOnce()
@@ -716,33 +807,87 @@ class AiAssistantViewModel(
                     allCourseChanges = message.courseChanges.map { it.change },
                     today = today,
                     currentWeek = currentWeek,
-                    semesterStartDate = semesterStartDate
+                    semesterStartDate = semesterStartDate,
+                    expectedCourseTableId = message.previewCourseTableId
                 )
 
+                if (conversationEpoch != capturedEpoch) return@launch
+
                 updateMessage(messageId) { current ->
-                    val newAppliedEvents = if (result.appliedEventsCount > 0) {
-                        current.appliedEventIds + selectedEvents.map { it.id }
-                    } else {
-                        current.appliedEventIds
-                    }
-                    val newAppliedChanges = if (result.appliedChangesCount > 0) {
-                        current.appliedCourseChangeIds + selectedChanges.map { it.id }
-                    } else {
-                        current.appliedCourseChangeIds
-                    }
+                    val newlyAppliedChangeIds = result.appliedCourseChangeIndices
+                        .mapNotNull { idx -> selectedChanges.getOrNull(idx)?.id }
+                        .toSet()
+                    val newlyAppliedEventIds = result.appliedCandidateIds
+
+                    val newAppliedEvents = current.appliedEventIds + newlyAppliedEventIds
+                    val newAppliedChanges = current.appliedCourseChangeIds + newlyAppliedChangeIds
                     val nextTotalApplied = current.appliedCount + result.totalAppliedCount
 
-                    val refreshed = result.refreshedCourseChanges
-                    val nextCourseChanges = refreshed ?: current.courseChanges
-                    val nextSelectedChanges = if (refreshed != null) {
-                        refreshed.filter { it.canApply }.map { it.id }.toSet()
-                    } else {
-                        current.selectedCourseChangeIds - newAppliedChanges
+                    val isTableSwitchedOrMissing = result.isPreviewStale &&
+                        result.totalAppliedCount == 0 &&
+                        result.refreshedCourseChanges == null &&
+                        result.skippedCandidateReasons.isEmpty()
+
+                    val nextCourseChanges = when {
+                        isTableSwitchedOrMissing -> current.courseChanges.map { item ->
+                            if (item.id in newAppliedChanges) {
+                                item
+                            } else {
+                                item.copy(
+                                    canApply = false,
+                                    mismatchReason = result.errorMessage ?: "预览已失效，请重新识别"
+                                )
+                            }
+                        }
+                        result.refreshedCourseChanges != null -> current.courseChanges.mapIndexed { idx, oldItem ->
+                            if (oldItem.id in newAppliedChanges) {
+                                oldItem
+                            } else {
+                                result.refreshedCourseChanges.getOrNull(idx)?.copy(id = oldItem.id) ?: oldItem
+                            }
+                        }
+                        else -> current.courseChanges
                     }
 
+                    val nextEvents = when {
+                        isTableSwitchedOrMissing -> current.events.map { cand ->
+                            if (cand.id in newAppliedEvents) {
+                                cand
+                            } else {
+                                cand.copy(
+                                    canApply = false,
+                                    invalidReason = result.errorMessage ?: "预览已失效，请重新识别"
+                                )
+                            }
+                        }
+                        result.skippedCandidateReasons.isNotEmpty() -> current.events.map { cand ->
+                            val skipReason = result.skippedCandidateReasons[cand.id]
+                            if (skipReason != null && cand.id !in newAppliedEvents) {
+                                cand.copy(canApply = false, invalidReason = skipReason)
+                            } else {
+                                cand
+                            }
+                        }
+                        else -> current.events
+                    }
+
+                    val applicableChangeIds = nextCourseChanges
+                        .filter { it.canApply && it.id !in newAppliedChanges }
+                        .map { it.id }
+                        .toSet()
+                    val nextSelectedChanges = (current.selectedCourseChangeIds - newAppliedChanges)
+                        .filterTo(mutableSetOf()) { it in applicableChangeIds }
+
+                    val applicableEventIds = nextEvents
+                        .filter { it.canApply && it.id !in newAppliedEvents }
+                        .map { it.id }
+                        .toSet()
+                    val nextSelectedEvents = (current.selectedEventIds - newAppliedEvents)
+                        .filterTo(mutableSetOf()) { it in applicableEventIds }
+
                     val statusText = when {
-                        result.errorMessage != null && result.appliedEventsCount > 0 ->
-                            "已应用 ${result.appliedEventsCount} 项日程；${result.errorMessage}"
+                        result.errorMessage != null && result.totalAppliedCount > 0 ->
+                            "已应用 ${result.totalAppliedCount} 项（日程 ${result.appliedEventsCount} / 变更 ${result.appliedChangesCount}）；${result.errorMessage}"
                         result.errorMessage != null ->
                             result.errorMessage
                         nextTotalApplied > 0 ->
@@ -754,7 +899,8 @@ class AiAssistantViewModel(
                         courseChanges = nextCourseChanges,
                         selectedCourseChangeIds = nextSelectedChanges,
                         appliedCourseChangeIds = newAppliedChanges,
-                        selectedEventIds = current.selectedEventIds - newAppliedEvents,
+                        events = nextEvents,
+                        selectedEventIds = nextSelectedEvents,
                         appliedEventIds = newAppliedEvents,
                         appliedCount = nextTotalApplied,
                         isApplying = false,
@@ -772,13 +918,17 @@ class AiAssistantViewModel(
                 updateMessage(messageId) { it.copy(isApplying = false) }
                 throw e
             } catch (e: Throwable) {
+                val safeMsg = e.message?.let { OpenAiCompatibleClient.sanitizeSecrets(it) }
+                    ?.takeIf { m -> m.isNotBlank() } ?: "请稍后重试"
                 updateMessage(messageId) { current ->
                     current.copy(
                         isApplying = false,
-                        applyStatusMessage = "应用失败：${e.message?.takeIf { m -> m.isNotBlank() } ?: "请稍后重试"}",
+                        applyStatusMessage = "应用失败：$safeMsg",
                         isApplyError = true
                     )
                 }
+            } finally {
+                inFlightApplyMessageIds.remove(messageId)
             }
         }
     }
@@ -798,6 +948,7 @@ class AiAssistantViewModel(
         resolvedQuery: ResolvedEmptyClassroomQuery,
         force: Boolean
     ) {
+        val capturedEpoch = conversationEpoch
         classroomQueryJobs[messageId]?.cancel()
         updateMessage(messageId) { msg ->
             msg.copy(
@@ -807,7 +958,7 @@ class AiAssistantViewModel(
                 )
             )
         }
-        val job = viewModelScope.launch {
+        val job = activeScope.launch {
             try {
                 val favoriteIds = runCatching {
                     appSettingsRepository.getFavoriteClassroomIds().first()
@@ -818,6 +969,7 @@ class AiAssistantViewModel(
                     favoriteIds = favoriteIds,
                     force = force
                 )
+                if (conversationEpoch != capturedEpoch) return@launch
                 val sorted = fetched.classrooms.sortedWith(
                     compareByDescending<JwglxtClassroom> { isClassroomFavorite(it, favoriteIds) }
                         .thenByDescending { it.borrowable }
@@ -839,11 +991,14 @@ class AiAssistantViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
+                if (conversationEpoch != capturedEpoch) return@launch
                 val needsLogin = jwglxtClassroomRepository.isAuthRequiredError(e)
+                val safeMsg = e.message?.let { OpenAiCompatibleClient.sanitizeSecrets(it) }
+                    ?.takeIf { it.isNotBlank() }
                 val message = if (needsLogin) {
                     "教务系统未登录或 WebVPN 会话已失效，请前往「教务」页登录后重试。"
                 } else {
-                    e.message?.takeIf { it.isNotBlank() } ?: "查询空教室失败，请检查网络后重试"
+                    safeMsg ?: "查询空教室失败，请检查网络后重试"
                 }
                 updateMessage(messageId) { msg ->
                     msg.copy(
@@ -884,6 +1039,8 @@ class AiAssistantViewModel(
     private data class SummarySnapshot(
         val tables: List<top.zzemy.youke.data.db.main.CourseTable>,
         val week: Int?,
+        val totalWeeks: Int?,
+        val hasSemesterStart: Boolean,
         val exams: List<ScheduleEvent>,
         val todayEvents: List<ScheduleEvent>,
         val timeSlots: List<TimeSlot>

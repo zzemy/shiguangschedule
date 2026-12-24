@@ -41,18 +41,20 @@ data class GradeAnalysisPromptPayload(
 object AiGradeAnalysisPromptBuilder {
 
     const val EMPTY_DATA_FALLBACK = "当前暂无可分析的成绩数据，请先同步成绩。"
+    const val MAX_DETAILED_GRADES = 50
 
     /**
      * 构造 AI 成绩分析所需的 system prompt 与结构化 user prompt。
      */
     fun buildPromptPayload(
         grades: List<GradeItem>,
-        filterLabel: String = "全部"
+        filterLabel: String = "全部",
+        missingSemesterLabels: List<String> = emptyList()
     ): GradeAnalysisPromptPayload {
         val normalizedFilter = filterLabel.trim().ifEmpty { "全部" }
         val summary = computeSummary(grades, normalizedFilter)
         val systemPrompt = buildSystemPrompt()
-        val userPrompt = buildUserPrompt(grades, normalizedFilter, summary)
+        val userPrompt = buildUserPrompt(grades, normalizedFilter, summary, missingSemesterLabels)
         return GradeAnalysisPromptPayload(
             hasData = grades.isNotEmpty(),
             summary = summary,
@@ -87,7 +89,8 @@ object AiGradeAnalysisPromptBuilder {
     fun buildUserPrompt(
         grades: List<GradeItem>,
         filterLabel: String = "全部",
-        precomputedSummary: GradeAnalysisSummary? = null
+        precomputedSummary: GradeAnalysisSummary? = null,
+        missingSemesterLabels: List<String> = emptyList()
     ): String {
         val normalizedFilter = filterLabel.trim().ifEmpty { "全部" }
         val summary = precomputedSummary ?: computeSummary(grades, normalizedFilter)
@@ -108,6 +111,7 @@ object AiGradeAnalysisPromptBuilder {
             }.thenByDescending { it.semesterKey }
                 .thenBy { it.courseName }
         )
+        val displayedGrades = selectGradesForDetail(sortedGrades)
 
         val weightedGpaText = summary.weightedGpa?.let { formatDecimal(it.toDouble(), 2) } ?: "暂无"
         val weightedScoreText = summary.weightedNumericScore?.let { formatDecimal(it.toDouble(), 2) } ?: "暂无"
@@ -132,12 +136,52 @@ object AiGradeAnalysisPromptBuilder {
             appendLine("- 加权百分制均分：$weightedScoreText（基于 ${summary.numericCourseCount} 门有百分制分且学分>0课程）")
             appendLine("- 不及格/挂科门数：${summary.failingCount} 门")
             appendLine("- 课程性质学分分布：$typeBreakdownText")
+            if (summary.gpaCourseCount == 0) {
+                appendLine("- 绩点提示：当前记录均无有效绩点字段（可能为等级制或暂未公布绩点），请如实说明绩点数据不足，切勿自行估算或编造 GPA。")
+            }
+            val cleanMissing = missingSemesterLabels.mapNotNull { sanitizeField(it) }.distinct()
+            if (cleanMissing.isNotEmpty()) {
+                appendLine("- 部分学期提示：以下学期暂未同步成功（${cleanMissing.joinToString("、")}），请提示用户本次分析仅基于已同步部分学期。")
+            } else if (summary.semesterCount <= 1 || summary.courseCount <= 2) {
+                appendLine("- 数据完整度提示：当前仅包含 ${summary.semesterCount} 个学期共 ${summary.courseCount} 门课程记录，样本较少，请如实说明当前数据有限，切勿推断未同步学期的表现。")
+            }
             appendLine()
             appendLine("【课程明细】")
-            sortedGrades.forEachIndexed { index, item ->
+            if (displayedGrades.size < sortedGrades.size) {
+                appendLine("（共 ${sortedGrades.size} 门课程，上方汇总已基于全部 ${sortedGrades.size} 门精确计算；受篇幅限制，明细仅展示最近及代表性 ${displayedGrades.size} 门）")
+            }
+            displayedGrades.forEachIndexed { index, item ->
                 appendLine("${index + 1}. ${formatGradeLine(item)}")
             }
         }.trimEnd()
+    }
+
+    private fun selectGradesForDetail(sortedGrades: List<GradeItem>): List<GradeItem> {
+        if (sortedGrades.size <= MAX_DETAILED_GRADES) return sortedGrades
+        val selectedIndices = linkedSetOf<Int>()
+        // 1. 保留全部不及格/挂科课程
+        sortedGrades.forEachIndexed { index, item ->
+            if (isFailing(item) && selectedIndices.size < MAX_DETAILED_GRADES) {
+                selectedIndices.add(index)
+            }
+        }
+        // 2. 保留最近学期课程（sortedGrades 已按学期降序排列）
+        for (index in sortedGrades.indices) {
+            if (selectedIndices.size >= MAX_DETAILED_GRADES - 8) break
+            selectedIndices.add(index)
+        }
+        // 3. 补充高绩点/高分代表课程
+        val topIndices = sortedGrades.indices
+            .filter { it !in selectedIndices }
+            .sortedByDescending { idx ->
+                val item = sortedGrades[idx]
+                item.gpa?.takeIf { it.isFinite() } ?: (resolveNumericScore(item)?.div(20f) ?: 0f)
+            }
+        for (idx in topIndices) {
+            if (selectedIndices.size >= MAX_DETAILED_GRADES) break
+            selectedIndices.add(idx)
+        }
+        return selectedIndices.sorted().map { sortedGrades[it] }
     }
 
     /**

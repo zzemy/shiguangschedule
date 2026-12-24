@@ -188,4 +188,95 @@ class AiScheduleApplierTest {
         val deleteOp = plan.examOperations[1] as ExamChangeDbOperation.DeleteExam
         assertEquals("exam-2", deleteOp.event.id)
     }
+
+    @Test
+    fun rejectsStalePreviewWhenTableSwitchedOrBlank() {
+        val change = AiParsedCourseChange(
+            action = CourseChangeAction.CANCEL,
+            courseName = "计算机图形学",
+            fromWeek = 16,
+            fromDay = 4,
+            fromStartSection = 3,
+            fromEndSection = 4
+        )
+
+        val switchedPlan = AiScheduleApplier.planApply(
+            tableId = "table-2",
+            selectedCandidates = listOf(sampleCandidate()),
+            selectedCourseChanges = listOf(change),
+            allCourseChanges = listOf(change),
+            latestCourses = sampleCourses(),
+            expectedCourseTableId = "table-1"
+        )
+        assertTrue(switchedPlan.isPreviewStale)
+        assertTrue(switchedPlan.eventsToInsert.isEmpty())
+        assertTrue(switchedPlan.courseOperations.isEmpty())
+        assertTrue(switchedPlan.errorMessage!!.contains("预览已失效"))
+
+        val blankTablePlan = AiScheduleApplier.planApply(
+            tableId = "",
+            selectedCandidates = listOf(sampleCandidate()),
+            selectedCourseChanges = emptyList(),
+            allCourseChanges = emptyList(),
+            latestCourses = emptyList()
+        )
+        assertTrue(blankTablePlan.isPreviewStale)
+        assertTrue(blankTablePlan.eventsToInsert.isEmpty())
+        assertTrue(blankTablePlan.errorMessage!!.contains("预览已失效"))
+    }
+
+    @Test
+    fun tracksPartialCourseChangeAndDuplicateEventFailuresWithoutDroppingValidItems() {
+        val validCancel = AiParsedCourseChange(
+            action = CourseChangeAction.CANCEL,
+            courseName = "计算机图形学",
+            fromWeek = 16,
+            fromDay = 4,
+            fromStartSection = 3,
+            fromEndSection = 4
+        )
+        val staleCancel = AiParsedCourseChange(
+            action = CourseChangeAction.CANCEL,
+            courseName = "已删除课程",
+            fromWeek = 16,
+            fromDay = 1,
+            fromStartSection = 1,
+            fromEndSection = 2
+        )
+        val existingEvent = ScheduleEvent(
+            id = "existing-1",
+            courseTableId = "table-1",
+            title = "实验报告提交",
+            type = SmartScheduleParser.TYPE_DAILY,
+            date = "2026-12-25",
+            startTime = "20:00",
+            endTime = null
+        )
+        val duplicateCandidate = sampleCandidate()
+        val freshCandidate = sampleCandidate().copy(
+            id = "cand-2",
+            title = "英语口语打卡",
+            date = LocalDate(2026, 12, 26),
+            startTime = "10:00"
+        )
+
+        val plan = AiScheduleApplier.planApply(
+            tableId = "table-1",
+            selectedCandidates = listOf(duplicateCandidate, freshCandidate),
+            selectedCourseChanges = listOf(validCancel, staleCancel),
+            allCourseChanges = listOf(validCancel, staleCancel),
+            latestCourses = sampleCourses(),
+            existingEvents = listOf(existingEvent)
+        )
+
+        assertEquals(1, plan.appliedChangesCount)
+        assertEquals(setOf(0), plan.appliedCourseChangeIndices)
+        assertEquals(1, plan.skippedCourseChangeItems.size)
+        assertEquals(1, plan.eventsToInsert.size)
+        assertEquals(setOf("cand-2"), plan.appliedCandidateIds)
+        assertTrue(plan.skippedCandidateReasons.containsKey("cand-1"))
+        assertTrue(plan.isPreviewStale)
+        assertNotNull(plan.errorMessage)
+        assertTrue(plan.errorMessage!!.contains("预览已失效"))
+    }
 }

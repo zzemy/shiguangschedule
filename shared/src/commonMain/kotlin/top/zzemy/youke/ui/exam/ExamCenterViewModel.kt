@@ -1005,9 +1005,11 @@ class ExamCenterViewModel(
 
         gradeAnalysisJob = viewModelScope.launch {
             try {
+                val missingLabels = _syncState.value.missingGradeSemesters.map { it.label }
                 val result = aiGradeAnalysisService.analyzeGrades(
                     grades = grades,
-                    filterLabel = normalizedFilter
+                    filterLabel = normalizedFilter,
+                    missingSemesterLabels = missingLabels
                 )
                 _gradeAnalysisState.value = _gradeAnalysisState.value.copy(
                     isLoading = false,
@@ -1021,6 +1023,7 @@ class ExamCenterViewModel(
             } catch (e: Throwable) {
                 val needsConfig = e is AiClientException.InvalidConfig ||
                     e is AiClientException.AuthError ||
+                    e is AiClientException.ModelOrEndpointError ||
                     !aiAvailability.value.isReady
                 _gradeAnalysisState.value = _gradeAnalysisState.value.copy(
                     isLoading = false,

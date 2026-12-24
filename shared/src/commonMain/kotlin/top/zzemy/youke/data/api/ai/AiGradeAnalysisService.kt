@@ -28,6 +28,8 @@ class AiGradeAnalysisService(
 ) {
     companion object {
         private val THINK_BLOCK_REGEX = Regex("""<think>[\s\S]*?</think>""", RegexOption.IGNORE_CASE)
+        private val THINK_UNCLOSED_REGEX = Regex("""<think>[\s\S]*$""", RegexOption.IGNORE_CASE)
+        private const val MAX_ANALYSIS_CHARS = 8_000
     }
 
     /**
@@ -35,11 +37,13 @@ class AiGradeAnalysisService(
      */
     suspend fun analyzeGrades(
         grades: List<GradeItem>,
-        filterLabel: String = "全部"
+        filterLabel: String = "全部",
+        missingSemesterLabels: List<String> = emptyList()
     ): AiGradeAnalysisResult {
         val payload = AiGradeAnalysisPromptBuilder.buildPromptPayload(
             grades = grades,
-            filterLabel = filterLabel
+            filterLabel = filterLabel,
+            missingSemesterLabels = missingSemesterLabels
         )
         if (!payload.hasData) {
             throw AiClientException.InvalidConfig(
@@ -88,24 +92,31 @@ class AiGradeAnalysisService(
         if (error is CancellationException) throw error
         return when (error) {
             is AiClientException.WifiRequired ->
-                error.message ?: "已开启「仅 Wi-Fi 使用」，当前网络不可用"
+                error.message ?: "已开启「仅 Wi-Fi 使用」，当前网络不可用，请切换 Wi-Fi 或关闭该限制"
             is AiClientException.InvalidConfig ->
-                error.message ?: "AI 尚未启用或配置不完整"
+                error.message ?: "AI 尚未启用或配置不完整，请前往 AI 设置检查"
             is AiClientException.AuthError ->
-                error.message ?: "API Key 无效或无权访问该模型"
+                error.message ?: "API Key 无效或无权访问该模型，请前往 AI 设置检查密钥"
             is AiClientException.RateLimitError ->
                 error.message ?: "AI 请求过于频繁或余额不足，请稍后再试"
             is AiClientException.ModelOrEndpointError ->
-                error.message ?: "AI 接口地址或模型配置有误"
+                error.message ?: "AI 接口地址或模型名称配置有误，请前往 AI 设置检查"
             is AiClientException.NetworkError ->
                 error.message ?: "网络连接失败或超时，请稍后重试"
             is AiClientException.ResponseFormatError ->
                 error.message ?: "AI 返回格式异常，请稍后重试"
             else ->
-                error.message?.takeIf { it.isNotBlank() } ?: "成绩分析失败，请稍后重试"
+                error.message?.let { OpenAiCompatibleClient.sanitizeSecrets(it) }
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "成绩分析失败，请稍后重试"
         }
     }
 
-    internal fun sanitizeAnalysisContent(raw: String): String =
-        raw.replace(THINK_BLOCK_REGEX, "").trim()
+    internal fun sanitizeAnalysisContent(raw: String): String {
+        val stripped = raw.replace(THINK_BLOCK_REGEX, "")
+            .replace(THINK_UNCLOSED_REGEX, "")
+            .trim()
+        if (stripped.length <= MAX_ANALYSIS_CHARS) return stripped
+        return stripped.take(MAX_ANALYSIS_CHARS).trimEnd() + "\n\n…（分析内容过长已截断）"
+    }
 }

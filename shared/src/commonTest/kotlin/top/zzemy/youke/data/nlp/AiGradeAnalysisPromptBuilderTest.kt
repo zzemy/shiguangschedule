@@ -151,5 +151,36 @@ class AiGradeAnalysisPromptBuilderTest {
         assertTrue(abnormalPayload.userPrompt.contains("离散数学 补充"))
         assertFalse(abnormalPayload.userPrompt.contains("NaN"))
         assertFalse(abnormalPayload.userPrompt.contains("null"))
+        assertTrue(abnormalPayload.userPrompt.contains("绩点提示"))
+    }
+
+    @Test
+    fun buildPromptPayload_capsVeryLongGradeListsAndShowsPartialSemesterHint() {
+        val manyGrades = (1..70).map { idx ->
+            GradeItem(
+                courseName = "专业课程$idx",
+                credit = 2.0f,
+                gpa = if (idx == 68) 0f else 3.5f,
+                score = if (idx == 68) "54" else "85",
+                scoreNumeric = if (idx == 68) 54f else 85f,
+                courseType = "必修",
+                academicYear = "2025-2026",
+                semester = "1",
+                semesterKey = "2025-2026-1"
+            )
+        }
+
+        val payload = AiGradeAnalysisPromptBuilder.buildPromptPayload(
+            grades = manyGrades,
+            filterLabel = "全部",
+            missingSemesterLabels = listOf("2025-2026 第2学期")
+        )
+        assertTrue(payload.hasData)
+        assertEquals(70, payload.summary.courseCount)
+        assertEquals(1, payload.summary.failingCount)
+        assertTrue(payload.userPrompt.contains("共 70 门课程"))
+        assertTrue(payload.userPrompt.contains("代表性 ${AiGradeAnalysisPromptBuilder.MAX_DETAILED_GRADES} 门"))
+        assertTrue(payload.userPrompt.contains("专业课程68"))
+        assertTrue(payload.userPrompt.contains("2025-2026 第2学期"))
     }
 }

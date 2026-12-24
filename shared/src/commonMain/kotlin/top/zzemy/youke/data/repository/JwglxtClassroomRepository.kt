@@ -253,6 +253,8 @@ class JwglxtClassroomRepository(
         if (!hasAnyJwglxtSession()) return true
         val msg = error.message.orEmpty()
         return msg.contains("请先登录", ignoreCase = true) ||
+            msg.contains("未登录", ignoreCase = true) ||
+            msg.contains("登录已失效", ignoreCase = true) ||
             msg.contains("会话已过期", ignoreCase = true) ||
             msg.contains("WebVPN", ignoreCase = true)
     }

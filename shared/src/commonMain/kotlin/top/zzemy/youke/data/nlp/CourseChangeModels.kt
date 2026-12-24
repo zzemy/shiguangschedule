@@ -87,5 +87,6 @@ data class CourseChangePlan(
     val operations: List<CourseChangeDbOperation>,
     val appliedCount: Int,
     val skippedItems: List<CourseChangePreviewItem>,
-    val examOperations: List<ExamChangeDbOperation> = emptyList()
+    val examOperations: List<ExamChangeDbOperation> = emptyList(),
+    val appliedChangeIndices: Set<Int> = emptySet()
 )

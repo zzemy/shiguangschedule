@@ -42,6 +42,11 @@ data class AiChatMessage(
     val text: String? = null,
     val imageUrls: List<String> = emptyList()
 ) {
+    override fun toString(): String {
+        val textPreview = text?.let { "textLength=${it.length}" } ?: "text=null"
+        return "AiChatMessage(role='$role', $textPreview, imageCount=${imageUrls.size})"
+    }
+
     companion object {
         const val ROLE_SYSTEM = "system"
         const val ROLE_USER = "user"
@@ -274,7 +279,7 @@ class OpenAiCompatibleClient(
             throw mapHttpError(status, rawErrorDetail, apiKey)
         }
 
-        return extractChatCompletionContent(responseText)
+        return extractChatCompletionContent(responseText, apiKey)
     }
 
     private fun mapHttpError(status: Int, rawErrorDetail: String?, apiKey: String): AiClientException {
@@ -285,18 +290,29 @@ class OpenAiCompatibleClient(
             .orEmpty()
 
         return when (status) {
-            401, 403 -> AiClientException.AuthError("API Key 无效或无权访问该模型（HTTP $status）$safeDetail")
-            404 -> AiClientException.ModelOrEndpointError(
-                "接口路径或模型名不存在，请核对 Base URL 与模型名（HTTP 404）$safeDetail"
+            401, 403 -> AiClientException.AuthError(
+                "API Key 无效或无权访问该模型，请前往 AI 设置检查密钥（HTTP $status）$safeDetail"
             )
-            429 -> AiClientException.RateLimitError("请求过于频繁或账户余额不足（HTTP 429）$safeDetail")
-            400, 422 -> AiClientException.ModelOrEndpointError("请求参数错误（HTTP $status）$safeDetail")
-            in 500..599 -> AiClientException.NetworkError("AI 服务暂时不可用（HTTP $status）$safeDetail")
+            404 -> AiClientException.ModelOrEndpointError(
+                "接口路径或模型名不存在，请检查 AI 设置中的 Base URL 与模型名称（HTTP 404）$safeDetail"
+            )
+            429 -> AiClientException.RateLimitError(
+                "请求过于频繁或账户余额不足，请稍后重试或检查账户额度（HTTP 429）$safeDetail"
+            )
+            400, 422 -> AiClientException.ModelOrEndpointError(
+                "请求参数或模型配置有误，请检查模型名称与输入内容（HTTP $status）$safeDetail"
+            )
+            in 500..599 -> AiClientException.NetworkError(
+                "AI 服务暂时不可用，请稍后重试（HTTP $status）$safeDetail"
+            )
             else -> AiClientException.NetworkError("AI 请求失败（HTTP $status）$safeDetail")
         }
     }
 
     companion object {
+        private const val MAX_RAW_RESPONSE_CHARS = 512_000
+        private const val MAX_CONTENT_CHARS = 128_000
+
         private val json = Json {
             ignoreUnknownKeys = true
             isLenient = true
@@ -304,6 +320,8 @@ class OpenAiCompatibleClient(
 
         private val SK_KEY_REGEX = Regex("""sk-[A-Za-z0-9_-]{6,}""")
         private val BEARER_REGEX = Regex("""(?i)Bearer\s+[A-Za-z0-9._-]{6,}""")
+        private val COOKIE_TOKEN_REGEX = Regex("""(?i)(JSESSIONID|CASTGC|wengine_vpn_ticket|Cookie|Set-Cookie)\s*[:=]\s*[^\s;,"']+""")
+        private val DATA_URL_IMAGE_REGEX = Regex("""(?i)data:image/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+""")
 
         val defaultHttpClient: HttpClient by lazy {
             HttpClient {
@@ -368,16 +386,43 @@ class OpenAiCompatibleClient(
             }
         }
 
-        internal fun extractChatCompletionContent(responseBody: String): String {
+        internal fun extractChatCompletionContent(
+            responseBody: String,
+            apiKey: String = ""
+        ): String {
             val trimmed = responseBody.trim()
             if (trimmed.isEmpty()) {
                 throw AiClientException.ResponseFormatError("AI 服务返回内容为空")
+            }
+            if (trimmed.length > MAX_RAW_RESPONSE_CHARS) {
+                throw AiClientException.ResponseFormatError("AI 服务返回内容过长，请缩小问题范围后重试")
             }
 
             val root = try {
                 json.parseToJsonElement(trimmed).jsonObject
             } catch (e: Throwable) {
                 throw AiClientException.ResponseFormatError("服务未返回有效 JSON，请确认 Base URL 正确", e)
+            }
+
+            val errorNode = root["error"]
+            if (errorNode != null && errorNode !is JsonNull) {
+                val detail = extractApiErrorMessage(trimmed)
+                    ?.let { sanitizeSecrets(it, apiKey) }
+                    ?.takeIf { it.isNotBlank() }
+                    ?.take(160)
+                val lower = detail.orEmpty().lowercase()
+                throw when {
+                    lower.contains("api key") || lower.contains("unauthorized") || lower.contains("invalid_key") || lower.contains("auth") ->
+                        AiClientException.AuthError("API Key 无效或无权访问该模型，请检查 AI 设置中的密钥${detail?.let { "（$it）" }.orEmpty()}")
+                    lower.contains("quota") || lower.contains("rate limit") || lower.contains("insufficient") ->
+                        AiClientException.RateLimitError("请求过于频繁或账户余额不足${detail?.let { "（$it）" }.orEmpty()}")
+                    lower.contains("model") && (lower.contains("not found") || lower.contains("exist") || lower.contains("invalid")) ->
+                        AiClientException.ModelOrEndpointError("模型名不存在或配置有误，请检查 AI 设置中的模型名称${detail?.let { "（$it）" }.orEmpty()}")
+                    else ->
+                        AiClientException.ResponseFormatError(
+                            detail?.let { "AI 服务返回错误：$it" } ?: "AI 服务返回错误，请稍后重试"
+                        )
+                }
             }
 
             val choices = root["choices"]?.let { element ->
@@ -418,6 +463,9 @@ class OpenAiCompatibleClient(
             if (extracted.isEmpty()) {
                 throw AiClientException.ResponseFormatError("AI 返回内容为空")
             }
+            if (extracted.length > MAX_CONTENT_CHARS) {
+                throw AiClientException.ResponseFormatError("AI 返回内容过长，请缩小问题范围后重试")
+            }
             return extracted
         }
 
@@ -451,6 +499,10 @@ class OpenAiCompatibleClient(
             }
             sanitized = SK_KEY_REGEX.replace(sanitized, "sk-***")
             sanitized = BEARER_REGEX.replace(sanitized, "Bearer ***")
+            sanitized = COOKIE_TOKEN_REGEX.replace(sanitized) { match ->
+                "${match.groupValues[1]}=***"
+            }
+            sanitized = DATA_URL_IMAGE_REGEX.replace(sanitized, "[image-base64-redacted]")
             return sanitized
         }
     }

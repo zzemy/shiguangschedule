@@ -213,7 +213,7 @@ object EmptyClassroomIntentParser {
             MONTH_DAY_REGEX.find(normalized)?.let { match ->
                 val m = match.groupValues[1].toIntOrNull()
                 val d = match.groupValues[2].toIntOrNull()
-                if (m != null && d != null) runCatching { LocalDate(today.year, m, d) }.getOrNull() else null
+                if (m != null && d != null) resolveMonthDayClosestToToday(m, d, today) else null
             }
         } else {
             null
@@ -305,10 +305,13 @@ object EmptyClassroomIntentParser {
 
         val assumptions = mutableListOf<String>()
 
-        // 1. 校区（默认仙林，与教务页面一致）
+        // 1. 校区（默认仙林，与教务页面一致；多校区时先查首个并明确提示）
+        val mentionedCampuses = detectMentionedCampuses(inputText)
         val rawCampus = det?.campus ?: aiParams?.campus
         val (campusId, campusLabel) = mapCampus(rawCampus)
-        if (rawCampus.isNullOrBlank()) {
+        if (mentionedCampuses.size > 1) {
+            assumptions += "检测到多个校区（${mentionedCampuses.joinToString("、")}），本次先查询${campusLabel}校区，如需查看其余校区请单独指定"
+        } else if (rawCampus.isNullOrBlank()) {
             assumptions += "未指定校区，默认查询${campusLabel}校区"
         }
 
@@ -393,6 +396,12 @@ object EmptyClassroomIntentParser {
             ?.let(::normalizeDashes)
         val onlyBorrowable = det?.onlyBorrowable ?: aiParams?.onlyBorrowable ?: false
 
+        val mentionedPeriodLabels = detectMentionedPeriodLabels(inputText)
+        val sectionRangeMatches = SECTION_RANGE_REGEX.findAll(normalizeDashes(inputText)).count()
+        if (sectionRangeMatches > 1 || mentionedPeriodLabels.size > 1) {
+            assumptions += "检测到多个时段条件，本次按 $sectionText 展示条件，教务场地库按校区/楼栋/座位数筛选"
+        }
+
         return ResolvedEmptyClassroomQuery(
             classroomQuery = JwglxtClassroomQuery(
                 campusId = campusId,
@@ -450,6 +459,47 @@ object EmptyClassroomIntentParser {
         6 -> "周六"
         7 -> "周日"
         else -> "周$weekday"
+    }
+
+    private fun detectMentionedCampuses(inputText: String): List<String> {
+        val result = mutableListOf<String>()
+        if (inputText.contains("仙林")) result.add("仙林")
+        if (inputText.contains("本部") || inputText.contains("三牌楼")) result.add("本部")
+        if (inputText.contains("锁金村")) result.add("锁金村")
+        return result
+    }
+
+    private fun detectMentionedPeriodLabels(inputText: String): List<String> {
+        val result = mutableListOf<String>()
+        if (inputText.contains("上午") || inputText.contains("早上") || inputText.contains("早八")) {
+            result.add("上午")
+        }
+        if (inputText.contains("中午")) result.add("中午")
+        if (inputText.contains("下午")) result.add("下午")
+        if (inputText.contains("晚上") || inputText.contains("晚间") || inputText.contains("晚自习")) {
+            result.add("晚上")
+        }
+        return result
+    }
+
+    private fun resolveMonthDayClosestToToday(
+        month: Int,
+        day: Int,
+        today: LocalDate
+    ): LocalDate? {
+        if (month !in 1..12 || day !in 1..31) return null
+        val candidates = listOf(today.year - 1, today.year, today.year + 1).mapNotNull { year ->
+            runCatching { LocalDate(year, month, day) }.getOrNull()
+        }
+        if (candidates.isEmpty()) return null
+        val todayEpoch = today.toEpochDays()
+        val reasonable = candidates.filter { it.toEpochDays() - todayEpoch >= -30 }
+        val pool = reasonable.ifEmpty { candidates }
+        return pool.minWithOrNull(
+            compareBy<LocalDate> { kotlin.math.abs(it.toEpochDays() - todayEpoch) }
+                .thenByDescending { it.toEpochDays() >= todayEpoch }
+                .thenBy { kotlin.math.abs(it.year - today.year) }
+        )
     }
 
     private fun inferTeachingWeek(
