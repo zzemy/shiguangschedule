@@ -171,20 +171,33 @@ fun QuickDeleteScreen(
         bottomBar = {
             // 仅当有选中的课程受到影响时显示删除按钮
             if (uiState.affectedCourses.isNotEmpty()) {
-                Surface(tonalElevation = 6.dp, shadowElevation = 6.dp) {
-                    Button(
-                        onClick = { showConfirmDialog = true },
-                        shape = RoundedCornerShape(YouKeRadius.button),
+                Surface(
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
+                    color = MaterialTheme.colorScheme.surface
+                ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(YouKeSpacing.pageHorizontal)
-                            .defaultMinSize(minHeight = 48.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                     ) {
-                        Icon(vectorResource(Res.drawable.delete_24px), null)
-                        Spacer(Modifier.size(8.dp))
-                        Text(stringResource(Res.string.confirm_delete), fontWeight = FontWeight.SemiBold)
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                        )
+                        Button(
+                            onClick = { showConfirmDialog = true },
+                            shape = RoundedCornerShape(YouKeRadius.button),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(YouKeSpacing.pageHorizontal)
+                                .defaultMinSize(minHeight = 48.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                        ) {
+                            Icon(vectorResource(Res.drawable.delete_24px), null)
+                            Spacer(Modifier.size(8.dp))
+                            Text(stringResource(Res.string.confirm_delete), fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }

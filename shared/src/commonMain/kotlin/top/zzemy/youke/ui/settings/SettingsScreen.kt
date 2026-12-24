@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,9 +55,13 @@ import top.zzemy.youke.Destination
 import top.zzemy.youke.data.model.AiConfig
 import top.zzemy.youke.ui.components.NativeNumberPicker
 import top.zzemy.youke.ui.components.SectionHeader
+import top.zzemy.youke.ui.components.YouKeLeadingIcon
+import top.zzemy.youke.ui.components.YouKeSettingDivider
 import top.zzemy.youke.ui.components.rememberBottomNavPadding
+import top.zzemy.youke.ui.theme.YouKeElevation
 import top.zzemy.youke.ui.theme.YouKeRadius
 import top.zzemy.youke.ui.theme.YouKeSpacing
+import top.zzemy.youke.ui.theme.YouKeStroke
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -147,6 +152,7 @@ fun SettingsScreen(
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             CenterAlignedTopAppBar(
                 title = {
@@ -335,9 +341,10 @@ private fun GeneralSettingsSection(
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
             ),
+            elevation = CardDefaults.cardElevation(defaultElevation = YouKeElevation.none),
             border = BorderStroke(
-                width = 0.75.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                width = YouKeStroke.hairline,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
             )
         ) {
             Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
@@ -459,9 +466,10 @@ private fun AdvancedSettingsSection(
             colors = CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow
             ),
+            elevation = CardDefaults.cardElevation(defaultElevation = YouKeElevation.none),
             border = BorderStroke(
-                width = 0.75.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                width = YouKeStroke.hairline,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
             )
         ) {
             Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
@@ -571,15 +579,11 @@ private fun AdvancedSettingsSection(
 
 @Composable
 private fun SettingGroupDivider() {
-    HorizontalDivider(
-        modifier = Modifier.padding(start = 66.dp, end = 16.dp),
-        thickness = 0.5.dp,
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-    )
+    YouKeSettingDivider()
 }
 
 /**
- * 封装单个设置项的可组合函数，统一图标容器、标题副标题层级与右侧对齐。
+ * 封装单个设置项的可组合函数：无底板 22dp 单色图标 + 统一文字层级与克制右侧值。
  */
 @Composable
 private fun SettingItem(
@@ -599,21 +603,8 @@ private fun SettingItem(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = leadingIcon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-        Spacer(modifier = Modifier.width(14.dp))
+        YouKeLeadingIcon(imageVector = leadingIcon)
+        Spacer(modifier = Modifier.width(16.dp))
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -644,8 +635,8 @@ private fun SettingItem(
                 if (!valueText.isNullOrBlank()) {
                     Text(
                         text = valueText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -653,8 +644,8 @@ private fun SettingItem(
                 Icon(
                     imageVector = trailingIcon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                    modifier = Modifier.size(20.dp)
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }

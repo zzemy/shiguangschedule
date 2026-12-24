@@ -29,14 +29,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
+import top.zzemy.youke.ui.components.YouKeSettingDivider
 import top.zzemy.youke.ui.theme.DeveloperIconBgColor
+import top.zzemy.youke.ui.theme.YouKeStroke
 import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.a11y_app_icon
 import youke.shared.generated.resources.developer_mode_24px
@@ -67,10 +68,9 @@ fun DynamicAppIconHeader(
     Box(
         modifier = modifier
             .size(92.dp)
-            .shadow(elevation = 4.dp, shape = shape, clip = false)
             .clip(shape)
             .border(
-                width = if (isDeveloperModeEnabled) 2.dp else 0.75.dp,
+                width = if (isDeveloperModeEnabled) 1.5.dp else YouKeStroke.hairline,
                 color = borderColor,
                 shape = shape
             )
@@ -111,20 +111,13 @@ fun DeveloperModeSettingItem(
         modifier = modifier
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 66.dp, end = 16.dp),
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-            )
+            YouKeSettingDivider()
             SettingListItem(
                 icon = vectorResource(Res.drawable.developer_mode_24px),
                 title = stringResource(Res.string.item_developer_options),
                 onClick = { onDeveloperModeChanged(!isDeveloperModeEnabled) },
                 showDivider = false,
                 iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
-                iconContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 trailingContent = {
                     Switch(
                         checked = isDeveloperModeEnabled,

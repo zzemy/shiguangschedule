@@ -68,8 +68,10 @@ import top.zzemy.youke.ui.components.InfoCard
 import top.zzemy.youke.ui.components.SectionHeader
 import top.zzemy.youke.ui.components.StatusBadge
 import top.zzemy.youke.ui.components.YouKeSnackbarHost
+import top.zzemy.youke.ui.theme.YouKeElevation
 import top.zzemy.youke.ui.theme.YouKeRadius
 import top.zzemy.youke.ui.theme.YouKeSpacing
+import top.zzemy.youke.ui.theme.YouKeStroke
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
@@ -127,8 +129,8 @@ fun AiSettingsScreen(
         snackbarHost = { YouKeSnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
             Surface(
-                tonalElevation = 3.dp,
-                shadowElevation = 6.dp,
+                tonalElevation = YouKeElevation.none,
+                shadowElevation = YouKeElevation.none,
                 color = MaterialTheme.colorScheme.surface
             ) {
                 Column(
@@ -138,8 +140,8 @@ fun AiSettingsScreen(
                         .navigationBarsPadding()
                 ) {
                     HorizontalDivider(
-                        thickness = 0.75.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        thickness = YouKeStroke.hairline,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
                     )
                     Row(
                         modifier = Modifier
@@ -203,29 +205,20 @@ fun AiSettingsScreen(
             Spacer(modifier = Modifier.height(YouKeSpacing.xs))
 
             if (onOpenAssistant != null) {
-                Card(
+                InfoCard(
                     onClick = onOpenAssistant,
-                    shape = RoundedCornerShape(YouKeRadius.card),
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer
-                    ),
-                    border = BorderStroke(
-                        width = 0.75.dp,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
-                    )
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    contentPadding = PaddingValues(horizontal = YouKeSpacing.cardPadding, vertical = 14.dp)
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = YouKeSpacing.cardPadding, vertical = 14.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
                     ) {
                         Icon(
                             painter = painterResource(Res.drawable.auto_awesome_24px),
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(22.dp)
                         )
                         Column(
@@ -235,54 +228,22 @@ fun AiSettingsScreen(
                             Text(
                                 text = "打开 AI 助手",
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = "在聊天窗口中直接提问课表/考试或解析调课通知",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Icon(
                             painter = painterResource(Res.drawable.chevron_right_24px),
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    }
-                }
-            }
-
-            // 1. 隐私与安全说明卡
-            InfoCard(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)
-                    ) {
-                        Icon(
-                            painter = painterResource(Res.drawable.info_24px),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                             modifier = Modifier.size(18.dp)
                         )
-                        Text(
-                            text = "隐私与数据边界说明",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
                     }
-                    Text(
-                        text = "AI 能力默认关闭，采用自备 OpenAI 兼容接口（BYOK）。" +
-                            "启用后仅发送当前识别所需文本、今日日期、学校作息规则以及当前课表课程名称/时间/地点摘要（用于匹配调课），绝不上传您的成绩、学号、密码或已存个人日程；" +
-                            "API Key 仅在本地加密存储并已排除系统备份与导出。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
                 }
             }
 
@@ -290,9 +251,10 @@ fun AiSettingsScreen(
             AnimatedVisibility(visible = state.decryptionError) {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(YouKeRadius.card),
+                    shape = RoundedCornerShape(YouKeRadius.cardLarge),
+                    elevation = CardDefaults.cardElevation(defaultElevation = YouKeElevation.none),
                     colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer
+                        containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
                     )
                 ) {
                     Text(
@@ -510,99 +472,111 @@ fun AiSettingsScreen(
                             }
                         }
                     }
-                }
-            }
 
-            // 4. 连接测试状态卡片（固定占位节奏避免跳动）
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .animateContentSize()
-            ) {
-                AnimatedContent(
-                    targetState = Triple(state.isTesting, state.testResult, state.hasSavedApiKey),
-                    label = "ai_test_status"
-                ) { (isTesting, result, hasSavedKey) ->
-                    when {
-                        isTesting -> {
-                            InfoCard(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp
-                                    )
+                    HorizontalDivider(
+                        thickness = YouKeStroke.hairline,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
+                    )
+
+                    // 连接测试状态内联展示（不额外堆卡片）
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateContentSize()
+                    ) {
+                        AnimatedContent(
+                            targetState = Triple(state.isTesting, state.testResult, state.hasSavedApiKey),
+                            label = "ai_test_status"
+                        ) { (isTesting, result, hasSavedKey) ->
+                            when {
+                                isTesting -> {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Text(
+                                            text = "正在向接口发送测试请求…",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                result is AiTestResult.Success -> {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(Res.drawable.check_circle_24px),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "连接测试成功，模型响应正常",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        StatusBadge(
+                                            text = "${result.latencyMs} ms",
+                                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                            contentColor = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                result is AiTestResult.Error -> {
                                     Text(
-                                        text = "正在向接口发送测试请求…",
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        text = result.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                                else -> {
+                                    Text(
+                                        text = if (hasSavedKey) {
+                                            "配置就绪后可点击下方“测试连接”验证模型连通性。"
+                                        } else {
+                                            "请填写 Base URL、模型名称与 API Key 后测试连接或保存设置。"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
                         }
-                        result is AiTestResult.Success -> {
-                            InfoCard(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)
-                                ) {
-                                    Icon(
-                                        painter = painterResource(Res.drawable.check_circle_24px),
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Text(
-                                        text = "连接测试成功，模型响应正常（耗时 ${result.latencyMs} ms）",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    StatusBadge(
-                                        text = "${result.latencyMs} ms",
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                }
-                            }
-                        }
-                        result is AiTestResult.Error -> {
-                            InfoCard(
-                                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
-                            ) {
-                                Text(
-                                    text = result.message,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            }
-                        }
-                        else -> {
-                            InfoCard(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                            ) {
-                                Text(
-                                    text = if (hasSavedKey) {
-                                        "配置就绪后可点击下方“测试连接”验证模型连通性。"
-                                    } else {
-                                        "请填写 Base URL、模型名称与 API Key 后测试连接或保存设置。"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
                     }
                 }
+            }
+
+            // 隐私与数据边界说明（克制轻量脚注，不堆卡片）
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)
+            ) {
+                Icon(
+                    painter = painterResource(Res.drawable.info_24px),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .size(16.dp)
+                )
+                Text(
+                    text = "隐私与数据边界：AI 能力默认关闭，采用自备 OpenAI 兼容接口（BYOK）。" +
+                        "启用后仅发送当前识别所需文本、今日日期、学校作息规则以及当前课表课程名称/时间/地点摘要（用于匹配调课），绝不上传您的成绩、学号、密码或已存个人日程；" +
+                        "API Key 仅在本地加密存储并已排除系统备份与导出。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                )
             }
 
             Spacer(modifier = Modifier.height(YouKeSpacing.md))

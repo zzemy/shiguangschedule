@@ -63,6 +63,8 @@ import top.zzemy.youke.tool.FileManagerCallbacks
 import top.zzemy.youke.tool.rememberFileManager
 import top.zzemy.youke.ui.components.InfoCard
 import top.zzemy.youke.ui.components.SectionHeader
+import top.zzemy.youke.ui.components.YouKeLeadingIcon
+import top.zzemy.youke.ui.components.YouKeSettingDivider
 import top.zzemy.youke.ui.components.YouKeSnackbarHost
 import top.zzemy.youke.ui.theme.YouKeRadius
 import top.zzemy.youke.ui.theme.YouKeSpacing
@@ -226,11 +228,7 @@ fun BackupScreen(
                     enabled = !state.isBusy,
                     onClick = { showBackupTargetDialog = true }
                 )
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 64.dp, end = 16.dp),
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                )
+                YouKeSettingDivider()
                 MenuActionItem(
                     title = stringResource(Res.string.item_restore_data),
                     subtitle = stringResource(Res.string.desc_restore_data),
@@ -371,27 +369,14 @@ fun MenuActionItem(
             )
         },
         leadingContent = {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(YouKeRadius.chip))
-                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+            YouKeLeadingIcon(imageVector = icon)
         },
         trailingContent = {
             Icon(
                 imageVector = vectorResource(Res.drawable.chevron_right_24px),
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier.size(20.dp)
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                modifier = Modifier.size(18.dp)
             )
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),

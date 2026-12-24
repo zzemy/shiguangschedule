@@ -26,13 +26,35 @@ object YouKeSpacing {
  * 统一圆角令牌。
  */
 object YouKeRadius {
-    val chip = 10.dp
+    val chip = 8.dp
     val control = 12.dp
     val button = 14.dp
     val card = 16.dp
     val cardLarge = 18.dp
     val sheet = 24.dp
     val dialog = 24.dp
+}
+
+/**
+ * 统一克制视觉令牌：零投影卡片、极细描边、无底板单色图标。
+ */
+object YouKeElevation {
+    val none = 0.dp
+    val subtle = 1.dp
+    val navCapsule = 2.dp
+    val dialog = 6.dp
+}
+
+object YouKeStroke {
+    val hairline = 0.5.dp
+    val subtle = 0.75.dp
+    val borderAlpha = 0.35f
+}
+
+object YouKeIconSize {
+    val inline = 14.dp
+    val action = 20.dp
+    val listLeading = 22.dp
 }
 
 val YouKeShapes = Shapes(

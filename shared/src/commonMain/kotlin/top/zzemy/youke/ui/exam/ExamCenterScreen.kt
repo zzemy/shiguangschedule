@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -78,10 +79,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -116,8 +114,10 @@ import top.zzemy.youke.ui.components.StatusPlaceholder
 import top.zzemy.youke.ui.components.YouKeSnackbarHost
 import top.zzemy.youke.ui.components.rememberBottomNavPadding
 import top.zzemy.youke.ui.schedule.components.WeekSelectorBottomSheet
+import top.zzemy.youke.ui.theme.YouKeElevation
 import top.zzemy.youke.ui.theme.YouKeRadius
 import top.zzemy.youke.ui.theme.YouKeSpacing
+import top.zzemy.youke.ui.theme.YouKeStroke
 import top.zzemy.youke.ui.today.AiAvailabilityState
 import kotlinx.coroutines.delay
 import kotlinx.datetime.LocalDate
@@ -409,6 +409,7 @@ fun ExamCenterScreen(
     val listBottomPadding = rememberBottomNavPadding(extraBottom = YouKeSpacing.lg)
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             CenterAlignedTopAppBar(
                 title = {
@@ -2378,37 +2379,37 @@ private fun ImportedExamCard(
         event.endTime.isNullOrBlank() -> "${event.date} · ${event.startTime}"
         else -> "${event.date} · ${event.startTime} - ${event.endTime}"
     }
-    val importedAccentColor = MaterialTheme.colorScheme.primary
+    val dateLocationLine = listOfNotNull(
+        timeText.takeIf { it.isNotBlank() },
+        event.location?.trim()?.takeIf { it.isNotEmpty() }
+    ).joinToString(" · ")
+    val cleanedDetail = event.detail?.trim()?.takeIf { detail ->
+        detail.isNotEmpty() && !detail.matches(Regex("^\\d{4}-\\d{4}-\\d.*考试$"))
+    }
+    val secondaryMeta = listOfNotNull(
+        event.teacher?.trim()?.takeIf { it.isNotEmpty() },
+        cleanedDetail
+    ).joinToString(" · ")
 
     Card(
-        shape = RoundedCornerShape(YouKeRadius.card),
+        shape = RoundedCornerShape(YouKeRadius.cardLarge),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             contentColor = MaterialTheme.colorScheme.onSurface
         ),
+        elevation = CardDefaults.cardElevation(defaultElevation = YouKeElevation.none),
         border = BorderStroke(
-            width = 0.75.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            width = YouKeStroke.hairline,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .drawBehind {
-                    drawRect(
-                        color = importedAccentColor,
-                        topLeft = Offset.Zero,
-                        size = Size(4.dp.toPx(), size.height)
-                    )
-                }
                 .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (dayBadge != null) {
-                ExamCountdownBadge(badge = dayBadge)
-                Spacer(modifier = Modifier.width(10.dp))
-            }
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -2416,49 +2417,32 @@ private fun ImportedExamCard(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = event.title,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        modifier = Modifier.weight(1f)
                     )
-                    StatusBadge(
-                        text = "已导入",
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
+                    if (dayBadge != null) {
+                        ExamCountdownBadge(badge = dayBadge)
+                    }
                 }
-                Text(
-                    text = timeText,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Medium
-                )
-                event.location?.takeIf { it.isNotBlank() }?.let { location ->
+                if (dateLocationLine.isNotBlank()) {
                     Text(
-                        text = "教室：$location",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = dateLocationLine,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                event.teacher?.trim()?.takeIf { it.isNotEmpty() }?.let { teacher ->
+                if (secondaryMeta.isNotBlank()) {
                     Text(
-                        text = "教师：$teacher",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                event.detail?.trim()?.takeIf { it.isNotEmpty() }?.let { detail ->
-                    Text(
-                        text = detail,
+                        text = secondaryMeta,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.outline,
                         maxLines = 2,
@@ -2468,24 +2452,24 @@ private fun ImportedExamCard(
             }
             IconButton(
                 onClick = onEdit,
-                modifier = Modifier.size(44.dp)
+                modifier = Modifier.size(38.dp)
             ) {
                 Icon(
                     painter = painterResource(Res.drawable.edit_24px),
                     contentDescription = "编辑考试",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.size(18.dp)
                 )
             }
             IconButton(
                 onClick = onDelete,
-                modifier = Modifier.size(44.dp)
+                modifier = Modifier.size(38.dp)
             ) {
                 Icon(
                     painter = painterResource(Res.drawable.delete_24px),
                     contentDescription = "删除考试",
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(20.dp)
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
@@ -3164,28 +3148,23 @@ private fun GradeCourseRowCard(item: GradeItem) {
         ?: item.score?.takeIf { it.isNotBlank() }
         ?: "--"
     val isFailed = isFailingGrade(item)
-    val errorAccentColor = MaterialTheme.colorScheme.error
 
     Card(
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ),
-        shape = RoundedCornerShape(12.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = YouKeElevation.none),
+        border = BorderStroke(
+            width = YouKeStroke.hairline,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
+        ),
+        shape = RoundedCornerShape(YouKeRadius.control),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .drawBehind {
-                    if (isFailed) {
-                        drawRect(
-                            color = errorAccentColor,
-                            topLeft = Offset.Zero,
-                            size = Size(4.dp.toPx(), size.height)
-                        )
-                    }
-                }
-                .padding(start = if (isFailed) 14.dp else 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
@@ -3355,10 +3334,10 @@ private fun AiGradeAnalysisEntryCard(
             disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
         ),
         border = BorderStroke(
-            width = 0.75.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            width = YouKeStroke.hairline,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
         ),
-        shape = RoundedCornerShape(YouKeRadius.card),
+        shape = RoundedCornerShape(YouKeRadius.cardLarge),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -3368,32 +3347,18 @@ private fun AiGradeAnalysisEntryCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (canClick) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        }
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                if (isAnalyzing) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp
-                    )
-                } else {
-                    Icon(
-                        painter = painterResource(Res.drawable.auto_awesome_24px),
-                        contentDescription = null,
-                        tint = if (canClick) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+            if (isAnalyzing) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp
+                )
+            } else {
+                Icon(
+                    painter = painterResource(Res.drawable.auto_awesome_24px),
+                    contentDescription = null,
+                    tint = if (canClick) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                    modifier = Modifier.size(22.dp)
+                )
             }
 
             Column(

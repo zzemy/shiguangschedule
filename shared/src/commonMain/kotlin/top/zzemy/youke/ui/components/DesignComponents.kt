@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -28,6 +29,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -51,8 +53,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import top.zzemy.youke.ui.theme.YouKeElevation
+import top.zzemy.youke.ui.theme.YouKeIconSize
 import top.zzemy.youke.ui.theme.YouKeRadius
 import top.zzemy.youke.ui.theme.YouKeSpacing
+import top.zzemy.youke.ui.theme.YouKeStroke
 
 /**
  * 计算页面底部安全内边距：在窄屏悬浮底栏模式下自动预留底栏与系统导航栏高度；
@@ -70,14 +75,14 @@ fun rememberBottomNavPadding(extraBottom: Dp = YouKeSpacing.lg): Dp {
 }
 
 /**
- * 统一的页面区块标题栏。
+ * 统一的页面区块标题栏（弱化次级标题，不喧宾夺主）。
  */
 @Composable
 fun SectionHeader(
     title: String,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
-    titleColor: Color = MaterialTheme.colorScheme.primary,
+    titleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     trailing: (@Composable () -> Unit)? = null
 ) {
     Row(
@@ -91,8 +96,8 @@ fun SectionHeader(
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
                 color = titleColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -101,7 +106,7 @@ fun SectionHeader(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -112,7 +117,7 @@ fun SectionHeader(
 }
 
 /**
- * 统一的信息展示卡片容器，使用 M3 surfaceContainerLow 与轻量描边。
+ * 统一的信息展示卡片容器：无投影、无左侧色条、使用 surfaceContainerLow 与极细描边。
  */
 @Composable
 fun InfoCard(
@@ -120,23 +125,31 @@ fun InfoCard(
     onClick: (() -> Unit)? = null,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
-    shape: Shape = RoundedCornerShape(YouKeRadius.card),
+    shape: Shape = RoundedCornerShape(YouKeRadius.cardLarge),
     border: BorderStroke? = BorderStroke(
-        width = 0.75.dp,
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        width = YouKeStroke.hairline,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
     ),
     contentPadding: PaddingValues = PaddingValues(YouKeSpacing.cardPadding),
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val cardColors = CardDefaults.cardColors(
+        containerColor = containerColor,
+        contentColor = contentColor
+    )
+    val cardElevation = CardDefaults.cardElevation(
+        defaultElevation = YouKeElevation.none,
+        pressedElevation = YouKeElevation.none,
+        focusedElevation = YouKeElevation.none,
+        hoveredElevation = YouKeElevation.none
+    )
     if (onClick != null) {
         Card(
             onClick = onClick,
             modifier = modifier.fillMaxWidth(),
             shape = shape,
-            colors = CardDefaults.cardColors(
-                containerColor = containerColor,
-                contentColor = contentColor
-            ),
+            colors = cardColors,
+            elevation = cardElevation,
             border = border
         ) {
             Column(
@@ -150,10 +163,8 @@ fun InfoCard(
         Card(
             modifier = modifier.fillMaxWidth(),
             shape = shape,
-            colors = CardDefaults.cardColors(
-                containerColor = containerColor,
-                contentColor = contentColor
-            ),
+            colors = cardColors,
+            elevation = cardElevation,
             border = border
         ) {
             Column(
@@ -167,7 +178,41 @@ fun InfoCard(
 }
 
 /**
- * 轻量状态徽标（标签）。
+ * 设置类列表统一分隔线，缩进与无底板 22dp 图标后的文字左对齐（16 + 22 + 16 = 54dp）。
+ */
+@Composable
+fun YouKeSettingDivider(
+    modifier: Modifier = Modifier,
+    startIndent: Dp = 54.dp
+) {
+    HorizontalDivider(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = startIndent, end = YouKeSpacing.lg),
+        thickness = YouKeStroke.hairline,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
+    )
+}
+
+/**
+ * 无底板线性前导图标，统一为 22dp 克制单色样式。
+ */
+@Composable
+fun YouKeLeadingIcon(
+    imageVector: ImageVector,
+    modifier: Modifier = Modifier,
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant
+) {
+    Icon(
+        imageVector = imageVector,
+        contentDescription = null,
+        tint = tint,
+        modifier = modifier.size(YouKeIconSize.listLeading)
+    )
+}
+
+/**
+ * 轻量状态徽标（克制小标签，无阴影、无重边框）。
  */
 @Composable
 fun StatusBadge(
@@ -175,19 +220,19 @@ fun StatusBadge(
     containerColor: Color,
     contentColor: Color,
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(8.dp)
+    shape: Shape = RoundedCornerShape(6.dp)
 ) {
     Box(
         modifier = modifier
             .clip(shape)
             .background(containerColor)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .padding(horizontal = 7.dp, vertical = 2.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.Medium,
             color = contentColor,
             maxLines = 1,
             softWrap = false
@@ -246,31 +291,28 @@ fun StatusPlaceholder(
     onSecondaryAction: (() -> Unit)? = null
 ) {
     val containerColor = if (isError) {
-        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
     } else {
         MaterialTheme.colorScheme.surfaceContainerLow
-    }
-    val iconContainerColor = if (isError) {
-        MaterialTheme.colorScheme.errorContainer
-    } else {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
     }
     val iconTint = if (isError) {
         MaterialTheme.colorScheme.error
     } else {
-        MaterialTheme.colorScheme.primary
+        MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(YouKeRadius.cardLarge),
         color = containerColor,
+        tonalElevation = YouKeElevation.none,
+        shadowElevation = YouKeElevation.none,
         border = BorderStroke(
-            width = 0.75.dp,
+            width = YouKeStroke.hairline,
             color = if (isError) {
-                MaterialTheme.colorScheme.error.copy(alpha = 0.25f)
+                MaterialTheme.colorScheme.error.copy(alpha = 0.22f)
             } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
             }
         )
     ) {
@@ -282,20 +324,12 @@ fun StatusPlaceholder(
             verticalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
         ) {
             if (icon != null) {
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .background(iconContainerColor),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = iconTint,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(32.dp)
+                )
             }
 
             Column(
@@ -387,9 +421,10 @@ fun ErrorCard(
 ) {
     Card(
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer,
+            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
             contentColor = MaterialTheme.colorScheme.onErrorContainer
         ),
+        elevation = CardDefaults.cardElevation(defaultElevation = YouKeElevation.none),
         shape = RoundedCornerShape(YouKeRadius.card),
         modifier = modifier.fillMaxWidth()
     ) {

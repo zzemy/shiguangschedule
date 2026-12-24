@@ -422,7 +422,7 @@ private fun WeeklyScheduleContentLoaded(
                         }
                         Box(
                             modifier = Modifier
-                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
                                 .clip(CircleShape)
                                 .clickable(role = Role.Button) { jumpToDate(today) }
                                 .semantics { contentDescription = jumpToTodayLabel },
@@ -431,14 +431,12 @@ private fun WeeklyScheduleContentLoaded(
                             Surface(
                                 shape = CircleShape,
                                 color = if (uiState.wallpaperPath != null) {
-                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.68f)
                                 } else {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
                                 },
-                                border = BorderStroke(
-                                    width = 0.75.dp,
-                                    color = customTextColor.copy(alpha = 0.16f)
-                                )
+                                shadowElevation = 0.dp,
+                                tonalElevation = 0.dp
                             ) {
                                 Text(
                                     text = stringResource(Res.string.action_today),
@@ -447,7 +445,7 @@ private fun WeeklyScheduleContentLoaded(
                                     color = if (uiState.wallpaperPath != null) {
                                         customTextColor
                                     } else {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                        MaterialTheme.colorScheme.primary
                                     },
                                     maxLines = 1,
                                     softWrap = false,
@@ -695,7 +693,7 @@ private fun WeeklyScheduleContentLoaded(
                         viewState = gridViewState,
                         actions = gridActions,
                         style = composedStyle,
-                        modifier = Modifier.padding(bottom = systemNavigationBarInset)
+                        bottomContentPadding = dynamicBottomOffset
                     )
 
                     if (pageCourses.isEmpty() && floatingCourse == null) {

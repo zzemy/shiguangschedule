@@ -1,9 +1,7 @@
 package top.zzemy.youke.ui.settings.quickactions
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,10 +12,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -27,7 +23,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -35,7 +30,8 @@ import androidx.compose.ui.unit.dp
 import top.zzemy.youke.Destination
 import top.zzemy.youke.ui.components.InfoCard
 import top.zzemy.youke.ui.components.SectionHeader
-import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.components.YouKeLeadingIcon
+import top.zzemy.youke.ui.components.YouKeSettingDivider
 import top.zzemy.youke.ui.theme.YouKeSpacing
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
@@ -101,16 +97,11 @@ fun QuickActionsScreen(
                     onClick = { onNavigate(Destination.TweakSchedule) }
                 )
 
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 64.dp, end = 16.dp),
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                )
+                YouKeSettingDivider()
 
                 QuickActionItem(
                     icon = vectorResource(Res.drawable.delete_24px),
                     iconTint = MaterialTheme.colorScheme.error,
-                    iconContainerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
                     title = stringResource(Res.string.item_quick_delete),
                     subtitle = stringResource(Res.string.quick_delete_subtitle),
                     onClick = { onNavigate(Destination.QuickDelete) }
@@ -128,8 +119,7 @@ private fun QuickActionItem(
     icon: ImageVector,
     title: String,
     subtitle: String,
-    iconTint: Color = MaterialTheme.colorScheme.primary,
-    iconContainerColor: Color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+    iconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     onClick: () -> Unit
 ) {
     Row(
@@ -139,22 +129,12 @@ private fun QuickActionItem(
             .clickable { onClick() }
             .padding(horizontal = YouKeSpacing.cardPadding, vertical = YouKeSpacing.md),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
+        horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.lg)
     ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(YouKeRadius.chip))
-                .background(iconContainerColor),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconTint,
-                modifier = Modifier.size(20.dp)
-            )
-        }
+        YouKeLeadingIcon(
+            imageVector = icon,
+            tint = iconTint
+        )
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -174,8 +154,8 @@ private fun QuickActionItem(
         Icon(
             imageVector = vectorResource(Res.drawable.chevron_right_24px),
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-            modifier = Modifier.size(20.dp)
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+            modifier = Modifier.size(18.dp)
         )
     }
 }

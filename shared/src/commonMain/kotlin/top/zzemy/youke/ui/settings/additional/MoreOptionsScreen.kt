@@ -49,7 +49,9 @@ import top.zzemy.youke.tool.UpdatePlatform
 import top.zzemy.youke.tool.UpdateStatus
 import top.zzemy.youke.ui.components.StatusBadge
 import top.zzemy.youke.ui.settings.SettingsViewModel
+import top.zzemy.youke.ui.theme.YouKeElevation
 import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeStroke
 import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.a11y_back
 import youke.shared.generated.resources.app_name
@@ -186,9 +188,10 @@ fun MoreOptionsScreen(
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                 ),
+                elevation = CardDefaults.cardElevation(defaultElevation = YouKeElevation.none),
                 border = BorderStroke(
-                    width = 0.75.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    width = YouKeStroke.hairline,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
                 ),
                 shape = RoundedCornerShape(YouKeRadius.cardLarge)
             ) {
@@ -218,8 +221,8 @@ fun MoreOptionsScreen(
                         trailingContent = {
                             Text(
                                 text = stringResource(uiState.appSettings.startScreen.labelRes),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     )

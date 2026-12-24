@@ -93,8 +93,10 @@ import top.zzemy.youke.ui.components.ErrorCard
 import top.zzemy.youke.ui.components.StatusBadge
 import top.zzemy.youke.ui.components.StatusPlaceholder
 import top.zzemy.youke.ui.components.YouKeSnackbarHost
+import top.zzemy.youke.ui.theme.YouKeElevation
 import top.zzemy.youke.ui.theme.YouKeRadius
 import top.zzemy.youke.ui.theme.YouKeSpacing
+import top.zzemy.youke.ui.theme.YouKeStroke
 import top.zzemy.youke.ui.today.AiAvailabilityState
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -214,20 +216,12 @@ fun AiAssistantScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    painter = painterResource(Res.drawable.auto_awesome_24px),
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
+                        Icon(
+                            painter = painterResource(Res.drawable.auto_awesome_24px),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
                         Text(
                             text = stringResource(Res.string.title_ai_assistant),
                             style = MaterialTheme.typography.titleLarge,
@@ -364,7 +358,8 @@ fun AiAssistantScreen(
                                             enabled = !uiState.isSending,
                                             shape = CircleShape,
                                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
-                                            tonalElevation = 2.dp,
+                                            tonalElevation = YouKeElevation.none,
+                                            shadowElevation = YouKeElevation.none,
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)
                                                 .padding(3.dp)
@@ -580,8 +575,11 @@ private fun AiUnavailableBanner(
 private fun AssistantWelcomeCard(summary: AssistantContextSummary) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(YouKeRadius.cardLarge),
+        border = BorderStroke(
+            YouKeStroke.hairline,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -592,20 +590,12 @@ private fun AssistantWelcomeCard(summary: AssistantContextSummary) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(36.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            painter = painterResource(Res.drawable.auto_awesome_24px),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
+                Icon(
+                    painter = painterResource(Res.drawable.auto_awesome_24px),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = "你好，我是邮课 AI 助手",
@@ -674,9 +664,9 @@ private fun ContextSummaryChip(
     highlighted: Boolean = false
 ) {
     Surface(
-        shape = CircleShape,
+        shape = RoundedCornerShape(8.dp),
         color = if (highlighted) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
         } else {
             MaterialTheme.colorScheme.surfaceContainerHigh
         }
@@ -686,11 +676,11 @@ private fun ContextSummaryChip(
             style = MaterialTheme.typography.labelSmall,
             fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
             color = if (highlighted) {
-                MaterialTheme.colorScheme.onPrimaryContainer
+                MaterialTheme.colorScheme.primary
             } else {
                 MaterialTheme.colorScheme.onSurfaceVariant
             },
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
     }
 }
@@ -715,11 +705,7 @@ private fun QuickPromptChipsRow(
                 onClick = { onPromptClick(item) },
                 enabled = enabled,
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                )
+                color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Text(
                     text = item.label,
@@ -802,7 +788,6 @@ private fun AssistantTypingBubble(modelName: String) {
         val maxBubbleWidth = maxWidth * 0.85f
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
             shape = RoundedCornerShape(
                 topStart = 4.dp,
                 topEnd = 18.dp,
@@ -906,10 +891,6 @@ private fun AssistantChatBubble(
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     contentColor = MaterialTheme.colorScheme.onSurface,
-                    border = BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                    ),
                     shape = RoundedCornerShape(
                         topStart = 4.dp,
                         topEnd = 18.dp,
@@ -1143,7 +1124,11 @@ private fun AssistantCourseChangeItemCard(
     OutlinedCard(
         onClick = onToggle,
         enabled = enabled,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(YouKeRadius.control),
+        border = BorderStroke(
+            width = YouKeStroke.hairline,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
+        ),
         colors = CardDefaults.outlinedCardColors(
             containerColor = containerColor,
             disabledContainerColor = containerColor
@@ -1265,7 +1250,11 @@ private fun AssistantEventItemCard(
     OutlinedCard(
         onClick = onToggle,
         enabled = enabled,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(YouKeRadius.control),
+        border = BorderStroke(
+            width = YouKeStroke.hairline,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
+        ),
         colors = CardDefaults.outlinedCardColors(
             containerColor = containerColor,
             disabledContainerColor = containerColor
@@ -1344,13 +1333,13 @@ private fun BadgeChip(
     accent: Color
 ) {
     Surface(
-        color = accent.copy(alpha = 0.14f),
+        color = accent.copy(alpha = 0.09f),
         shape = RoundedCornerShape(6.dp)
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
             color = accent,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
         )

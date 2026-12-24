@@ -199,8 +199,8 @@ fun AddEditCourseScreen(
         bottomBar = {
             if (uiState.isDataLoaded) {
                 Surface(
-                    tonalElevation = 3.dp,
-                    shadowElevation = 6.dp,
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
                     color = MaterialTheme.colorScheme.surface
                 ) {
                     Column(

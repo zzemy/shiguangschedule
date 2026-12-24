@@ -6,7 +6,9 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.verticalScroll
@@ -26,6 +28,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import top.zzemy.youke.data.model.schedule_style.ScheduleModeProto
@@ -43,7 +46,8 @@ fun ScheduleGrid(
     viewState: ScheduleGridViewState,
     actions: ScheduleGridActions,
     style: ScheduleGridStyleComposed,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    bottomContentPadding: Dp = 0.dp
 ) {
     Box(modifier.fillMaxSize()) {
         val density = LocalDensity.current
@@ -186,23 +190,24 @@ fun ScheduleGrid(
         Column(Modifier.fillMaxSize()) {
             DayHeader(style, displayDays, viewState.dates, viewState.currentYear, viewState.currentWeek, viewState.todayIndex, gridLineColor, pageTextColor, pageSubTextColor, strokeWidthPx)
 
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .onSizeChanged { state.viewportHeightPx = it.height.toFloat() }
                     .verticalScroll(state = state.gridScrollState, enabled = state.expandedItem == null)
             ) {
-                TimeColumn(
-                    style = style, timeSlots = viewState.timeSlots, maxGridSections = maxGridSections,
-                    is24HourMode = is24HourMode, onTimeSlotClicked = { actions.onTimeSlotClicked() },
-                    modifier = Modifier.height(totalGridHeight), lineColor = gridLineColor,
-                    currentSectionIndex = viewState.currentSectionIndex, textColor = pageTextColor,
-                    subTextColor = pageSubTextColor, strokeWidthPx = strokeWidthPx,
-                    activeDragHour = activeDragHour,
-                    activeDragMinuteStr = activeDragMinuteStr
-                )
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    TimeColumn(
+                        style = style, timeSlots = viewState.timeSlots, maxGridSections = maxGridSections,
+                        is24HourMode = is24HourMode, onTimeSlotClicked = { actions.onTimeSlotClicked() },
+                        modifier = Modifier.height(totalGridHeight), lineColor = gridLineColor,
+                        currentSectionIndex = viewState.currentSectionIndex, textColor = pageTextColor,
+                        subTextColor = pageSubTextColor, strokeWidthPx = strokeWidthPx,
+                        activeDragHour = activeDragHour,
+                        activeDragMinuteStr = activeDragMinuteStr
+                    )
 
-                Layout(
+                    Layout(
                     content = {
                         singleSchedulables.forEach { item ->
                             val isExpanded = state.expandedItem != null && state.expandedItem?.parentBlock === item.parentBlock
@@ -477,6 +482,10 @@ fun ScheduleGrid(
                             placeable.placeRelative(xPosition, yPosition)
                         }
                     }
+                }
+                }
+                if (bottomContentPadding > 0.dp) {
+                    Spacer(modifier = Modifier.height(bottomContentPadding))
                 }
             }
         }

@@ -186,7 +186,7 @@ fun SliderWithInputField(
                     modifier = Modifier.size(18.dp),
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surface,
-                    shadowElevation = 2.dp,
+                    shadowElevation = 0.dp,
                     border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
                 ) {}
             },

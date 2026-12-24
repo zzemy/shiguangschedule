@@ -68,7 +68,9 @@ import top.zzemy.youke.data.api.exam.JwglxtScheduleEntry
 import top.zzemy.youke.data.db.main.TimeSlot
 import top.zzemy.youke.data.nlp.SmartScheduleParser
 import top.zzemy.youke.ui.components.StatusPlaceholder
+import top.zzemy.youke.ui.theme.YouKeElevation
 import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeStroke
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.vectorResource
 import youke.shared.generated.resources.Res
@@ -324,25 +326,26 @@ internal fun ClassroomLoginGuideCard() {
  */
 @Composable
 internal fun ClassroomNowCard(status: ClassroomNowStatus) {
-    val containerColor = if (status.period != null) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-    } else {
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-    }
+    val containerColor = MaterialTheme.colorScheme.surfaceContainerLow
     val badgeBg = if (status.period != null) {
-        MaterialTheme.colorScheme.primary
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
     } else {
-        MaterialTheme.colorScheme.outline
+        MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val badgeTextColor = if (status.period != null) {
-        MaterialTheme.colorScheme.onPrimary
+        MaterialTheme.colorScheme.primary
     } else {
-        MaterialTheme.colorScheme.surface
+        MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = containerColor),
-        shape = RoundedCornerShape(14.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = YouKeElevation.none),
+        border = BorderStroke(
+            width = YouKeStroke.hairline,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
+        ),
+        shape = RoundedCornerShape(YouKeRadius.cardLarge),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -454,13 +457,13 @@ internal fun ClassroomFilterCard(
         onlyFavorites
 
     OutlinedCard(
-        shape = RoundedCornerShape(YouKeRadius.card),
+        shape = RoundedCornerShape(YouKeRadius.cardLarge),
         colors = CardDefaults.outlinedCardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ),
         border = BorderStroke(
-            width = 0.75.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            width = YouKeStroke.hairline,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -812,13 +815,13 @@ internal fun ClassroomItemCard(
 
     OutlinedCard(
         onClick = onClick,
-        shape = RoundedCornerShape(YouKeRadius.card),
+        shape = RoundedCornerShape(YouKeRadius.cardLarge),
         colors = CardDefaults.outlinedCardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ),
         border = BorderStroke(
-            width = 0.75.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            width = YouKeStroke.hairline,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
         ),
         modifier = Modifier.fillMaxWidth()
     ) {

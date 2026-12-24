@@ -7,6 +7,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,7 +21,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -120,8 +120,8 @@ fun CourseBlock(
 
     // 边框样式配置
     val borderColor = if (isFloating) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-    val borderWidth = if (isFloating) 2.dp else 1.dp
-    val borderAlpha = if (isFloating) 1.0f else style.courseBlockAlpha
+    val borderWidth = if (isFloating) 1.5.dp else 0.75.dp
+    val borderAlpha = if (isFloating) 0.9f else style.courseBlockAlpha
     val shape = RoundedCornerShape(style.courseBlockCornerRadius)
 
     val borderModifier = when (style.borderType) {
@@ -150,17 +150,13 @@ fun CourseBlock(
 
     val showStackBadge = isStackTop && conflictCount > 1
     val showCourseContent = stackCount <= 1 || isStackTop || isFloating
-    // 角标只占用顶部横带，避免压缩文字宽度导致窄列逐字竖排
-    val badgeTopPadding = if (showStackBadge) 14.dp else 0.dp
 
-    // 选中捏起时，增加三维物理阴影与微弱抬升缩放
-    val floatingShadowModifier = if (isFloating) {
-        Modifier
-            .graphicsLayer {
-                scaleX = 1.025f
-                scaleY = 1.025f
-            }
-            .shadow(elevation = 10.dp, shape = shape, clip = false)
+    // 选中捏起时，使用轻缩放与高亮描边代替厚重投影
+    val floatingModifier = if (isFloating) {
+        Modifier.graphicsLayer {
+            scaleX = 1.02f
+            scaleY = 1.02f
+        }
     } else {
         Modifier
     }
@@ -172,15 +168,23 @@ fun CourseBlock(
         Modifier
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
-            .then(floatingShadowModifier)
+            .then(floatingModifier)
             .fillMaxSize()
             .then(borderModifier)
             .clip(shape)
             .then(stackOpacityBacking)
             .background(color = blockColor)
     ) {
+        val compactBlock = maxHeight < 50.dp
+        val mediumBlock = maxHeight < 76.dp
+        val badgeTopPadding = when {
+            !showStackBadge -> 0.dp
+            compactBlock -> 10.dp
+            else -> 12.dp
+        }
+
         if (showCourseContent) {
             // 课程文字内容容器
             Column(
@@ -191,12 +195,12 @@ fun CourseBlock(
                 horizontalAlignment = horizontalAlignment,
                 verticalArrangement = verticalArrangement
             ) {
-                if (timeTextToShow != null) {
+                if (timeTextToShow != null && !compactBlock) {
                     Text(
                         text = timeTextToShow,
                         fontSize = s10,
                         color = secondaryTextColor,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         textAlign = textAlign,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -209,18 +213,19 @@ fun CourseBlock(
                     fontSize = s13,
                     fontWeight = FontWeight.Bold,
                     color = textColor,
+                    maxLines = if (compactBlock) 1 else 2,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = textAlign,
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false),
                     style = TextStyle(
-                        lineHeight = 1.2.em,
-                        lineBreak = LineBreak.Heading
+                        lineHeight = 1.18.em,
+                        lineBreak = LineBreak.Simple
                     )
                 )
 
-                if (!style.hideTeacher) {
+                if (!style.hideTeacher && !compactBlock && !mediumBlock) {
                     val teacher = course.teacher
                     if (teacher.isNotBlank()) {
                         Text(
@@ -235,7 +240,7 @@ fun CourseBlock(
                     }
                 }
 
-                if (!style.hideLocation) {
+                if (!style.hideLocation && !compactBlock) {
                     val position = course.position
                     if (position.isNotBlank()) {
                         val prefix = if (style.removeLocationAt) "" else "@"
@@ -244,11 +249,11 @@ fun CourseBlock(
                             fontSize = s10,
                             color = secondaryTextColor,
                             textAlign = textAlign,
-                            maxLines = 2,
+                            maxLines = if (mediumBlock) 1 else 2,
                             overflow = TextOverflow.Ellipsis,
                             style = TextStyle(
                                 lineHeight = 1.08.em,
-                                lineBreak = LineBreak.Heading
+                                lineBreak = LineBreak.Simple
                             )
                         )
                     }
@@ -314,15 +319,15 @@ private fun BoxScope.StackBadge(
         Box(
             modifier = Modifier
                 .padding(top = 3.dp, end = 3.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(textColor.copy(alpha = 0.16f))
-                .padding(horizontal = 4.dp, vertical = 1.5.dp),
+                .clip(RoundedCornerShape(5.dp))
+                .background(textColor.copy(alpha = 0.11f))
+                .padding(horizontal = 4.dp, vertical = 1.dp),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = "+$hiddenCount",
                 fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 color = textColor,
                 style = TextStyle(lineHeight = 1.em),
                 modifier = Modifier.clearAndSetSemantics {}

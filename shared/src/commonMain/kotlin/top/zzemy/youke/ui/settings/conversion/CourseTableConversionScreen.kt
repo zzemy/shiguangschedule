@@ -49,6 +49,8 @@ import top.zzemy.youke.tool.rememberFileManager
 import top.zzemy.youke.ui.components.InfoCard
 import top.zzemy.youke.ui.components.SectionHeader
 import top.zzemy.youke.ui.components.ShareDialog
+import top.zzemy.youke.ui.components.YouKeLeadingIcon
+import top.zzemy.youke.ui.components.YouKeSettingDivider
 import top.zzemy.youke.ui.components.YouKeSnackbarHost
 import top.zzemy.youke.ui.theme.YouKeRadius
 import top.zzemy.youke.ui.theme.YouKeSpacing
@@ -236,22 +238,14 @@ fun CourseTableConversionScreen(
                     desc = stringResource(Res.string.desc_import_json),
                     onClick = { viewModel.onImportClick() }
                 )
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 64.dp, end = 16.dp),
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                )
+                YouKeSettingDivider()
                 ConversionRow(
                     icon = vectorResource(Res.drawable.upload_24px),
                     title = stringResource(Res.string.item_export_course_file),
                     desc = stringResource(Res.string.desc_export_json_with_config),
                     onClick = { viewModel.onExportClick() }
                 )
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 64.dp, end = 16.dp),
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                )
+                YouKeSettingDivider()
                 ConversionRow(
                     icon = vectorResource(Res.drawable.calendar_month_24px),
                     title = stringResource(Res.string.item_export_ics_file),
@@ -281,11 +275,7 @@ fun CourseTableConversionScreen(
                     desc = stringResource(Res.string.desc_sync_to_system_calendar),
                     onClick = { viewModel.onSyncToCalendarClick() }
                 )
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 64.dp, end = 16.dp),
-                    thickness = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                )
+                YouKeSettingDivider()
                 ConversionRow(
                     icon = vectorResource(Res.drawable.archive_24px),
                     title = stringResource(Res.string.item_backup_restore),
@@ -346,22 +336,9 @@ private fun ConversionRow(
             .clickable(onClick = onClick)
             .padding(horizontal = YouKeSpacing.cardPadding, vertical = YouKeSpacing.md),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
+        horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.lg)
     ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(YouKeRadius.chip))
-                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp)
-            )
-        }
+        YouKeLeadingIcon(imageVector = icon)
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -381,8 +358,8 @@ private fun ConversionRow(
         Icon(
             imageVector = vectorResource(Res.drawable.chevron_right_24px),
             contentDescription = stringResource(Res.string.a11y_details),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-            modifier = Modifier.size(20.dp)
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+            modifier = Modifier.size(18.dp)
         )
     }
 }

@@ -7,13 +7,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -41,8 +39,10 @@ import androidx.compose.ui.unit.dp
 import top.zzemy.youke.data.db.main.TimeSlot
 import top.zzemy.youke.data.model.DualColor
 import top.zzemy.youke.ui.theme.LocalIsDarkTheme
+import top.zzemy.youke.ui.theme.YouKeElevation
 import top.zzemy.youke.ui.theme.YouKeRadius
 import top.zzemy.youke.ui.theme.YouKeSpacing
+import top.zzemy.youke.ui.theme.YouKeStroke
 import org.jetbrains.compose.resources.stringArrayResource
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
@@ -100,28 +100,22 @@ fun CourseSchemeCard(
         modifier = Modifier
             .fillMaxWidth()
             .animateContentSize(),
-        shape = RoundedCornerShape(YouKeRadius.card),
+        shape = RoundedCornerShape(YouKeRadius.cardLarge),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ),
+        elevation = CardDefaults.cardElevation(defaultElevation = YouKeElevation.none),
         border = BorderStroke(
-            width = 0.75.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            width = YouKeStroke.hairline,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
         )
     ) {
-        Row(modifier = Modifier.height(IntrinsicSize.Min)) {
-            ColorIndicatorSection(
-                colorIndex = scheme.colorIndex,
-                colorMaps = courseColorMaps,
-                onClick = onColorClick
-            )
-
-            Column(
-                modifier = Modifier
-                    .padding(YouKeSpacing.cardPadding)
-                    .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
-            ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(YouKeSpacing.cardPadding),
+            verticalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
+        ) {
                 // 头部：方案编号 + 颜色选择胶囊 + 删除按钮
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -368,7 +362,6 @@ fun CourseSchemeCard(
                     shape = RoundedCornerShape(YouKeRadius.control),
                     textStyle = MaterialTheme.typography.bodyMedium
                 )
-            }
         }
     }
 }
