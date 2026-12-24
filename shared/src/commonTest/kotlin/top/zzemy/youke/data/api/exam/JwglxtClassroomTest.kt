@@ -344,7 +344,7 @@ class JwglxtClassroomTest {
             currentTeachingWeek = 5,
             schedule = schedule
         )
-        assertEquals("第 4 大节（6-7 节 · 14:00）", afternoonFree.periodTitle)
+        assertEquals("第 4 大节（6-7 节 · 13:45）", afternoonFree.periodTitle)
         assertEquals("你现在没课，可以找教室自习", afternoonFree.courseMessage)
 
         // 晚上第 6 大节（10-11 节）有课
@@ -359,12 +359,12 @@ class JwglxtClassroomTest {
 
         // 晚上第 7 大节（第 12 节）没课（10-11 节课程不应延误判定为第 12 节正在上课）
         val twelfthPeriodFree = resolveClassroomNowStatus(
-            nowMinutes = 20 * 60 + 20,
+            nowMinutes = 20 * 60 + 25,
             todayWeekday = 1,
             currentTeachingWeek = 5,
             schedule = schedule
         )
-        assertEquals("第 7 大节（第 12 节 · 20:10）", twelfthPeriodFree.periodTitle)
+        assertEquals("第 7 大节（第 12 节 · 20:20）", twelfthPeriodFree.periodTitle)
         assertEquals("你现在没课，可以找教室自习", twelfthPeriodFree.courseMessage)
 
         // 无课表数据时只显示时间段
@@ -374,7 +374,7 @@ class JwglxtClassroomTest {
             currentTeachingWeek = 5,
             schedule = null
         )
-        assertEquals("第 4 大节（6-7 节 · 14:00）", noSchedule.periodTitle)
+        assertEquals("第 4 大节（6-7 节 · 13:45）", noSchedule.periodTitle)
         assertNull(noSchedule.courseMessage)
 
         // 非上课时段
@@ -390,19 +390,19 @@ class JwglxtClassroomTest {
 
     @Test
     fun classroomNowStatus_prefersLocalTimeSlotsOverFallback() {
-        val localNjuptSlots = listOf(
+        val customLocalSlots = listOf(
             TimeSlot(timeTableId = "t1", number = 1, startTime = "08:00", endTime = "08:45"),
             TimeSlot(timeTableId = "t1", number = 2, startTime = "08:50", endTime = "09:35"),
             TimeSlot(timeTableId = "t1", number = 3, startTime = "09:50", endTime = "10:35"),
             TimeSlot(timeTableId = "t1", number = 4, startTime = "10:40", endTime = "11:25"),
             TimeSlot(timeTableId = "t1", number = 5, startTime = "11:30", endTime = "12:15"),
-            TimeSlot(timeTableId = "t1", number = 6, startTime = "13:45", endTime = "14:30"),
-            TimeSlot(timeTableId = "t1", number = 7, startTime = "14:35", endTime = "15:20"),
-            TimeSlot(timeTableId = "t1", number = 8, startTime = "15:35", endTime = "16:20"),
-            TimeSlot(timeTableId = "t1", number = 9, startTime = "16:25", endTime = "17:10"),
+            TimeSlot(timeTableId = "t1", number = 6, startTime = "13:30", endTime = "14:15"),
+            TimeSlot(timeTableId = "t1", number = 7, startTime = "14:20", endTime = "15:05"),
+            TimeSlot(timeTableId = "t1", number = 8, startTime = "15:25", endTime = "16:10"),
+            TimeSlot(timeTableId = "t1", number = 9, startTime = "16:15", endTime = "17:00"),
             TimeSlot(timeTableId = "t1", number = 10, startTime = "18:30", endTime = "19:15"),
             TimeSlot(timeTableId = "t1", number = 11, startTime = "19:25", endTime = "20:10"),
-            TimeSlot(timeTableId = "t1", number = 12, startTime = "20:20", endTime = "21:05")
+            TimeSlot(timeTableId = "t1", number = 12, startTime = "20:30", endTime = "21:15")
         )
         val schedule = JwglxtSchedule(
             entries = listOf(
@@ -427,32 +427,34 @@ class JwglxtClassroomTest {
             )
         )
 
-        // 13:50 在默认回退作息(14:00开课)下尚未上课，但命中本地 13:45 开课作息
-        assertNull(resolveCurrentMajorPeriod(13 * 60 + 50))
+        // 13:35 在默认回退作息(13:45开课)下尚未上课，但命中本地 13:30 开课作息
+        assertNull(resolveCurrentMajorPeriod(13 * 60 + 35))
         val afternoonBusy = resolveClassroomNowStatus(
-            nowMinutes = 13 * 60 + 50,
+            nowMinutes = 13 * 60 + 35,
             todayWeekday = 2,
             currentTeachingWeek = 6,
             schedule = schedule,
-            timeSlots = localNjuptSlots
+            timeSlots = customLocalSlots
         )
-        assertEquals("第 4 大节（6-7 节 · 13:45）", afternoonBusy.periodTitle)
+        assertEquals("第 4 大节（6-7 节 · 13:30）", afternoonBusy.periodTitle)
         assertEquals("你正在上：操作系统（教4-202）", afternoonBusy.courseMessage)
 
-        // 下午 8-9 节按本地 15:35 判定
-        val period5 = resolveCurrentMajorPeriod(15 * 60 + 40, localNjuptSlots)
+        // 下午 8-9 节按本地 15:25 判定（回退作息 15:35 开课尚未开始）
+        assertNull(resolveCurrentMajorPeriod(15 * 60 + 30))
+        val period5 = resolveCurrentMajorPeriod(15 * 60 + 30, customLocalSlots)
         assertEquals(5, period5?.periodNumber)
-        assertEquals("15:35", period5?.startTimeText)
+        assertEquals("15:25", period5?.startTimeText)
 
-        // 晚上 10-12 节连续课程在 20:58（本地第 12 节 20:20-21:05）仍处于上课状态
+        // 晚上 10-12 节连续课程在 21:10（本地第 12 节 20:30-21:15）仍处于上课状态（回退作息 21:05 已结束）
+        assertNull(resolveCurrentMajorPeriod(21 * 60 + 10))
         val eveningLateBusy = resolveClassroomNowStatus(
-            nowMinutes = 20 * 60 + 58,
+            nowMinutes = 21 * 60 + 10,
             todayWeekday = 2,
             currentTeachingWeek = 6,
             schedule = schedule,
-            timeSlots = localNjuptSlots
+            timeSlots = customLocalSlots
         )
-        assertEquals("第 7 大节（第 12 节 · 20:20）", eveningLateBusy.periodTitle)
+        assertEquals("第 7 大节（第 12 节 · 20:30）", eveningLateBusy.periodTitle)
         assertEquals("你正在上：人工智能导论（教1-101）", eveningLateBusy.courseMessage)
     }
 }

@@ -12,6 +12,7 @@ import top.zzemy.youke.data.model.schedule_style.BorderTypeProto
 import top.zzemy.youke.data.model.schedule_style.CourseTextColorModeProto
 import top.zzemy.youke.ui.exam.allocateJwglxtCourseColorIndices
 import top.zzemy.youke.ui.exam.computeCurrentSectionLinePosition
+import top.zzemy.youke.ui.exam.sectionTimeMinutes
 import top.zzemy.youke.ui.exam.countTodayWeekCourses
 import top.zzemy.youke.ui.exam.findNextUpcomingCourse
 import top.zzemy.youke.ui.exam.isLegacyAutoScheduleRemark
@@ -276,10 +277,21 @@ class JwglxtScheduleTest {
         assertEquals("09:50", next.startTimeText)
         assertEquals(90, next.minutesUntilStart)
 
-        // 08:00-08:45 第 1 节中点应接近 0.5；非上课时间返回 null
+        // 08:00-08:45 第 1 节中点应接近 0.5；第 12 节 20:20-21:05 处于网格内；第 13 节及 21:05 后越界返回 null
         val midSection1 = computeCurrentSectionLinePosition(nowMinutes = 8 * 60 + 22, maxSection = 12)
         assertNotNull(midSection1)
         assertTrue(midSection1 in 0.45f..0.55f)
+        assertEquals((13 * 60 + 45) to (14 * 60 + 30), sectionTimeMinutes(6))
+        assertEquals((14 * 60 + 35) to (15 * 60 + 20), sectionTimeMinutes(7))
+        assertEquals((15 * 60 + 35) to (16 * 60 + 20), sectionTimeMinutes(8))
+        assertEquals((16 * 60 + 25) to (17 * 60 + 10), sectionTimeMinutes(9))
+        assertEquals((19 * 60 + 25) to (20 * 60 + 10), sectionTimeMinutes(11))
+        assertEquals((20 * 60 + 20) to (21 * 60 + 5), sectionTimeMinutes(12))
+        assertNull(sectionTimeMinutes(13))
+        val inSection12 = computeCurrentSectionLinePosition(nowMinutes = 20 * 60 + 40, maxSection = 12)
+        assertNotNull(inSection12)
+        assertTrue(inSection12 in 11.4f..11.5f)
+        assertNull(computeCurrentSectionLinePosition(nowMinutes = 21 * 60 + 10, maxSection = 13))
         assertNull(computeCurrentSectionLinePosition(nowMinutes = 23 * 60, maxSection = 12))
     }
 

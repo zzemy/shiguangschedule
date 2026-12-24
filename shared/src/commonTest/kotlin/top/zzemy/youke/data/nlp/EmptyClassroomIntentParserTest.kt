@@ -18,7 +18,7 @@ class EmptyClassroomIntentParserTest {
 
     @Test
     fun parsesCommonNaturalLanguageClassroomQueries() {
-        // 1. "周三下午哪里有空教室" -> 下一个周三 2026-12-30（第17周），下午 6-9 节 (14:00-17:20)，默认仙林
+        // 1. "周三下午哪里有空教室" -> 下一个周三 2026-12-30（第17周），下午 6-9 节 (13:45-17:10)，默认仙林
         val q1 = "周三下午哪里有空教室"
         assertTrue(EmptyClassroomIntentParser.isEmptyClassroomQuery(q1))
         val r1 = EmptyClassroomIntentParser.mergeAndResolve(
@@ -33,7 +33,7 @@ class EmptyClassroomIntentParserTest {
         assertEquals(3, r1.weekday)
         assertEquals(6, r1.startSection)
         assertEquals(9, r1.endSection)
-        assertEquals("14:00-17:20", r1.timeRangeText)
+        assertEquals("13:45-17:10", r1.timeRangeText)
         assertEquals(JwglxtClient.CAMPUS_XIANLIN, r1.classroomQuery.campusId)
         assertEquals("仙林", r1.campusLabel)
         assertTrue(r1.assumptions.any { it.contains("仙林") })
@@ -88,7 +88,7 @@ class EmptyClassroomIntentParserTest {
         assertEquals(today, r4.date)
         assertEquals(10, r4.startSection)
         assertEquals(12, r4.endSection)
-        assertEquals("18:30-20:55", r4.timeRangeText)
+        assertEquals("18:30-21:05", r4.timeRangeText)
         assertEquals(JwglxtClient.CAMPUS_BENBU, r4.classroomQuery.campusId)
         assertEquals("本部", r4.campusLabel)
         assertEquals("教4", r4.classroomQuery.building)

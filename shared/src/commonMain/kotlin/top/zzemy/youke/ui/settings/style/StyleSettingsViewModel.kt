@@ -8,6 +8,7 @@ import top.zzemy.youke.data.db.main.CourseWithWeeks
 import top.zzemy.youke.data.db.main.TimeSlot
 import top.zzemy.youke.data.model.AppSettingsModel
 import top.zzemy.youke.data.model.DualColor
+import top.zzemy.youke.data.model.NjuptTimeSlots
 import top.zzemy.youke.data.model.schedule_style.BorderTypeProto
 import top.zzemy.youke.data.model.schedule_style.CourseTextColorModeProto
 import top.zzemy.youke.data.model.schedule_style.ScheduleModeProto
@@ -494,14 +495,6 @@ class StyleSettingsViewModel(
         )
     }
 
-    private fun createDemoTimeSlots(dummyTableId: String): List<TimeSlot> = listOf(
-        TimeSlot(timeTableId = dummyTableId, number = 1, startTime = "08:20", endTime = "09:05"),
-        TimeSlot(timeTableId = dummyTableId, number = 2, startTime = "09:15", endTime = "10:00"),
-        TimeSlot(timeTableId = dummyTableId, number = 3, startTime = "10:20", endTime = "11:05"),
-        TimeSlot(timeTableId = dummyTableId, number = 4, startTime = "11:15", endTime = "12:00"),
-        TimeSlot(timeTableId = dummyTableId, number = 5, startTime = "14:00", endTime = "14:45"),
-        TimeSlot(timeTableId = dummyTableId, number = 6, startTime = "14:55", endTime = "15:40"),
-        TimeSlot(timeTableId = dummyTableId, number = 7, startTime = "16:00", endTime = "16:45"),
-        TimeSlot(timeTableId = dummyTableId, number = 8, startTime = "16:55", endTime = "17:40")
-    )
+    private fun createDemoTimeSlots(dummyTableId: String): List<TimeSlot> =
+        NjuptTimeSlots.defaultTimeSlots(dummyTableId).take(8)
 }

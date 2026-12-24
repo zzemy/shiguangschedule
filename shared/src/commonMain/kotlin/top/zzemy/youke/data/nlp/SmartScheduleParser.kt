@@ -4,6 +4,7 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.isoDayNumber
 import kotlinx.datetime.toLocalDateTime
+import top.zzemy.youke.data.model.NjuptTimeSlots
 import kotlin.time.Clock
 
 /**
@@ -61,20 +62,7 @@ object SmartScheduleParser {
         """(?:-+|－+|—+|–+|~+|～+|至|到)"""
 
     /** 南邮标准节次作息（分钟），索引 0 对应第 1 节。 */
-    internal val SECTION_TIME_RANGES = listOf(
-        8 * 60 to 8 * 60 + 45,          // 第 1 节 08:00-08:45
-        8 * 60 + 50 to 9 * 60 + 35,     // 第 2 节 08:50-09:35
-        9 * 60 + 50 to 10 * 60 + 35,    // 第 3 节 09:50-10:35
-        10 * 60 + 40 to 11 * 60 + 25,   // 第 4 节 10:40-11:25
-        11 * 60 + 30 to 12 * 60 + 15,   // 第 5 节 11:30-12:15
-        14 * 60 to 14 * 60 + 45,        // 第 6 节 14:00-14:45
-        14 * 60 + 50 to 15 * 60 + 35,   // 第 7 节 14:50-15:35
-        15 * 60 + 45 to 16 * 60 + 30,   // 第 8 节 15:45-16:30
-        16 * 60 + 35 to 17 * 60 + 20,   // 第 9 节 16:35-17:20
-        18 * 60 + 30 to 19 * 60 + 15,   // 第 10 节 18:30-19:15
-        19 * 60 + 20 to 20 * 60 + 5,    // 第 11 节 19:20-20:05
-        20 * 60 + 10 to 20 * 60 + 55    // 第 12 节 20:10-20:55
-    )
+    internal val SECTION_TIME_RANGES: List<Pair<Int, Int>> = NjuptTimeSlots.STANDARD_SECTION_RANGES
 
     private val WEEK_RANGE_REGEX = Regex(
         """(?:第\s*)?($NUMBER_TOKEN)\s*(?:周)?\s*$RANGE_CONNECTOR\s*""" +

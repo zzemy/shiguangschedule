@@ -127,7 +127,7 @@ class AiAssistantResponseParserTest {
         assertTrue(plainAnswer.isPlainTextFallback)
 
         val plainWithBrackets = AiAssistantResponseParser.parseOrThrow(
-            "今天共有两节课，另有一条 [补课] Python 实验课（18:30-20:05 @计算机学科楼108）。"
+            "今天共有两节课，另有一条 [补课] Python 实验课（18:30-20:10 @计算机学科楼108）。"
         )
         assertEquals(AiAssistantIntent.CHAT, plainWithBrackets.intent)
         assertTrue(plainWithBrackets.reply.contains("[补课] Python 实验课"))
@@ -241,7 +241,7 @@ class AiAssistantResponseParserTest {
                     date = LocalDate(2027, 1, 1),
                     isAllDay = false,
                     startTime = "18:30",
-                    endTime = "20:05",
+                    endTime = "20:10",
                     location = "教4-415",
                     teacher = null,
                     detail = null

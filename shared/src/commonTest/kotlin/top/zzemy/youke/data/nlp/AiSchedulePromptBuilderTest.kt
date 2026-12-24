@@ -29,10 +29,18 @@ class AiSchedulePromptBuilderTest {
         assertTrue(prompt.contains("星期四"))
         assertTrue(prompt.contains("2026-09-07"))
         assertTrue(prompt.contains("第16周"))
-        // 南邮作息关键节次
+        // 南邮作息关键节次（1-12 节标准作息，无第 13 节）
         assertTrue(prompt.contains("第1节 08:00-08:45"))
-        assertTrue(prompt.contains("第6节 14:00-14:45"))
+        assertTrue(prompt.contains("第6节 13:45-14:30"))
+        assertTrue(prompt.contains("第7节 14:35-15:20"))
+        assertTrue(prompt.contains("第8节 15:35-16:20"))
+        assertTrue(prompt.contains("第9节 16:25-17:10"))
         assertTrue(prompt.contains("第10节 18:30-19:15"))
+        assertTrue(prompt.contains("第11节 19:25-20:10"))
+        assertTrue(prompt.contains("第12节 20:20-21:05"))
+        assertFalse(prompt.contains("第13节"))
+        assertTrue(prompt.contains("\"startTime\":\"13:45\",\"endTime\":\"15:20\""))
+        assertTrue(prompt.contains("\"startTime\":\"18:30\",\"endTime\":\"20:10\""))
         // 严格 JSON 字段要求
         assertTrue(prompt.contains("\"events\""))
         assertTrue(prompt.contains("DAILY|EXAM|MAKEUP"))
@@ -159,7 +167,7 @@ class AiSchedulePromptBuilderTest {
         assertTrue(prompt.contains("\"reply\""))
         assertTrue(prompt.contains("\"events\""))
         assertTrue(prompt.contains("\"courseChanges\""))
-        assertTrue(prompt.contains("18:30-20:05"))
+        assertTrue(prompt.contains("18:30-20:10"))
         assertTrue(prompt.contains("C语言阶段考试"))
         assertTrue(prompt.contains("\"date\":\"2026-12-30\""))
         assertTrue(prompt.contains("weeks 必须填 null"))
@@ -175,12 +183,12 @@ class AiSchedulePromptBuilderTest {
             TimeSlot(number = 2, startTime = "08:50", endTime = "09:35", timeTableId = "t-1"),
             TimeSlot(number = 3, startTime = "09:50", endTime = "10:35", timeTableId = "t-1"),
             TimeSlot(number = 4, startTime = "10:40", endTime = "11:25", timeTableId = "t-1"),
-            TimeSlot(number = 6, startTime = "14:00", endTime = "14:45", timeTableId = "t-1"),
-            TimeSlot(number = 7, startTime = "14:50", endTime = "15:35", timeTableId = "t-1"),
-            TimeSlot(number = 8, startTime = "15:50", endTime = "16:35", timeTableId = "t-1"),
-            TimeSlot(number = 9, startTime = "16:40", endTime = "17:25", timeTableId = "t-1"),
+            TimeSlot(number = 6, startTime = "13:45", endTime = "14:30", timeTableId = "t-1"),
+            TimeSlot(number = 7, startTime = "14:35", endTime = "15:20", timeTableId = "t-1"),
+            TimeSlot(number = 8, startTime = "15:35", endTime = "16:20", timeTableId = "t-1"),
+            TimeSlot(number = 9, startTime = "16:25", endTime = "17:10", timeTableId = "t-1"),
             TimeSlot(number = 10, startTime = "18:30", endTime = "19:15", timeTableId = "t-1"),
-            TimeSlot(number = 11, startTime = "19:20", endTime = "20:05", timeTableId = "t-1")
+            TimeSlot(number = 11, startTime = "19:25", endTime = "20:10", timeTableId = "t-1")
         )
         val regularCourses = listOf(
             "线性代数与解析几何" to (1 to 2),
@@ -213,7 +221,7 @@ class AiSchedulePromptBuilderTest {
             type = "MAKEUP",
             date = "2026-12-24",
             startTime = "18:30",
-            endTime = "20:05",
+            endTime = "20:10",
             location = "计算机学科楼108",
             detail = "带笔记本电脑"
         )
@@ -242,7 +250,7 @@ class AiSchedulePromptBuilderTest {
 
         assertTrue(prompt.contains("合并今日事件"))
         assertTrue(prompt.contains("[补课] Python 实验课"))
-        assertTrue(prompt.contains("18:30-20:05 (第10-11节)"))
+        assertTrue(prompt.contains("18:30-20:10 (第10-11节)"))
         assertTrue(prompt.contains("计算机学科楼108"))
         assertTrue(prompt.contains("带笔记本电脑"))
         assertTrue(prompt.contains("[日程] 提交实验报告"))

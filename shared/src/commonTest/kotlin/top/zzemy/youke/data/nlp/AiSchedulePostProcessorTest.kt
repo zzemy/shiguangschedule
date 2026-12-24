@@ -71,7 +71,7 @@ class AiSchedulePostProcessorTest {
         assertEquals(LocalDate(2026, 12, 25), event.date)
         assertFalse(event.isAllDay)
         assertEquals("18:30", event.startTime)
-        assertEquals("20:05", event.endTime)
+        assertEquals("20:10", event.endTime)
         assertEquals("教4-415", event.location)
         assertEquals("原第16周周四上午3-4节调至第17周周五下午10-11节", event.detail)
         assertNull(event.weeks)
@@ -236,7 +236,7 @@ class AiSchedulePostProcessorTest {
         assertEquals("操作系统调课", makeup.title)
         assertEquals(LocalDate(2027, 1, 1), makeup.date)
         assertEquals("18:30", makeup.startTime)
-        assertEquals("20:05", makeup.endTime)
+        assertEquals("20:10", makeup.endTime)
         assertEquals("教2-301", makeup.location)
         assertEquals("王老师", makeup.teacher)
         assertEquals("原第16周周四上午3-4节调至第17周周五10-11节", makeup.detail)
@@ -258,7 +258,7 @@ class AiSchedulePostProcessorTest {
                 date = LocalDate(2027, 1, 1),
                 isAllDay = false,
                 startTime = "18:30",
-                endTime = "20:05",
+                endTime = "20:10",
                 location = "教4－415",
                 teacher = null,
                 detail = "AI原解析"
@@ -277,7 +277,7 @@ class AiSchedulePostProcessorTest {
         val event = refined.single()
         assertEquals(LocalDate(2027, 1, 1), event.date)
         assertEquals("18:30", event.startTime)
-        assertEquals("20:05", event.endTime)
+        assertEquals("20:10", event.endTime)
         assertEquals("教4-415", event.location)
         assertEquals("AI原解析", event.detail)
     }

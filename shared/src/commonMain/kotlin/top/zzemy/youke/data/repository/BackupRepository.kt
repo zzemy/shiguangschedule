@@ -9,6 +9,7 @@ import top.zzemy.youke.data.db.main.TimeSlotDao
 import top.zzemy.youke.data.db.main.TimeTableComboDao
 import top.zzemy.youke.data.db.main.TimeTableDao
 import top.zzemy.youke.data.model.CourseImportExport
+import top.zzemy.youke.data.model.NjuptTimeSlots
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
@@ -272,7 +273,12 @@ class BackupRepository(
                 payload.timeTables.forEach { timeTableDao.insert(it) }
             }
             if (payload.timeSlots.isNotEmpty()) {
-                timeSlotDao.insertAll(payload.timeSlots)
+                val normalizedSlots = payload.timeSlots
+                    .groupBy { it.timeTableId }
+                    .flatMap { (tableId, slots) ->
+                        NjuptTimeSlots.migrateLegacyTimeSlotsIfMatched(tableId, slots) ?: slots
+                    }
+                timeSlotDao.insertAll(normalizedSlots)
             }
             if (payload.courseTables.isNotEmpty()) {
                 payload.courseTables.forEach { table ->

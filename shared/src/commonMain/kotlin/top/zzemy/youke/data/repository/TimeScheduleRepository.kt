@@ -12,6 +12,7 @@ import top.zzemy.youke.data.db.main.TimeTableCombo
 import top.zzemy.youke.data.db.main.TimeTableComboDao
 import top.zzemy.youke.data.db.main.TimeTableComboRule
 import top.zzemy.youke.data.db.main.TimeTableDao
+import top.zzemy.youke.data.model.NjuptTimeSlots
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -194,6 +195,33 @@ class TimeScheduleRepository(
 
     fun getTimeSlotsByTimeTableId(timeTableId: String): Flow<List<TimeSlot>> {
         return timeSlotDao.getTimeSlotsByTimeTableId(timeTableId)
+    }
+
+    /**
+     * 迁移历史错误默认南邮作息表（13 节旧默认或 12 节旧默认）为正确的 12 节标准作息。
+     * 仅当某作息表所有节次时间精确匹配旧版默认签名时才执行整体替换并删除第 13 节；
+     * 用户自定义修改过任意一节时间或已为新标准的作息表不会被改动。
+     *
+     * @return 成功迁移的作息表数量；失败时不抛出异常以免影响启动。
+     */
+    suspend fun migrateLegacyNjuptDefaultTimeSlots(): Int {
+        return runCatching {
+            val allTables = timeTableDao.getAll()
+            var migratedCount = 0
+            for (table in allTables) {
+                val existingSlots = timeSlotDao.getTimeSlotsOnceByTimeTableId(table.id)
+                val migratedSlots = NjuptTimeSlots.migrateLegacyTimeSlotsIfMatched(
+                    timeTableId = table.id,
+                    slots = existingSlots
+                ) ?: continue
+                saveExclusiveTimeTable(table, migratedSlots)
+                migratedCount++
+            }
+            migratedCount
+        }.getOrElse { e ->
+            e.printStackTrace()
+            0
+        }
     }
 
     /**

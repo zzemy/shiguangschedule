@@ -111,18 +111,12 @@ private val WEEKDAY_TITLES = listOf("周一", "周二", "周三", "周四", "周
 private val SCHEDULE_TIME_COLUMN_WIDTH = 36.dp
 private val SCHEDULE_DAY_HEADER_HEIGHT = 36.dp
 private val SCHEDULE_SECTION_HEIGHT = 48.dp
-// 复用 SmartScheduleParser 的南邮标准 1-12 节作息，并补充第 13 节兜底作息（与 CourseTableRepository 一致）。
-private val EXTRA_SECTION_13_RANGE = (21 * 60 + 10) to (21 * 60 + 55)
 
 /**
- * 获取指定节次的开始/结束分钟数（0 点起算）。
+ * 获取指定节次的开始/结束分钟数（0 点起算，南邮标准 1-12 节）。
  */
-internal fun sectionTimeMinutes(section: Int): Pair<Int, Int>? = when {
-    section in 1..SmartScheduleParser.SECTION_TIME_RANGES.size ->
-        SmartScheduleParser.SECTION_TIME_RANGES[section - 1]
-    section == SmartScheduleParser.SECTION_TIME_RANGES.size + 1 -> EXTRA_SECTION_13_RANGE
-    else -> null
-}
+internal fun sectionTimeMinutes(section: Int): Pair<Int, Int>? =
+    SmartScheduleParser.SECTION_TIME_RANGES.getOrNull(section - 1)
 
 private fun formatMinutesOfDay(minutes: Int): String {
     val h = (minutes / 60).toString().padStart(2, '0')
@@ -216,7 +210,7 @@ internal fun summarizeScheduleForImport(schedule: JwglxtSchedule): ScheduleImpor
  * 将教务课表条目与本地现有课程对比，生成新增 / 更新 / 跳过计划。
  *
  * - 判重键：`课程名 + 星期 + 起始节次`。
- * - 节次映射：本地 [Course.startSection] / [Course.endSection] 与教务一样以小节编号（对应 TimeSlot.number 1..13）存储，直接对齐映射。
+ * - 节次映射：本地 [Course.startSection] / [Course.endSection] 与教务一样以小节编号（对应 TimeSlot.number 1..12）存储，直接对齐映射。
  * - 周次映射：教务 `weeks` 集合逐周映射为本地 `course_weeks` 关联表所需的周次整数列表。
  * - 已存在且教室、教师、周次、结束节次一致时跳过；任一变化时更新原记录（保留颜色索引）。
  */
@@ -424,7 +418,7 @@ internal fun computeCurrentSectionLinePosition(
     nowMinutes: Int,
     maxSection: Int
 ): Float? {
-    val totalSections = minOf(maxSection, SmartScheduleParser.SECTION_TIME_RANGES.size + 1)
+    val totalSections = minOf(maxSection, SmartScheduleParser.SECTION_TIME_RANGES.size)
     if (totalSections <= 0) return null
     val firstStart = sectionTimeMinutes(1)?.first ?: return null
     val lastEnd = sectionTimeMinutes(totalSections)?.second ?: return null

@@ -122,7 +122,7 @@ object AiSchedulePromptBuilder {
             appendLine("5. 缺失的文本字段填 null（或空串），严禁编造原文中不存在的教室、教师或座位号。")
             appendLine("6. weeks 规则：只有“周期性重复/持续多周”的事项（如“第8-10周每周三”“连续3周”）才填写 weeks 整数数组；任何一次性考试（EXAM）、一次性补课（MAKEUP）或一次性日程（DAILY），weeks 必须填 null，严禁填入 [当前周]，也不要在 detail 备注里自行附加“第X周”。")
             appendLine("7. 没有任何日期、周次、星期或时间线索的作业/通知/提醒（如“请完成作业2”“与小组成员讨论大作业”）不要生成 events，绝不可以用今天日期填成全天日程。")
-            appendLine("8. 节次时间必须严格按上面的南邮作息表换算，禁止凭印象估时间（例如下午10-11节是 18:30-20:05，3-4节是 09:50-11:25，上午3-4节=09:50-11:25）。")
+            appendLine("8. 节次时间必须严格按上面的南邮作息表换算，禁止凭印象估时间（例如下午10-11节是 18:30-20:10，3-4节是 09:50-11:25，上午3-4节=09:50-11:25）。")
             appendLine("9. 地点若写成“教4－415”等全角横线，统一规范为半角“教4-415”。")
             appendLine("10. courseChanges 规则：")
             appendLine("    - action 仅允许 RESCHEDULE（调课）、CANCEL（停某几周/单周停课）、ADD（单周补课/加课）、CHANGE_LOCATION（改教室）、ADD_COURSE（新增多周常规课程）、DELETE_COURSE（删除整门课程）、EXAM_CHANGE（修改或取消已导入考试）；周次/星期（1=周一..7=周日）/节次均用整数 int，未涉及填 null。")
@@ -137,7 +137,7 @@ object AiSchedulePromptBuilder {
             appendLine("示例 1（单事件，无课程变更）：")
             appendLine("输入：本周五第6-7节在教3-206高数补课，李老师，带作业本")
             appendLine(
-                """输出：{"events":[{"type":"MAKEUP","title":"高等数学补课","date":"$dThisFriday","isAllDay":false,"startTime":"14:00","endTime":"15:35","location":"教3-206","teacher":"李老师","detail":"带作业本","weeks":null}],"courseChanges":[]}"""
+                """输出：{"events":[{"type":"MAKEUP","title":"高等数学补课","date":"$dThisFriday","isAllDay":false,"startTime":"13:45","endTime":"15:20","location":"教3-206","teacher":"李老师","detail":"带作业本","weeks":null}],"courseChanges":[]}"""
             )
             appendLine()
             appendLine("示例 2（多事件，无课程变更）：")
@@ -149,7 +149,7 @@ object AiSchedulePromptBuilder {
             appendLine("示例 3（调课通知，纯周次换算 + 忽略无日期事项）：")
             appendLine("输入：本周（16周）周四上午3-4节的《计算机图形学》课调整到下周（17周）周五下午10-11节，上课地点不变（教4－415）；另外请完成作业2并讨论大作业")
             appendLine(
-                """输出：{"events":[{"type":"MAKEUP","title":"计算机图形学调课","date":"$dWeek17Friday","isAllDay":false,"startTime":"18:30","endTime":"20:05","location":"教4-415","teacher":null,"detail":"原第16周周四3-4节调至第17周周五10-11节","weeks":null}],"courseChanges":[{"action":"RESCHEDULE","courseName":"计算机图形学","fromWeek":16,"fromDay":4,"fromStartSection":3,"fromEndSection":4,"toWeek":17,"toDay":5,"toStartSection":10,"toEndSection":11,"location":"教4-415","reason":null}]}"""
+                """输出：{"events":[{"type":"MAKEUP","title":"计算机图形学调课","date":"$dWeek17Friday","isAllDay":false,"startTime":"18:30","endTime":"20:10","location":"教4-415","teacher":null,"detail":"原第16周周四3-4节调至第17周周五10-11节","weeks":null}],"courseChanges":[{"action":"RESCHEDULE","courseName":"计算机图形学","fromWeek":16,"fromDay":4,"fromStartSection":3,"fromEndSection":4,"toWeek":17,"toDay":5,"toStartSection":10,"toEndSection":11,"location":"教4-415","reason":null}]}"""
             )
             appendLine("（说明：若课表中已存在对应课程，客户端会优先以 courseChanges 应用到课表；原文没给日期线索的“完成作业2”“讨论大作业”不放进 events。）")
             appendLine()
@@ -347,7 +347,7 @@ object AiSchedulePromptBuilder {
             appendLine("对话与解析规则：")
             appendLine("1. 若用户在提问或闲聊（如“今天有什么课？”“今天的安排？”“下周有什么考试？”），设置 intent=\"CHAT\"，依据上方注入上下文在 reply 中直接给出简洁中文回答，emptyClassroomQuery 填 null，events 和 courseChanges 均返回 []。")
             appendLine("   - 回答“今天有什么课/今天的安排”时，必须合并今日事件与今日课程列表（同时考虑「今日课程列表」与「今日日程/补课/考试事件列表」，不要漏掉任何一项）：")
-            appendLine("     * 补课（MAKEUP）即使不在常规课程表周次内，也必须算作今天的课并明确标注“[补课]”（例如：今天共 5 节课，含 1 节补课：[补课] Python 实验课 18:30-20:05（第10-11节）@计算机学科楼108）；")
+            appendLine("     * 补课（MAKEUP）即使不在常规课程表周次内，也必须算作今天的课并明确标注“[补课]”（例如：今天共 5 节课，含 1 节补课：[补课] Python 实验课 18:30-20:10（第10-11节）@计算机学科楼108）；")
             appendLine("     * 今日的考试（EXAM）和日常日程（DAILY）也必须一并说明；")
             appendLine("     * 若今日事件与今日课程在时间上冲突或重叠，必须把两者都列出并提醒用户存在时间冲突/重叠。")
             appendLine("2. 若用户在查询空教室/自习教室/可借用教室（如“周三下午哪里有空教室”“明天 3-4 节仙林有空教室吗”“第17周周五 1-2 节空教室”），设置 intent=\"EMPTY_CLASSROOM\"，在 emptyClassroomQuery 中尽量提取 date/week/weekday/period/startSection/endSection/campus/building/minSeats/onlyBorrowable，reply 简短说明即将为其查询空教室，events 和 courseChanges 均返回 []。")
@@ -357,7 +357,7 @@ object AiSchedulePromptBuilder {
             appendLine("   - 原文出现明确公历日期（如 `YYYY-MM-DD`、`12月30日`、`12.30`、`下周三（12月30日）`）时，必须直接以该明确日期为准填入 date，优先于周次或相对周换算；严禁用今天日期或当前教学周覆盖原文明确日期。")
             appendLine("   - 只有“周期性重复/持续多周”的事项（如“第8-10周每周三”“连续3周”）才填 weeks 整数数组；任何一次性考试（EXAM）、一次性补课（MAKEUP）或一次性日程（DAILY），weeks 必须填 null，严禁填成 [当前周]，也不要在 detail 里附加“第X周”。")
             appendLine("   - 相对日期必须依据“今天日期：$today（$weekdayCn）”与当前教学周正确换算（以下周周一为下周起点：例如今天是 $today（$weekdayCn，$currentWeekExampleText），“下周三”是 $dNextWednesday（$nextWeekNumText），不是本周三或 $currentWeekExampleText 的周三）；原文明确写出周次（如“本周（16周）…调到下周（17周）周五”）时以明确写出的周次为准。")
-            appendLine("6. 节次时间必须严格按南邮标准节次作息换算（例如 10-11节=18:30-20:05，3-4节=09:50-11:25）；全天或无具体钟点设 isAllDay=true、startTime=null、endTime=null。")
+            appendLine("6. 节次时间必须严格按南邮标准节次作息换算（例如 10-11节=18:30-20:10，3-4节=09:50-11:25）；全天或无具体钟点设 isAllDay=true、startTime=null、endTime=null。")
             appendLine("7. 没有任何日期、周次、星期或时间线索的作业/提醒（如“完成作业2”“讨论大作业”）不要硬塞成今天全天 events。")
             appendLine("8. courseChanges 规则：action 支持 RESCHEDULE（调课）/CANCEL（停某几周）/ADD（单周补课）/CHANGE_LOCATION（改教室）/ADD_COURSE（新增多周常规课程）/DELETE_COURSE（删除整门课程）/EXAM_CHANGE（修改或取消已导入考试）。")
             appendLine("   - RESCHEDULE 原时间填 from*、新时间填 to*；CANCEL/CHANGE_LOCATION 填 from*、to* 填 null；ADD 填 to*、from* 填 null。")

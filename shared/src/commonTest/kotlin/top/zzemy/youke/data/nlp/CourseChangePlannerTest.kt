@@ -83,7 +83,10 @@ class CourseChangePlannerTest {
         assertEquals("带电脑", insert.course.remark)
         assertEquals(3.0f, insert.course.credit)
         assertEquals(listOf(17), insert.weekNumbers)
-        assertEquals("18:30-20:05", CourseChangePlanner.sectionTimeText(10, 11))
+        assertEquals("18:30-20:10", CourseChangePlanner.sectionTimeText(10, 11))
+        assertEquals("13:45-15:20", CourseChangePlanner.sectionTimeText(6, 7))
+        assertEquals("15:35-17:10", CourseChangePlanner.sectionTimeText(8, 9))
+        assertEquals("20:20-21:05", CourseChangePlanner.sectionTimeText(12, 12))
     }
 
     @Test

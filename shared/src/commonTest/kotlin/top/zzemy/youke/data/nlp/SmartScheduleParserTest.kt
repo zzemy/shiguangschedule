@@ -216,8 +216,8 @@ class SmartScheduleParserTest {
         assertEquals(SmartScheduleParser.TYPE_MAKEUP, result.type)
         assertEquals("补课", result.title)
         assertEquals(LocalDate(2026, 11, 20), result.date)
-        assertEquals("14:00", result.startTime)
-        assertEquals("15:35", result.endTime)
+        assertEquals("13:45", result.startTime)
+        assertEquals("15:20", result.endTime)
     }
 
     @Test
@@ -341,6 +341,34 @@ class SmartScheduleParserTest {
         assertFalse(result.hasExplicitDate)
         assertEquals("09:50", result.startTime)
         assertEquals("11:25", result.endTime)
+    }
+
+    @Test
+    fun mapsNjuptStandardSections6Through12AndRejectsSection13() {
+        val sec67 = SmartScheduleParser.parse("明天第6-7节高数补课", today)
+        assertNotNull(sec67)
+        assertEquals("13:45", sec67.startTime)
+        assertEquals("15:20", sec67.endTime)
+
+        val sec89 = SmartScheduleParser.parse("明天第8-9节线代补课", today)
+        assertNotNull(sec89)
+        assertEquals("15:35", sec89.startTime)
+        assertEquals("17:10", sec89.endTime)
+
+        val sec1011 = SmartScheduleParser.parse("明天10-11节计算机图形学调课", today)
+        assertNotNull(sec1011)
+        assertEquals("18:30", sec1011.startTime)
+        assertEquals("20:10", sec1011.endTime)
+
+        val sec12 = SmartScheduleParser.parse("明天第12节实验补课", today)
+        assertNotNull(sec12)
+        assertEquals("20:20", sec12.startTime)
+        assertEquals("21:05", sec12.endTime)
+
+        val sec13 = SmartScheduleParser.parse("明天第13节答疑", today)
+        assertNotNull(sec13)
+        assertNull(sec13.startTime)
+        assertNull(sec13.endTime)
     }
 
     @Test
