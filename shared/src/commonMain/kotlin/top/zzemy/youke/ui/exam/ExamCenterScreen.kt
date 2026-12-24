@@ -23,10 +23,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -34,6 +37,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -51,6 +56,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -92,7 +98,9 @@ import top.zzemy.youke.data.db.main.ScheduleEvent
 import top.zzemy.youke.data.repository.JwglxtSession
 import top.zzemy.youke.ui.schedule.components.WeekSelectorBottomSheet
 import kotlinx.coroutines.delay
+import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.isoDayNumber
 import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
@@ -101,8 +109,10 @@ import org.jetbrains.compose.resources.painterResource
 import org.koin.compose.viewmodel.koinViewModel
 import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.arrow_drop_down_24px
+import youke.shared.generated.resources.calendar_today_24px
 import youke.shared.generated.resources.close_24px
 import youke.shared.generated.resources.delete_24px
+import youke.shared.generated.resources.edit_24px
 import youke.shared.generated.resources.refresh_24px
 import youke.shared.generated.resources.visibility_24px
 import youke.shared.generated.resources.visibility_off_24px
@@ -278,7 +288,7 @@ fun ExamCenterScreen(
     }
     var studentId by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var selectedIndices by remember(state.exams, state.tableHasClassColumn) {
+    var selectedIndices by remember(state.examsBatchId, state.tableHasClassColumn) {
         mutableStateOf(
             state.exams.mapIndexedNotNull { index, item ->
                 when (item.matchState) {
@@ -290,6 +300,8 @@ fun ExamCenterScreen(
             }.toSet()
         )
     }
+    var editingTarget by remember { mutableStateOf<ExamEditTarget?>(null) }
+    var editingDraft by remember { mutableStateOf(ExamEditDraft()) }
 
     LaunchedEffect(Unit) {
         viewModel.refreshSavedWebVpnCredential()
@@ -656,7 +668,7 @@ fun ExamCenterScreen(
 
                     items(
                         items = visibleIndexedExams,
-                        key = { (index, item) -> "${index}_${item.courseName}_${item.date}_${item.startTime.orEmpty()}" }
+                        key = { (index, _) -> index }
                     ) { (index, exam) ->
                         ExamSyncResultCard(
                             exam = exam,
@@ -668,6 +680,10 @@ fun ExamCenterScreen(
                                 } else {
                                     selectedIndices - index
                                 }
+                            },
+                            onEdit = {
+                                editingTarget = ExamEditTarget.Synced(index = index, original = exam)
+                                editingDraft = exam.toEditDraft()
                             }
                         )
                     }
@@ -795,6 +811,10 @@ fun ExamCenterScreen(
                     ImportedExamCard(
                         event = event,
                         dayBadge = computeExamDayBadge(event.date, todayDate),
+                        onEdit = {
+                            editingTarget = ExamEditTarget.Imported(event)
+                            editingDraft = event.toEditDraft()
+                        },
                         onDelete = { viewModel.deleteExamEvent(event) }
                     )
                 }
@@ -1251,6 +1271,237 @@ fun ExamCenterScreen(
             classroom = classroom,
             onDismissRequest = { selectedClassroomForDetail = null }
         )
+    }
+
+    editingTarget?.let { target ->
+        ExamEditDialog(
+            title = when (target) {
+                is ExamEditTarget.Synced -> "编辑考试"
+                is ExamEditTarget.Imported -> "编辑已导入考试"
+            },
+            draft = editingDraft,
+            showSeatField = target is ExamEditTarget.Synced,
+            defaultDate = todayDate,
+            onDraftChange = { editingDraft = it },
+            onDismiss = { editingTarget = null },
+            onConfirm = { validated ->
+                when (target) {
+                    is ExamEditTarget.Synced -> {
+                        viewModel.updateSyncedExam(
+                            index = target.index,
+                            updated = applyExamEdit(target.original, validated)
+                        )
+                    }
+                    is ExamEditTarget.Imported -> {
+                        viewModel.updateImportedExam(
+                            event = target.event,
+                            edited = validated
+                        )
+                    }
+                }
+                editingTarget = null
+            }
+        )
+    }
+}
+
+private sealed interface ExamEditTarget {
+    data class Synced(val index: Int, val original: ExamImportItem) : ExamEditTarget
+    data class Imported(val event: ScheduleEvent) : ExamEditTarget
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExamEditDialog(
+    title: String,
+    draft: ExamEditDraft,
+    showSeatField: Boolean,
+    defaultDate: LocalDate,
+    onDraftChange: (ExamEditDraft) -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: (ValidatedExamEdit) -> Unit
+) {
+    val validation = remember(draft) { validateExamDraft(draft) }
+    var showDatePicker by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = draft.courseName,
+                    onValueChange = { onDraftChange(draft.copy(courseName = it)) },
+                    label = { Text("课程名 *") },
+                    singleLine = true,
+                    isError = draft.courseName.trim().isEmpty(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = draft.date,
+                    onValueChange = { onDraftChange(draft.copy(date = it)) },
+                    label = { Text("考试日期 *") },
+                    placeholder = { Text("YYYY-MM-DD") },
+                    singleLine = true,
+                    trailingIcon = {
+                        IconButton(onClick = { showDatePicker = true }) {
+                            Icon(
+                                painter = painterResource(Res.drawable.calendar_today_24px),
+                                contentDescription = "选择日期",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Ascii,
+                        imeAction = ImeAction.Next
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = draft.startTime,
+                        onValueChange = { onDraftChange(draft.copy(startTime = it)) },
+                        label = { Text("开始时间") },
+                        placeholder = { Text("HH:mm") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            imeAction = ImeAction.Next
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = draft.endTime,
+                        onValueChange = { onDraftChange(draft.copy(endTime = it)) },
+                        label = { Text("结束时间") },
+                        placeholder = { Text("HH:mm") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            imeAction = ImeAction.Next
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                OutlinedTextField(
+                    value = draft.location,
+                    onValueChange = { onDraftChange(draft.copy(location = it)) },
+                    label = { Text("地点") },
+                    placeholder = { Text("可选") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (showSeatField) {
+                    OutlinedTextField(
+                        value = draft.seat,
+                        onValueChange = { onDraftChange(draft.copy(seat = it)) },
+                        label = { Text("座位号") },
+                        placeholder = { Text("可选") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                OutlinedTextField(
+                    value = draft.note,
+                    onValueChange = { onDraftChange(draft.copy(note = it)) },
+                    label = { Text(if (showSeatField) "备注" else "座位号 / 备注") },
+                    placeholder = { Text("可选") },
+                    maxLines = 3,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (validation is ExamDraftValidationResult.Invalid) {
+                    Text(
+                        text = validation.errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (validation is ExamDraftValidationResult.Valid) {
+                        onConfirm(validation.value)
+                    }
+                },
+                enabled = validation is ExamDraftValidationResult.Valid
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消")
+            }
+        }
+    )
+
+    if (showDatePicker) {
+        val initialDate = remember(draft.date, defaultDate) {
+            runCatching { LocalDate.parse(draft.date.trim()) }.getOrNull() ?: defaultDate
+        }
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = remember(initialDate) {
+                initialDate.atStartOfDayIn(TimeZone.UTC).toEpochMilliseconds()
+            }
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { millis ->
+                            val pickedDate = Instant.fromEpochMilliseconds(millis)
+                                .toLocalDateTime(TimeZone.UTC)
+                                .date
+                            onDraftChange(draft.copy(date = pickedDate.toString()))
+                        }
+                        showDatePicker = false
+                    }
+                ) {
+                    Text("确定")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) {
+                    Text("取消")
+                }
+            }
+        ) {
+            DatePicker(
+                state = datePickerState,
+                showModeToggle = false
+            )
+        }
     }
 }
 
@@ -1756,7 +2007,8 @@ private fun ExamSyncResultCard(
     exam: ExamImportItem,
     dayBadge: ExamDayBadgeInfo?,
     selected: Boolean,
-    onToggle: (Boolean) -> Unit
+    onToggle: (Boolean) -> Unit,
+    onEdit: () -> Unit
 ) {
     val containerColor = if (selected) {
         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
@@ -1765,6 +2017,11 @@ private fun ExamSyncResultCard(
     }
     var roomsExpanded by remember(exam) { mutableStateOf(false) }
     val hasMergedRooms = exam.note?.startsWith("全部考场：") == true
+    val seatLine = exam.seat?.trim()?.takeIf { seat ->
+        seat.isNotEmpty() && exam.note?.contains(seat) != true
+    }?.let { seat ->
+        if (seat.startsWith("座位")) seat else "座位号 $seat"
+    }
 
     OutlinedCard(
         onClick = { onToggle(!selected) },
@@ -1773,7 +2030,7 @@ private fun ExamSyncResultCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
-            modifier = Modifier.padding(start = 8.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
+            modifier = Modifier.padding(start = 8.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Checkbox(
@@ -1868,6 +2125,13 @@ private fun ExamSyncResultCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                seatLine?.let { seatText ->
+                    Text(
+                        text = seatText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 exam.note?.takeIf { it.isNotBlank() }?.let { note ->
                     // 合并多考场时默认收起详情，点开教室行或详情行可查看去重后的全部教室
                     val showDetail = !hasMergedRooms || roomsExpanded
@@ -1895,6 +2159,14 @@ private fun ExamSyncResultCard(
                     }
                 }
             }
+            IconButton(onClick = onEdit) {
+                Icon(
+                    painter = painterResource(Res.drawable.edit_24px),
+                    contentDescription = "编辑考试",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
     }
 }
@@ -1903,6 +2175,7 @@ private fun ExamSyncResultCard(
 private fun ImportedExamCard(
     event: ScheduleEvent,
     dayBadge: ExamDayBadgeInfo?,
+    onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
     val timeText = when {
@@ -1969,6 +2242,14 @@ private fun ImportedExamCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+            IconButton(onClick = onEdit) {
+                Icon(
+                    painter = painterResource(Res.drawable.edit_24px),
+                    contentDescription = "编辑考试",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
             }
             IconButton(onClick = onDelete) {
                 Icon(
@@ -2087,12 +2368,16 @@ private fun ExamImportItem.scheduleLine(): String {
     return listOfNotNull(date.takeIf { it.isNotBlank() }, timeRange).joinToString(" · ")
 }
 
-private fun ExamImportItem.locationLine(): String? =
-    listOfNotNull(campus, location)
-        .map { it.trim() }
-        .filter { it.isNotBlank() }
-        .joinToString(" ")
-        .ifBlank { null }
+private fun ExamImportItem.locationLine(): String? {
+    val trimmedCampus = campus?.trim()?.takeIf { it.isNotEmpty() }
+    val trimmedLocation = location?.trim()?.takeIf { it.isNotEmpty() }
+    return when {
+        trimmedLocation != null && trimmedCampus != null && !trimmedLocation.startsWith(trimmedCampus) ->
+            "$trimmedCampus $trimmedLocation"
+        trimmedLocation != null -> trimmedLocation
+        else -> trimmedCampus
+    }
+}
 
 private fun ExamImportItem.metaLine(): String? =
     listOfNotNull(

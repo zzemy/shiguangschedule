@@ -6,5 +6,5 @@ import androidx.compose.ui.graphics.Color
 val DefaultThemeColor = Color(0xFF73CAF8)
 
 // 动态 App 图标背景色（普通模式与开发者模式）
-val NormalIconBgColor = Color(0xFF1F5C4D)
+val NormalIconBgColor = Color(0xFF1556A6)
 val DeveloperIconBgColor = Color(0xFFBD0000)

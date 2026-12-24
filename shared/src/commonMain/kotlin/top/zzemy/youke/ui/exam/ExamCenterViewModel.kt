@@ -309,6 +309,7 @@ class ExamCenterViewModel(
             isQuerying = false,
             hasQueried = false,
             exams = emptyList(),
+            examsBatchId = _syncState.value.examsBatchId + 1L,
             errorMessage = null,
             source = EXAM_SOURCE_JWC,
             lastCheckedAt = null,
@@ -742,6 +743,7 @@ class ExamCenterViewModel(
             isQuerying = false,
             hasQueried = true,
             exams = mergedExams,
+            examsBatchId = _syncState.value.examsBatchId + 1L,
             errorMessage = null,
             source = EXAM_SOURCE_JWGLXT,
             lastCheckedAt = nowMillis,
@@ -1358,6 +1360,7 @@ class ExamCenterViewModel(
                 isQuerying = false,
                 hasQueried = true,
                 exams = mergedExams,
+                examsBatchId = _syncState.value.examsBatchId + 1L,
                 errorMessage = null,
                 source = EXAM_SOURCE_JWGLXT,
                 lastCheckedAt = nowMillis,
@@ -1408,6 +1411,7 @@ class ExamCenterViewModel(
                     isQuerying = false,
                     hasQueried = true,
                     exams = emptyList(),
+                    examsBatchId = _syncState.value.examsBatchId + 1L,
                     errorMessage = message,
                     diff = null,
                     tableHasClassColumn = false,
@@ -1449,6 +1453,7 @@ class ExamCenterViewModel(
                         isQuerying = false,
                         hasQueried = true,
                         exams = emptyList(),
+                        examsBatchId = _syncState.value.examsBatchId + 1L,
                         errorMessage = "请输入班级代码",
                         diff = null,
                         myCoursesLoaded = false,
@@ -1473,6 +1478,7 @@ class ExamCenterViewModel(
                         isQuerying = false,
                         hasQueried = true,
                         exams = emptyList(),
+                        examsBatchId = _syncState.value.examsBatchId + 1L,
                         errorMessage = emptyMessage,
                         source = EXAM_SOURCE_JWC,
                         lastCheckedAt = nowMillis,
@@ -1493,6 +1499,7 @@ class ExamCenterViewModel(
                             isQuerying = false,
                             hasQueried = true,
                             exams = emptyList(),
+                            examsBatchId = _syncState.value.examsBatchId + 1L,
                             errorMessage = null,
                             source = EXAM_SOURCE_JWC,
                             lastCheckedAt = nowMillis,
@@ -1530,6 +1537,7 @@ class ExamCenterViewModel(
                         isQuerying = false,
                         hasQueried = true,
                         exams = matchedExams,
+                        examsBatchId = _syncState.value.examsBatchId + 1L,
                         errorMessage = null,
                         source = EXAM_SOURCE_JWC,
                         lastCheckedAt = nowMillis,
@@ -1563,6 +1571,7 @@ class ExamCenterViewModel(
                     isQuerying = false,
                     hasQueried = true,
                     exams = emptyList(),
+                    examsBatchId = _syncState.value.examsBatchId + 1L,
                     errorMessage = message,
                     diff = null,
                     myCoursesLoaded = false,
@@ -1601,6 +1610,11 @@ class ExamCenterViewModel(
                     source = EXAM_SOURCE_JWGLXT,
                     lastCheckedAt = lastCheckedAt.takeIf { it > 0L },
                     exams = cachedPersonal ?: _syncState.value.exams,
+                    examsBatchId = if (cachedPersonal != null) {
+                        _syncState.value.examsBatchId + 1L
+                    } else {
+                        _syncState.value.examsBatchId
+                    },
                     hasQueried = cachedPersonal != null || _syncState.value.hasQueried,
                     tableHasClassColumn = false,
                     silentWebVpnAutoAttempted = false
@@ -1652,6 +1666,11 @@ class ExamCenterViewModel(
                 source = EXAM_SOURCE_JWC,
                 lastCheckedAt = lastCheckedAt.takeIf { it > 0L },
                 exams = matchedCached ?: _syncState.value.exams,
+                examsBatchId = if (matchedCached != null) {
+                    _syncState.value.examsBatchId + 1L
+                } else {
+                    _syncState.value.examsBatchId
+                },
                 hasQueried = cachedSnapshot != null || _syncState.value.hasQueried,
                 showOnlyMyCourses = if (!cachedHasClassColumn && effectiveCachedCoursesLoaded) {
                     true
@@ -1692,6 +1711,7 @@ class ExamCenterViewModel(
                         _syncState.value = _syncState.value.copy(
                             hasQueried = true,
                             exams = emptyList(),
+                            examsBatchId = _syncState.value.examsBatchId + 1L,
                             errorMessage = null,
                             source = EXAM_SOURCE_JWC,
                             lastCheckedAt = nowMillis,
@@ -1726,6 +1746,7 @@ class ExamCenterViewModel(
                     _syncState.value = _syncState.value.copy(
                         hasQueried = true,
                         exams = matchedExams,
+                        examsBatchId = _syncState.value.examsBatchId + 1L,
                         errorMessage = null,
                         source = EXAM_SOURCE_JWC,
                         lastCheckedAt = nowMillis,
@@ -1749,6 +1770,26 @@ class ExamCenterViewModel(
             } catch (_: Exception) {
                 // 自动更新检查失败或无变化时不报错打扰用户
             }
+        }
+    }
+
+    /**
+     * 手动编辑同步结果列表中的指定条目，仅覆盖可编辑字段并保留其余元数据与当前勾选状态。
+     */
+    fun updateSyncedExam(index: Int, updated: ExamImportItem) {
+        val current = _syncState.value
+        val updatedExams = applyExamEditAt(current.exams, index, updated)
+        if (updatedExams !== current.exams) {
+            _syncState.value = current.copy(exams = updatedExams)
+        }
+    }
+
+    /**
+     * 手动编辑并持久化一条已导入的考试日程，保留其 `id`/`courseTableId`/`type` 等关联字段。
+     */
+    fun updateImportedExam(event: ScheduleEvent, edited: ValidatedExamEdit) {
+        viewModelScope.launch {
+            scheduleEventRepository.updateEvent(applyScheduleEventEdit(event, edited))
         }
     }
 
@@ -1780,26 +1821,40 @@ class ExamCenterViewModel(
                     date = item.date.trim(),
                     startTime = item.startTime?.trim().orEmpty()
                 )
-                val newLocation = listOfNotNull(item.campus, item.location)
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                    .joinToString(" ")
-                    .ifBlank { null }
+                val trimmedCampus = item.campus?.trim()?.takeIf { it.isNotEmpty() }
+                val trimmedLocation = item.location?.trim()?.takeIf { it.isNotEmpty() }
+                val newLocation = when {
+                    trimmedLocation != null && trimmedCampus != null && !trimmedLocation.startsWith(trimmedCampus) ->
+                        "$trimmedCampus $trimmedLocation"
+                    trimmedLocation != null -> trimmedLocation
+                    else -> trimmedCampus
+                }
                 val newStartTime = item.startTime?.trim()?.takeIf { it.isNotEmpty() }
                 val newEndTime = item.endTime?.trim()?.takeIf { it.isNotEmpty() }
                 val newTeacher = item.teacher?.trim()?.takeIf { it.isNotEmpty() }
+                val trimmedNote = item.note?.trim()?.takeIf { it.isNotEmpty() }
+                val trimmedSeat = item.seat?.trim()?.takeIf { it.isNotEmpty() }
+                val seatLabel = trimmedSeat
+                    ?.takeIf { seat -> trimmedNote == null || !trimmedNote.contains(seat) }
+                    ?.let { seat -> if (seat.startsWith("座位")) seat else "座位号 $seat" }
                 val newDetail = listOfNotNull(
                     item.students?.let { "人数 $it" },
                     item.college?.trim()?.takeIf { it.isNotEmpty() },
                     item.courseCode?.trim()?.takeIf { it.isNotEmpty() },
-                    item.note?.trim()?.takeIf { it.isNotEmpty() }
+                    seatLabel,
+                    trimmedNote
                 ).joinToString(" · ").ifBlank { null }
 
                 val existing = existingByKey[key]
                 if (existing != null) {
                     val existingLocation = existing.location?.trim()?.takeIf { it.isNotEmpty() }
                     val existingEndTime = existing.endTime?.trim()?.takeIf { it.isNotEmpty() }
-                    if (existingLocation == newLocation && existingEndTime == newEndTime) {
+                    val existingDetail = existing.detail?.trim()?.takeIf { it.isNotEmpty() }
+                    val effectiveNewDetail = newDetail ?: existingDetail
+                    if (existingLocation == newLocation &&
+                        existingEndTime == newEndTime &&
+                        existingDetail == effectiveNewDetail
+                    ) {
                         skippedCount++
                     } else {
                         val updatedEvent = existing.copy(
@@ -2094,6 +2149,7 @@ data class ExamCenterSyncUiState(
     val isQuerying: Boolean = false,
     val hasQueried: Boolean = false,
     val exams: List<ExamImportItem> = emptyList(),
+    val examsBatchId: Long = 0L,
     val errorMessage: String? = null,
     val source: String = "教务处",
     val lastCheckedAt: Long? = null,
