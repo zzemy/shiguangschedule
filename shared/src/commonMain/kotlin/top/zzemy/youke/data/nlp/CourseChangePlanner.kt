@@ -1,16 +1,20 @@
 package top.zzemy.youke.data.nlp
 
+import kotlinx.datetime.LocalDate
+import top.zzemy.youke.data.api.exam.ExamMatcher
 import top.zzemy.youke.data.db.main.Course
 import top.zzemy.youke.data.db.main.CourseWeek
 import top.zzemy.youke.data.db.main.CourseWithWeeks
+import top.zzemy.youke.data.db.main.ScheduleEvent
+import top.zzemy.youke.data.model.CourseColorAllocator
 import kotlin.math.abs
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
 /**
- * 纯函数式课程变更匹配与操作计划生成器。
+ * 纯函数式课程与考试变更匹配及操作计划生成器。
  *
- * 负责将 [AiParsedCourseChange] 与本地课表 [CourseWithWeeks] 匹配，
+ * 负责将 [AiParsedCourseChange] 与本地课表 [CourseWithWeeks] 及本地已导入考试 [ScheduleEvent] 匹配，
  * 生成可供 UI 预览的 [CourseChangePreviewItem] 以及可直接提交给数据库事务执行的 [CourseChangePlan]。
  */
 @OptIn(ExperimentalUuidApi::class)
@@ -18,6 +22,30 @@ object CourseChangePlanner {
 
     private const val COLOR_POOL_SIZE = 12
     private const val MAX_WEEK_NUMBER = 60
+    private val ISO_DATE_REGEX = Regex("""^\d{4}-\d{2}-\d{2}$""")
+    private val TIME_HH_MM_REGEX = Regex("""^([01]?\d|2[0-3]):([0-5]\d)$""")
+    private val EXAM_SUFFIX_REGEX = Regex("""(?:期末考试|期中考试|期末考|期中考|结课考试|重修考试|补考|考试|测验|考查)+$""")
+    private val WEEK_RANGE_REGEX = Regex("""(\d+)\s*-\s*(\d+)""")
+    private val STANDALONE_INT_REGEX = Regex("""(?<!\d)(\d+)(?!\d)""")
+
+    private val COMMON_COURSE_ABBR = mapOf(
+        "线代" to "线性代数",
+        "高数" to "高等数学",
+        "大物" to "大学物理",
+        "大英" to "大学英语",
+        "计网" to "计算机网络",
+        "计组" to "计算机组成原理",
+        "os" to "操作系统",
+        "概率论" to "概率论与数理统计",
+        "模电" to "模拟电子技术",
+        "数电" to "数字电路",
+        "离散" to "离散数学",
+        "毛概" to "毛泽东思想和中国特色社会主义理论体系概论",
+        "马原" to "马克思主义基本原理",
+        "思修" to "思想道德与法治",
+        "近代史" to "中国近现代史纲要",
+        "近现代史" to "中国近现代史纲要"
+    )
 
     private data class SimulationResult(
         val previews: List<CourseChangePreviewItem>,
@@ -30,35 +58,51 @@ object CourseChangePlanner {
     }
 
     /**
-     * 基于当前课表数据生成可勾选预览列表（不产生任何副作用）。
+     * 基于当前课表与已导入考试数据生成可勾选预览列表（不产生任何副作用）。
      */
     fun previewChanges(
         coursesWithWeeks: List<CourseWithWeeks>,
         changes: List<AiParsedCourseChange>,
         courseTableId: String = "",
+        existingExams: List<ScheduleEvent> = emptyList(),
+        today: LocalDate? = null,
+        currentWeek: Int? = null,
+        semesterStartDate: LocalDate? = null,
         idGenerator: () -> String = { Uuid.random().toString() }
     ): List<CourseChangePreviewItem> {
         return simulate(
             coursesWithWeeks = coursesWithWeeks,
             changes = changes,
             courseTableId = courseTableId,
+            existingExams = existingExams,
+            today = today,
+            currentWeek = currentWeek,
+            semesterStartDate = semesterStartDate,
             idGenerator = idGenerator
         ).previews
     }
 
     /**
-     * 根据选中的课程变更列表与当前课表数据，规划数据库原子操作计划（纯函数，无 IO 副作用）。
+     * 根据选中的课程/考试变更列表与当前本地数据，规划数据库原子操作计划（纯函数，无 IO 副作用）。
      */
     fun planCourseChanges(
         coursesWithWeeks: List<CourseWithWeeks>,
         changes: List<AiParsedCourseChange>,
         courseTableId: String = "",
+        existingExams: List<ScheduleEvent> = emptyList(),
+        today: LocalDate? = null,
+        currentWeek: Int? = null,
+        semesterStartDate: LocalDate? = null,
         idGenerator: () -> String = { Uuid.random().toString() }
     ): CourseChangePlan {
         return simulate(
             coursesWithWeeks = coursesWithWeeks,
             changes = changes,
             courseTableId = courseTableId,
+            existingExams = existingExams,
+            today = today,
+            currentWeek = currentWeek,
+            semesterStartDate = semesterStartDate,
             idGenerator = idGenerator
         ).plan
     }
@@ -67,12 +111,20 @@ object CourseChangePlanner {
         coursesWithWeeks: List<CourseWithWeeks>,
         changes: List<AiParsedCourseChange>,
         courseTableId: String,
+        existingExams: List<ScheduleEvent>,
+        today: LocalDate?,
+        currentWeek: Int?,
+        semesterStartDate: LocalDate?,
         idGenerator: () -> String
     ): SimulationResult {
         val working = coursesWithWeeks.map { item ->
             item.copy(weeks = item.weeks.distinctBy { it.weekNumber }.sortedBy { it.weekNumber })
         }.toMutableList()
+        val workingExams = existingExams
+            .filter { it.type == SmartScheduleParser.TYPE_EXAM }
+            .toMutableList()
         val operations = mutableListOf<CourseChangeDbOperation>()
+        val examOperations = mutableListOf<ExamChangeDbOperation>()
         val previews = mutableListOf<CourseChangePreviewItem>()
         val skipped = mutableListOf<CourseChangePreviewItem>()
         var appliedCount = 0
@@ -109,6 +161,29 @@ object CourseChangePlanner {
                     operations = operations,
                     idGenerator = idGenerator
                 )
+                CourseChangeAction.ADD_COURSE -> planAddCourse(
+                    working = working,
+                    change = change,
+                    previewId = previewId,
+                    courseTableId = courseTableId,
+                    operations = operations,
+                    idGenerator = idGenerator
+                )
+                CourseChangeAction.DELETE_COURSE -> planDeleteCourse(
+                    working = working,
+                    change = change,
+                    previewId = previewId,
+                    operations = operations
+                )
+                CourseChangeAction.EXAM_CHANGE -> planExamChange(
+                    workingExams = workingExams,
+                    change = change,
+                    previewId = previewId,
+                    today = today,
+                    currentWeek = currentWeek,
+                    semesterStartDate = semesterStartDate,
+                    examOperations = examOperations
+                )
             }
             previews.add(outcome)
             if (outcome.canApply) {
@@ -123,7 +198,8 @@ object CourseChangePlanner {
             plan = CourseChangePlan(
                 operations = operations,
                 appliedCount = appliedCount,
-                skippedItems = skipped
+                skippedItems = skipped,
+                examOperations = examOperations
             )
         )
     }
@@ -461,6 +537,405 @@ object CourseChangePlanner {
         )
     }
 
+    private fun planAddCourse(
+        working: MutableList<CourseWithWeeks>,
+        change: AiParsedCourseChange,
+        previewId: String,
+        courseTableId: String,
+        operations: MutableList<CourseChangeDbOperation>,
+        idGenerator: () -> String
+    ): CourseChangePreviewItem {
+        val cleanName = cleanCourseName(change.courseName)
+        val targetDay = (change.toDay ?: change.fromDay)?.takeIf { it in 1..7 }
+        val rawStart = change.toStartSection ?: change.fromStartSection
+        val rawEnd = change.toEndSection ?: change.fromEndSection ?: rawStart
+        val (targetStart, targetEnd) = normalizeSectionPair(rawStart, rawEnd)
+        val customStart = normalizeTimeString(change.customStartTime)
+        val customEnd = normalizeTimeString(change.customEndTime)
+        val hasValidCustomTime = customStart != null && customEnd != null &&
+            timeToMinutes(customStart) < timeToMinutes(customEnd)
+        val usesStandardSections = targetStart != null && targetEnd != null
+
+        val resolvedWeeks = resolveCourseWeeks(change.weeks, change.weeksText)
+        val candidateTimeSummary = buildAddCourseSummary(
+            weeks = resolvedWeeks,
+            day = targetDay,
+            startSection = targetStart,
+            endSection = targetEnd,
+            customStartTime = if (usesStandardSections) null else customStart,
+            customEndTime = if (usesStandardSections) null else customEnd,
+            location = change.location,
+            teacher = change.teacher
+        )
+
+        if (cleanName.isBlank()) {
+            return unmatchedPreview(
+                id = previewId,
+                change = change,
+                originalSummary = null,
+                targetSummary = candidateTimeSummary,
+                reason = "未识别到课程名称，不可应用"
+            )
+        }
+        if (resolvedWeeks.isEmpty()) {
+            return unmatchedPreview(
+                id = previewId,
+                change = change,
+                originalSummary = null,
+                targetSummary = candidateTimeSummary,
+                reason = "未解析到上课周次（如 1-16周、1-16单周），不可应用"
+            )
+        }
+        if (targetDay == null) {
+            return unmatchedPreview(
+                id = previewId,
+                change = change,
+                originalSummary = null,
+                targetSummary = candidateTimeSummary,
+                reason = "未解析到上课星期，不可应用"
+            )
+        }
+        if (!usesStandardSections && !hasValidCustomTime) {
+            return unmatchedPreview(
+                id = previewId,
+                change = change,
+                originalSummary = null,
+                targetSummary = candidateTimeSummary,
+                reason = "未解析到上课节次或起止时间，不可应用"
+            )
+        }
+
+        val nameMatches = working.filter { normalizeCourseKey(it.course.name) == normalizeCourseKey(cleanName) }
+        val template = nameMatches.firstOrNull()?.course
+        val resolvedTableId = courseTableId.ifBlank { template?.courseTableId.orEmpty() }
+        val resolvedTeacher = change.teacher?.trim()?.takeIf { it.isNotEmpty() } ?: template?.teacher.orEmpty()
+        val resolvedPosition = change.location?.trim()?.takeIf { it.isNotEmpty() }.orEmpty()
+        val colorMap = CourseColorAllocator.buildCourseColorMap(working.map { it.course }, COLOR_POOL_SIZE)
+        val resolvedColorInt = CourseColorAllocator.allocateColor(
+            existingNameToColor = colorMap,
+            courseName = template?.name ?: cleanName,
+            poolSize = COLOR_POOL_SIZE
+        )
+
+        val newId = idGenerator()
+        val newCourse = Course(
+            id = newId,
+            courseTableId = resolvedTableId,
+            name = template?.name ?: cleanName,
+            teacher = resolvedTeacher,
+            position = resolvedPosition,
+            day = targetDay,
+            startSection = if (usesStandardSections) targetStart else null,
+            endSection = if (usesStandardSections) targetEnd else null,
+            isCustomTime = !usesStandardSections,
+            customStartTime = if (usesStandardSections) null else customStart,
+            customEndTime = if (usesStandardSections) null else customEnd,
+            colorInt = resolvedColorInt,
+            remark = change.reason?.trim()?.takeIf { it.isNotEmpty() },
+            credit = template?.credit
+        )
+
+        val warningMessage = detectAddCourseWarning(
+            working = working,
+            newCourse = newCourse,
+            newWeeks = resolvedWeeks,
+            sameNameExists = nameMatches.isNotEmpty()
+        )
+
+        operations.add(CourseChangeDbOperation.InsertCourse(newCourse, resolvedWeeks))
+        working.add(
+            CourseWithWeeks(
+                course = newCourse,
+                weeks = resolvedWeeks.map { CourseWeek(courseId = newId, weekNumber = it) }
+            )
+        )
+
+        return CourseChangePreviewItem(
+            id = previewId,
+            change = change.copy(weeks = resolvedWeeks),
+            canApply = true,
+            matchedCourseId = template?.id,
+            originalSummary = null,
+            targetSummary = buildAddCourseSummary(
+                weeks = resolvedWeeks,
+                day = targetDay,
+                startSection = newCourse.startSection,
+                endSection = newCourse.endSection,
+                customStartTime = newCourse.customStartTime,
+                customEndTime = newCourse.customEndTime,
+                location = newCourse.position,
+                teacher = newCourse.teacher
+            ),
+            warningMessage = warningMessage
+        )
+    }
+
+    private fun planDeleteCourse(
+        working: MutableList<CourseWithWeeks>,
+        change: AiParsedCourseChange,
+        previewId: String,
+        operations: MutableList<CourseChangeDbOperation>
+    ): CourseChangePreviewItem {
+        val cleanName = cleanCourseName(change.courseName)
+        if (cleanName.isBlank()) {
+            return unmatchedPreview(
+                id = previewId,
+                change = change,
+                originalSummary = null,
+                targetSummary = "删除整门课程",
+                reason = "未指定要删除的课程名称"
+            )
+        }
+
+        val trimExact = working.filter { it.course.name.trim() == cleanName }
+        val normalizedKey = normalizeCourseKey(cleanName)
+        val matched = when {
+            trimExact.isNotEmpty() -> trimExact
+            else -> {
+                val keyExact = working.filter { normalizeCourseKey(it.course.name) == normalizedKey }
+                if (keyExact.isNotEmpty()) {
+                    keyExact
+                } else {
+                    val fuzzy = working.filter { item ->
+                        val candidate = normalizeCourseKey(item.course.name)
+                        candidate.isNotEmpty() && (candidate.contains(normalizedKey) || normalizedKey.contains(candidate))
+                    }
+                    val distinctNames = fuzzy.map { normalizeCourseKey(it.course.name) }.distinct()
+                    if (distinctNames.size > 1) {
+                        val candidateLabels = fuzzy.map { it.course.name.trim() }.distinct().take(3).joinToString("、")
+                        return unmatchedPreview(
+                            id = previewId,
+                            change = change,
+                            originalSummary = null,
+                            targetSummary = "删除整门课程",
+                            reason = "匹配到多门相近课程（$candidateLabels），请指定完整课程名称"
+                        )
+                    }
+                    fuzzy
+                }
+            }
+        }
+
+        if (matched.isEmpty()) {
+            return unmatchedPreview(
+                id = previewId,
+                change = change,
+                originalSummary = null,
+                targetSummary = "删除整门课程",
+                reason = "未在当前课表中找到课程「$cleanName」"
+            )
+        }
+
+        val matchedIds = matched.map { it.course.id }.toSet()
+        val distinctWeeks = matched.flatMap { item -> item.weeks.map { it.weekNumber } }.distinct().sorted()
+        val totalWeekRecords = matched.sumOf { it.weeks.size }
+        val weeksDesc = if (distinctWeeks.isNotEmpty()) formatWeeksBadge(distinctWeeks) else "无周次"
+        val originalSummary = "共 ${matched.size} 个时段（${weeksDesc}，累计 ${totalWeekRecords} 条周次记录）"
+
+        matched.forEach { item ->
+            operations.add(CourseChangeDbOperation.DeleteCourse(item.course.id))
+        }
+        working.removeAll { it.course.id in matchedIds }
+
+        return CourseChangePreviewItem(
+            id = previewId,
+            change = change.copy(courseName = matched.first().course.name),
+            canApply = true,
+            matchedCourseId = matched.first().course.id,
+            originalSummary = originalSummary,
+            targetSummary = "删除整门课程（所有周次）"
+        )
+    }
+
+    private fun planExamChange(
+        workingExams: MutableList<ScheduleEvent>,
+        change: AiParsedCourseChange,
+        previewId: String,
+        today: LocalDate?,
+        currentWeek: Int?,
+        semesterStartDate: LocalDate?,
+        examOperations: MutableList<ExamChangeDbOperation>
+    ): CourseChangePreviewItem {
+        val cleanName = cleanCourseName(change.courseName)
+        if (cleanName.isBlank()) {
+            return unmatchedPreview(
+                id = previewId,
+                change = change,
+                originalSummary = null,
+                targetSummary = if (change.examCancel) "已取消" else null,
+                reason = "未识别到考试课程名称"
+            )
+        }
+        if (workingExams.isEmpty()) {
+            return unmatchedPreview(
+                id = previewId,
+                change = change,
+                originalSummary = null,
+                targetSummary = if (change.examCancel) "已取消" else null,
+                reason = "当前课表暂无已导入的考试记录"
+            )
+        }
+
+        val nameMatched = matchExamsByName(workingExams, cleanName)
+        if (nameMatched.isEmpty()) {
+            return unmatchedPreview(
+                id = previewId,
+                change = change,
+                originalSummary = null,
+                targetSummary = if (change.examCancel) "已取消" else null,
+                reason = "未在本地已导入考试中找到「$cleanName」"
+            )
+        }
+
+        var candidates = nameMatched
+        val resolvedFromDate = normalizeDateString(change.fromDate)
+            ?: resolveDateFromWeekDay(change.fromWeek, change.fromDay, today, currentWeek, semesterStartDate)
+        if (resolvedFromDate != null) {
+            val byDate = candidates.filter { it.date.trim() == resolvedFromDate }
+            if (byDate.isEmpty()) {
+                return unmatchedPreview(
+                    id = previewId,
+                    change = change,
+                    originalSummary = "$cleanName · $resolvedFromDate",
+                    targetSummary = if (change.examCancel) "已取消" else null,
+                    reason = "未找到 $resolvedFromDate 的「$cleanName」已导入考试"
+                )
+            }
+            candidates = byDate
+        }
+
+        val normFromStart = normalizeTimeString(change.fromStartTime)
+        if (normFromStart != null) {
+            val exactTime = candidates.filter { normalizeTimeString(it.startTime) == normFromStart }
+            val nearTime = if (exactTime.isNotEmpty()) {
+                exactTime
+            } else {
+                val targetMin = timeToMinutes(normFromStart)
+                candidates.filter { exam ->
+                    val examMin = normalizeTimeString(exam.startTime)?.let(::timeToMinutes)
+                    examMin != null && abs(examMin - targetMin) <= 30
+                }
+            }
+            if (nearTime.isEmpty()) {
+                return unmatchedPreview(
+                    id = previewId,
+                    change = change,
+                    originalSummary = "$cleanName · $normFromStart",
+                    targetSummary = if (change.examCancel) "已取消" else null,
+                    reason = "未找到 $normFromStart 开始的「$cleanName」已导入考试"
+                )
+            }
+            candidates = nearTime
+        }
+
+        val normFromLoc = change.fromLocation?.let(::normalizeCourseKey)?.takeIf { it.isNotEmpty() }
+        if (normFromLoc != null) {
+            val byLoc = candidates.filter { exam ->
+                val locKey = exam.location?.let(::normalizeCourseKey).orEmpty()
+                locKey.isNotEmpty() && (locKey.contains(normFromLoc) || normFromLoc.contains(locKey))
+            }
+            if (byLoc.isEmpty()) {
+                return unmatchedPreview(
+                    id = previewId,
+                    change = change,
+                    originalSummary = "$cleanName · ${change.fromLocation}",
+                    targetSummary = if (change.examCancel) "已取消" else null,
+                    reason = "未找到地点在 ${change.fromLocation} 的「$cleanName」考试"
+                )
+            }
+            candidates = byLoc
+        }
+
+        if (candidates.size > 1) {
+            val brief = candidates.take(3).joinToString("；") { formatExamSlotSummary(it) }
+            return unmatchedPreview(
+                id = previewId,
+                change = change,
+                originalSummary = brief,
+                targetSummary = if (change.examCancel) "已取消" else null,
+                reason = "匹配到 ${candidates.size} 场「$cleanName」考试（$brief），请补充原日期、时间或地点以区分"
+            )
+        }
+
+        val matchedExam = candidates.single()
+        val originalSummary = "${matchedExam.title} · ${formatExamSlotSummary(matchedExam)}"
+
+        if (change.examCancel) {
+            examOperations.add(ExamChangeDbOperation.DeleteExam(matchedExam))
+            workingExams.removeAll { it.id == matchedExam.id }
+            return CourseChangePreviewItem(
+                id = previewId,
+                change = change,
+                canApply = true,
+                matchedCourseId = matchedExam.id,
+                originalSummary = originalSummary,
+                targetSummary = "已取消（从本地考试日程删除）"
+            )
+        }
+
+        val newTitle = change.newTitle?.trim()?.takeIf { it.isNotEmpty() } ?: matchedExam.title
+        val newDate = normalizeDateString(change.toDate)
+            ?: resolveDateFromWeekDay(change.toWeek, change.toDay, today, currentWeek, semesterStartDate)
+            ?: matchedExam.date
+        val requestedStart = normalizeTimeString(change.toStartTime)
+        val requestedEnd = normalizeTimeString(change.toEndTime)
+        val newStartTime = requestedStart ?: matchedExam.startTime
+        val newEndTime = when {
+            requestedEnd != null -> requestedEnd
+            requestedStart != null && requestedStart != normalizeTimeString(matchedExam.startTime) -> null
+            else -> matchedExam.endTime
+        }
+        val newLocation = change.location?.trim()?.takeIf { it.isNotEmpty() } ?: matchedExam.location
+
+        if (newStartTime != null && newEndTime != null && timeToMinutes(newEndTime) <= timeToMinutes(newStartTime)) {
+            return unmatchedPreview(
+                id = previewId,
+                change = change,
+                originalSummary = originalSummary,
+                targetSummary = null,
+                reason = "考试结束时间必须晚于开始时间（$newStartTime - $newEndTime）"
+            )
+        }
+
+        val updatedExam = matchedExam.copy(
+            title = newTitle,
+            date = newDate,
+            startTime = newStartTime,
+            endTime = newEndTime,
+            location = newLocation
+        )
+        if (updatedExam == matchedExam) {
+            return unmatchedPreview(
+                id = previewId,
+                change = change,
+                originalSummary = originalSummary,
+                targetSummary = null,
+                reason = "未识别到需要变更的考试日期、时间、地点或标题"
+            )
+        }
+
+        examOperations.add(ExamChangeDbOperation.UpdateExam(updatedExam))
+        val idx = workingExams.indexOfFirst { it.id == matchedExam.id }
+        if (idx >= 0) {
+            workingExams[idx] = updatedExam
+        }
+
+        val targetSummary = if (updatedExam.title != matchedExam.title) {
+            "${updatedExam.title} · ${formatExamSlotSummary(updatedExam)}"
+        } else {
+            formatExamSlotSummary(updatedExam)
+        }
+
+        return CourseChangePreviewItem(
+            id = previewId,
+            change = change,
+            canApply = true,
+            matchedCourseId = matchedExam.id,
+            originalSummary = originalSummary,
+            targetSummary = targetSummary
+        )
+    }
+
     private fun matchExistingCourse(
         working: List<CourseWithWeeks>,
         courseName: String,
@@ -552,7 +1027,9 @@ object CourseChangePlanner {
             toEndSection = toE,
             location = change.location?.let(::normalizeDashes)?.trim()?.takeIf { it.isNotEmpty() },
             teacher = change.teacher?.trim()?.takeIf { it.isNotEmpty() },
-            reason = change.reason?.trim()?.takeIf { it.isNotEmpty() }
+            reason = change.reason?.trim()?.takeIf { it.isNotEmpty() },
+            fromLocation = change.fromLocation?.let(::normalizeDashes)?.trim()?.takeIf { it.isNotEmpty() },
+            newTitle = change.newTitle?.let(::cleanCourseName)?.takeIf { it.isNotEmpty() }
         )
     }
 
@@ -686,6 +1163,270 @@ object CourseChangePlanner {
         val hash = courseName.hashCode()
         val positive = if (hash == Int.MIN_VALUE) 0 else abs(hash)
         return positive % COLOR_POOL_SIZE
+    }
+
+    /**
+     * 解析周次文本为有序周次列表（支持 `1-16`、`1-16周`、`1-16单`、`1-16单周`、`1-16双周`、`1,3,5`、`1-8单,9-16双` 等写法）。
+     * 未包含明确周次数字时返回空列表（绝不瞎猜）。
+     */
+    fun parseWeeksText(raw: String): List<Int> {
+        val normalized = normalizeDashes(raw)
+            .replace('~', '-')
+            .replace('～', '-')
+            .replace('至', '-')
+            .replace('到', '-')
+            .replace('（', '(')
+            .replace('）', ')')
+            .trim()
+        if (normalized.isEmpty()) return emptyList()
+
+        val result = mutableSetOf<Int>()
+        val segments = normalized.split(Regex("""[,，、;；]+"""))
+        for (rawSeg in segments) {
+            val seg = rawSeg.trim()
+            if (seg.isEmpty()) continue
+            if ((seg.contains('节') || seg.contains(':')) && !seg.contains('周')) continue
+
+            val isOddOnly = seg.contains('单')
+            val isEvenOnly = seg.contains('双')
+            if (isOddOnly && isEvenOnly) continue
+
+            val consumedRanges = mutableListOf<IntRange>()
+            for (match in WEEK_RANGE_REGEX.findAll(seg)) {
+                consumedRanges.add(match.range)
+                val start = match.groupValues[1].toIntOrNull() ?: continue
+                val end = match.groupValues[2].toIntOrNull() ?: continue
+                val low = minOf(start, end).coerceAtLeast(1)
+                val high = maxOf(start, end).coerceAtMost(MAX_WEEK_NUMBER)
+                if (low > high) continue
+                for (w in low..high) {
+                    if (isOddOnly && w % 2 == 0) continue
+                    if (isEvenOnly && w % 2 == 1) continue
+                    result.add(w)
+                }
+            }
+
+            val withoutRanges = buildString {
+                var idx = 0
+                for (r in consumedRanges) {
+                    if (idx < r.first) append(seg, idx, r.first)
+                    append(' ')
+                    idx = r.last + 1
+                }
+                if (idx < seg.length) append(seg, idx, seg.length)
+            }
+            for (match in STANDALONE_INT_REGEX.findAll(withoutRanges)) {
+                val w = match.groupValues[1].toIntOrNull() ?: continue
+                if (w !in 1..MAX_WEEK_NUMBER) continue
+                if (isOddOnly && w % 2 == 0) continue
+                if (isEvenOnly && w % 2 == 1) continue
+                result.add(w)
+            }
+        }
+        return result.sorted()
+    }
+
+    internal fun formatWeeksBadge(weeks: List<Int>): String {
+        val sorted = weeks.filter { it in 1..MAX_WEEK_NUMBER }.distinct().sorted()
+        if (sorted.isEmpty()) return ""
+        if (sorted.size == 1) return "第${sorted.first()}周"
+        val isContiguous = sorted.zipWithNext().all { (a, b) -> b == a + 1 }
+        if (isContiguous) return "第${sorted.first()}-${sorted.last()}周"
+        val isStepTwo = sorted.zipWithNext().all { (a, b) -> b == a + 2 }
+        if (isStepTwo) {
+            if (sorted.all { it % 2 == 1 }) return "第${sorted.first()}-${sorted.last()}单周"
+            if (sorted.all { it % 2 == 0 }) return "第${sorted.first()}-${sorted.last()}双周"
+        }
+        return AiScheduleEventConverter.formatWeeksSummary(sorted)
+    }
+
+    private fun resolveCourseWeeks(weeks: List<Int>?, weeksText: String?): List<Int> {
+        val direct = weeks
+            ?.filter { it in 1..MAX_WEEK_NUMBER }
+            ?.distinct()
+            ?.sorted()
+            .orEmpty()
+        if (direct.isNotEmpty()) return direct
+        val parsed = weeksText?.let(::parseWeeksText).orEmpty()
+        return parsed
+    }
+
+    private fun buildAddCourseSummary(
+        weeks: List<Int>,
+        day: Int?,
+        startSection: Int?,
+        endSection: Int?,
+        customStartTime: String?,
+        customEndTime: String?,
+        location: String?,
+        teacher: String?
+    ): String? {
+        val parts = buildList {
+            if (weeks.isNotEmpty()) add(formatWeeksBadge(weeks))
+            if (day != null && day in 1..7) add("周${weekdayCn(day)}")
+            if (startSection != null) {
+                val end = endSection ?: startSection
+                val secText = if (startSection == end) "第${startSection}节" else "第${startSection}-${end}节"
+                val timeSuffix = sectionTimeText(startSection, end)
+                add(if (timeSuffix != null) "$secText($timeSuffix)" else secText)
+            } else if (customStartTime != null && customEndTime != null) {
+                add("$customStartTime-$customEndTime")
+            }
+            location?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+            teacher?.trim()?.takeIf { it.isNotEmpty() }?.let { add(it) }
+        }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" ")
+    }
+
+    private fun detectAddCourseWarning(
+        working: List<CourseWithWeeks>,
+        newCourse: Course,
+        newWeeks: List<Int>,
+        sameNameExists: Boolean
+    ): String? {
+        val newWeekSet = newWeeks.toSet()
+        val newRange = courseMinuteRange(newCourse)
+        val conflicts = working.filter { existing ->
+            val c = existing.course
+            if (c.day != newCourse.day) return@filter false
+            if (existing.weeks.none { it.weekNumber in newWeekSet }) return@filter false
+            if (!c.isCustomTime && !newCourse.isCustomTime &&
+                c.startSection != null && c.endSection != null &&
+                newCourse.startSection != null && newCourse.endSection != null
+            ) {
+                maxOf(c.startSection, newCourse.startSection) <= minOf(c.endSection, newCourse.endSection)
+            } else {
+                val existingRange = courseMinuteRange(c)
+                newRange != null && existingRange != null &&
+                    maxOf(newRange.first, existingRange.first) < minOf(newRange.second, existingRange.second)
+            }
+        }
+
+        val sameNameKey = normalizeCourseKey(newCourse.name)
+        val sameNameConflict = conflicts.firstOrNull { normalizeCourseKey(it.course.name) == sameNameKey }
+        if (sameNameConflict != null) {
+            return "警告：课表已存在同名课程「${sameNameConflict.course.name}」且时段冲突（${formatConflictBrief(sameNameConflict)}），仍可勾选新增"
+        }
+        val otherConflict = conflicts.firstOrNull()
+        if (otherConflict != null) {
+            return "注意：与课表已有课程「${otherConflict.course.name}」时段冲突（${formatConflictBrief(otherConflict)}），仍可勾选新增"
+        }
+        if (sameNameExists) {
+            return "提示：课表中已有同名课程「${newCourse.name}」，将复用配色并新增此时段"
+        }
+        return null
+    }
+
+    private fun formatConflictBrief(item: CourseWithWeeks): String {
+        val c = item.course
+        val weeks = item.weeks.map { it.weekNumber }.distinct().sorted()
+        val weekStr = if (weeks.isNotEmpty()) "${formatWeeksBadge(weeks)} " else ""
+        val slotStr = if (!c.isCustomTime && c.startSection != null && c.endSection != null) {
+            if (c.startSection == c.endSection) "第${c.startSection}节" else "第${c.startSection}-${c.endSection}节"
+        } else {
+            listOfNotNull(c.customStartTime, c.customEndTime).joinToString("-")
+        }
+        return "${weekStr}周${weekdayCn(c.day)} $slotStr".trim()
+    }
+
+    private fun courseMinuteRange(course: Course): Pair<Int, Int>? {
+        return if (!course.isCustomTime && course.startSection != null && course.endSection != null) {
+            val low = minOf(course.startSection, course.endSection)
+            val high = maxOf(course.startSection, course.endSection)
+            val s = SmartScheduleParser.SECTION_TIME_RANGES.getOrNull(low - 1)?.first ?: return null
+            val e = SmartScheduleParser.SECTION_TIME_RANGES.getOrNull(high - 1)?.second ?: return null
+            s to e
+        } else {
+            val s = normalizeTimeString(course.customStartTime)?.let(::timeToMinutes) ?: return null
+            val e = normalizeTimeString(course.customEndTime)?.let(::timeToMinutes) ?: return null
+            if (s < e) s to e else null
+        }
+    }
+
+    private fun matchExamsByName(
+        exams: List<ScheduleEvent>,
+        queryName: String
+    ): List<ScheduleEvent> {
+        val targetKey = normalizeExamSearchKey(queryName)
+        if (targetKey.isEmpty()) return emptyList()
+
+        val exact = exams.filter { normalizeExamSearchKey(it.title) == targetKey }
+        if (exact.isNotEmpty()) return exact
+
+        val aliasExpanded = COMMON_COURSE_ABBR[targetKey]?.let { normalizeExamSearchKey(it) }
+        if (aliasExpanded != null) {
+            val aliasExact = exams.filter { normalizeExamSearchKey(it.title) == aliasExpanded }
+            if (aliasExact.isNotEmpty()) return aliasExact
+            val aliasSub = exams.filter {
+                val key = normalizeExamSearchKey(it.title)
+                key.isNotEmpty() && (key.contains(aliasExpanded) || aliasExpanded.contains(key))
+            }
+            if (aliasSub.isNotEmpty()) return aliasSub
+        }
+
+        return exams.filter { exam ->
+            val key = normalizeExamSearchKey(exam.title)
+            key.isNotEmpty() && (key.contains(targetKey) || targetKey.contains(key))
+        }
+    }
+
+    internal fun normalizeExamSearchKey(raw: String): String {
+        val cleaned = cleanCourseName(raw)
+        val base = ExamMatcher.normalizeCourseName(cleaned)
+        if (base.isEmpty()) return ""
+        val stripped = base.replace(EXAM_SUFFIX_REGEX, "")
+        return if (stripped.isNotEmpty()) {
+            ExamMatcher.normalizeCourseName(stripped)
+        } else {
+            base
+        }
+    }
+
+    private fun formatExamSlotSummary(exam: ScheduleEvent): String {
+        val timeText = when {
+            !exam.startTime.isNullOrBlank() && !exam.endTime.isNullOrBlank() -> "${exam.startTime}-${exam.endTime}"
+            !exam.startTime.isNullOrBlank() -> exam.startTime
+            else -> "时间待定"
+        }
+        val locText = exam.location?.trim()?.takeIf { it.isNotEmpty() }
+        return listOfNotNull(exam.date, timeText, locText).joinToString(" ")
+    }
+
+    private fun normalizeDateString(raw: String?): String? {
+        val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (!ISO_DATE_REGEX.matches(text)) return null
+        return runCatching { LocalDate.parse(text).toString() }.getOrNull()
+    }
+
+    private fun resolveDateFromWeekDay(
+        week: Int?,
+        day: Int?,
+        today: LocalDate?,
+        currentWeek: Int?,
+        semesterStartDate: LocalDate?
+    ): String? {
+        if (day == null || day !in 1..7 || today == null) return null
+        val targetWeek = week ?: currentWeek ?: return null
+        return AiScheduleEventConverter.resolveWeekDate(
+            targetWeek = targetWeek,
+            targetWeekday = day,
+            today = today,
+            semesterStartDate = semesterStartDate,
+            currentWeek = currentWeek
+        )?.toString()
+    }
+
+    private fun normalizeTimeString(raw: String?): String? {
+        val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val match = TIME_HH_MM_REGEX.matchEntire(text) ?: return null
+        val h = match.groupValues[1].toIntOrNull()?.takeIf { it in 0..23 } ?: return null
+        val m = match.groupValues[2].toIntOrNull()?.takeIf { it in 0..59 } ?: return null
+        return "${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}"
+    }
+
+    private fun timeToMinutes(hhmm: String): Int {
+        val parts = hhmm.split(':')
+        return parts[0].toInt() * 60 + parts[1].toInt()
     }
 
     private fun weekdayCn(day: Int): String = when (day) {

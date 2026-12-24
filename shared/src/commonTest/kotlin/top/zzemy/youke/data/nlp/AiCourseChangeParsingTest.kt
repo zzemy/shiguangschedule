@@ -3,6 +3,7 @@ package top.zzemy.youke.data.nlp
 import top.zzemy.youke.data.db.main.Course
 import top.zzemy.youke.data.db.main.CourseWeek
 import top.zzemy.youke.data.db.main.CourseWithWeeks
+import top.zzemy.youke.data.db.main.ScheduleEvent
 import kotlinx.datetime.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -200,9 +201,110 @@ class AiCourseChangeParsingTest {
         )
         assertTrue(prompt.contains("\"courseChanges\""))
         assertTrue(prompt.contains("RESCHEDULE|CANCEL|ADD|CHANGE_LOCATION"))
+        assertTrue(prompt.contains("ADD_COURSE"))
+        assertTrue(prompt.contains("DELETE_COURSE"))
+        assertTrue(prompt.contains("EXAM_CHANGE"))
         assertTrue(prompt.contains("计算机图形学"))
         assertTrue(prompt.contains("张老师"))
         assertTrue(prompt.contains("第3-4节"))
         assertTrue(prompt.contains("教4-415"))
+    }
+
+    @Test
+    fun extractsAndParsesAddCourseDeleteCourseAndExamChange() {
+        val addCourse = AiCourseChangeExtractor.extract(
+            "每周三3-4节加一门人工智能导论，1-16周，教2-101，龙显忠"
+        ).single()
+        assertEquals(CourseChangeAction.ADD_COURSE, addCourse.action)
+        assertEquals("人工智能导论", addCourse.courseName)
+        assertEquals(3, addCourse.toDay)
+        assertEquals(3, addCourse.toStartSection)
+        assertEquals(4, addCourse.toEndSection)
+        assertEquals((1..16).toList(), addCourse.weeks)
+        assertEquals("教2-101", addCourse.location)
+        assertEquals("龙显忠", addCourse.teacher)
+
+        val deleteCourse = AiCourseChangeExtractor.extract(
+            "把计算机图形学从课表里删掉",
+            localCourses()
+        ).single()
+        assertEquals(CourseChangeAction.DELETE_COURSE, deleteCourse.action)
+        assertEquals("计算机图形学", deleteCourse.courseName)
+
+        val today = LocalDate(2026, 12, 24) // 周四
+        val existingExams = listOf(
+            ScheduleEvent(
+                id = "ex-1",
+                courseTableId = "table-1",
+                title = "计算机图形学",
+                type = "EXAM",
+                date = "2026-12-25",
+                startTime = "14:00",
+                endTime = "16:00",
+                location = "教1-101"
+            ),
+            ScheduleEvent(
+                id = "ex-2",
+                courseTableId = "table-1",
+                title = "线性代数",
+                type = "EXAM",
+                date = "2026-12-25",
+                startTime = "09:00",
+                endTime = "11:00",
+                location = "教2-101"
+            )
+        )
+        val examModify = AiCourseChangeExtractor.extract(
+            "计算机图形学考试改到周六上午9点，教2-101",
+            coursesWithWeeks = localCourses(),
+            existingExams = existingExams,
+            today = today
+        ).single()
+        assertEquals(CourseChangeAction.EXAM_CHANGE, examModify.action)
+        assertFalse(examModify.examCancel)
+        assertEquals("计算机图形学", examModify.courseName)
+        assertEquals("2026-12-26", examModify.toDate)
+        assertEquals("09:00", examModify.toStartTime)
+        assertEquals("教2-101", examModify.location)
+
+        val examCancel = AiCourseChangeExtractor.extract(
+            "这周五的线代考试取消了",
+            coursesWithWeeks = localCourses(),
+            existingExams = existingExams,
+            today = today
+        ).single()
+        assertEquals(CourseChangeAction.EXAM_CHANGE, examCancel.action)
+        assertTrue(examCancel.examCancel)
+        assertEquals("线代", examCancel.courseName)
+        assertEquals("2026-12-25", examCancel.fromDate)
+        val examCancelPreview = CourseChangePlanner.previewChanges(
+            coursesWithWeeks = localCourses(),
+            changes = listOf(examCancel),
+            existingExams = existingExams,
+            today = today
+        ).single()
+        assertTrue(examCancelPreview.canApply)
+        assertEquals("ex-2", examCancelPreview.matchedCourseId)
+
+        val jsonRaw = """
+            {
+              "events": [],
+              "courseChanges": [
+                {
+                  "action": "ADD_COURSE",
+                  "courseName": "人工智能导论",
+                  "toDay": 3,
+                  "toStartSection": 3,
+                  "toEndSection": 4,
+                  "weeks": "1-16单周",
+                  "location": "教2-101",
+                  "teacher": "龙显忠"
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsedAddCourse = AiScheduleResponseParser.parseScheduleOrThrow(jsonRaw).courseChanges.single()
+        assertEquals(CourseChangeAction.ADD_COURSE, parsedAddCourse.action)
+        assertEquals(listOf(1, 3, 5, 7, 9, 11, 13, 15), parsedAddCourse.weeks)
     }
 }

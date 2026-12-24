@@ -38,7 +38,8 @@ class AiScheduleRecognizer(
         semesterStartDate: LocalDate? = null,
         currentWeek: Int? = null,
         today: LocalDate = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date,
-        coursesWithWeeks: List<CourseWithWeeks> = emptyList()
+        coursesWithWeeks: List<CourseWithWeeks> = emptyList(),
+        upcomingExams: List<ScheduleEvent> = emptyList()
     ): AiParsedScheduleResult {
         val trimmedInput = inputText.trim()
         if (trimmedInput.isEmpty()) {
@@ -61,7 +62,8 @@ class AiScheduleRecognizer(
             today = today,
             currentWeek = currentWeek,
             semesterStartDate = semesterStartDate,
-            courses = coursesWithWeeks
+            courses = coursesWithWeeks,
+            upcomingExams = upcomingExams
         )
 
         val rawContent = openAiCompatibleClient.complete(
@@ -81,12 +83,13 @@ class AiScheduleRecognizer(
             today = today,
             semesterStartDate = semesterStartDate,
             currentWeek = currentWeek,
-            coursesWithWeeks = coursesWithWeeks
+            coursesWithWeeks = coursesWithWeeks,
+            existingExams = upcomingExams
         )
     }
 
     /**
-     * 在 AI 助手对话模式下发起一次多轮问答/通知解析，返回结构化的回复、日程与课程变更提案。
+     * 在 AI 助手对话模式下发起一次多轮问答/通知解析（支持附图），返回结构化的回复、日程与课程/考试变更提案。
      */
     suspend fun chatWithAssistant(
         userMessage: String,
@@ -98,11 +101,14 @@ class AiScheduleRecognizer(
         todayCourses: List<CourseWithWeeks> = emptyList(),
         upcomingExams: List<ScheduleEvent> = emptyList(),
         allCourses: List<CourseWithWeeks> = emptyList(),
-        timeSlots: List<TimeSlot> = emptyList()
+        timeSlots: List<TimeSlot> = emptyList(),
+        userImageUrls: List<String> = emptyList(),
+        allExams: List<ScheduleEvent> = emptyList()
     ): AiAssistantParsedResponse {
         val trimmedInput = userMessage.trim()
-        if (trimmedInput.isEmpty()) {
-            throw AiClientException.InvalidConfig("请输入问题或需要解析的通知内容")
+        val validImages = userImageUrls.map { it.trim() }.filter { it.isNotEmpty() }
+        if (trimmedInput.isEmpty() && validImages.isEmpty()) {
+            throw AiClientException.InvalidConfig("请输入问题、通知内容或添加需要识别的图片")
         }
 
         val config = requireReadyConfig()
@@ -117,10 +123,15 @@ class AiScheduleRecognizer(
             timeSlots = timeSlots
         )
 
+        val userChatMessage = AiVisionImageUtils.buildVisionUserMessage(
+            text = trimmedInput,
+            imageDataUrls = validImages
+        )
+
         val messages = buildList {
             add(AiChatMessage.system(systemPrompt))
             addAll(conversationHistory.filter { it.role != AiChatMessage.ROLE_SYSTEM })
-            add(AiChatMessage.user(trimmedInput))
+            add(userChatMessage)
         }
 
         val rawContent = openAiCompatibleClient.complete(
@@ -131,13 +142,15 @@ class AiScheduleRecognizer(
         )
 
         val parsed = AiAssistantResponseParser.parseOrThrow(rawContent)
+        val examsForMatching = if (allExams.isNotEmpty()) allExams else upcomingExams
         return AiSchedulePostProcessor.refineAssistant(
             parsed = parsed,
             inputText = trimmedInput,
             today = today,
             semesterStartDate = semesterStartDate,
             currentWeek = currentWeek,
-            coursesWithWeeks = allCourses
+            coursesWithWeeks = allCourses,
+            existingExams = examsForMatching
         )
     }
 
@@ -178,7 +191,11 @@ class AiScheduleRecognizer(
     /**
      * 将识别过程中抛出的异常转换为适合展示给用户的中文提示。
      */
-    fun toUserMessage(error: Throwable, forAssistant: Boolean = false): String {
+    fun toUserMessage(
+        error: Throwable,
+        forAssistant: Boolean = false,
+        hasImage: Boolean = false
+    ): String {
         if (error is CancellationException) throw error
         return when (error) {
             is AiClientException.WifiRequired ->
@@ -189,18 +206,30 @@ class AiScheduleRecognizer(
                 error.message ?: "API Key 无效或无权访问该模型"
             is AiClientException.RateLimitError ->
                 error.message ?: "AI 请求过于频繁或余额不足，请稍后再试"
-            is AiClientException.ModelOrEndpointError ->
-                error.message ?: "AI 接口地址或模型配置有误"
+            is AiClientException.ModelOrEndpointError -> {
+                val base = error.message ?: "AI 接口地址或模型配置有误"
+                if (hasImage) {
+                    "当前模型或接口可能不支持图片识别，请更换支持视觉（Vision）的模型后再试：$base"
+                } else {
+                    base
+                }
+            }
             is AiClientException.NetworkError ->
                 error.message ?: "网络连接失败或超时，请稍后重试"
             is AiClientException.ResponseFormatError ->
-                error.message ?: if (forAssistant) {
-                    "AI 返回格式异常，请重试或换一种表述"
+                if (hasImage) {
+                    "AI 未返回有效 JSON 格式（当前模型可能不支持图片识别），请重试或更换支持图片的模型"
                 } else {
-                    "AI 返回格式异常，请重试或使用本地识别"
+                    error.message ?: if (forAssistant) {
+                        "AI 返回格式异常，请重试或换一种表述"
+                    } else {
+                        "AI 返回格式异常，请重试或使用本地识别"
+                    }
                 }
             is AiScheduleParseException ->
-                if (forAssistant) {
+                if (hasImage) {
+                    "${error.message ?: "AI 返回格式异常"}（部分模型不支持图片识别），请重试或更换支持图片的模型"
+                } else if (forAssistant) {
                     "${error.message ?: "AI 返回格式异常"}，请重试或换一种表述"
                 } else {
                     "${error.message ?: "未解析出有效日程"}，可使用下方本地识别或手动填写"

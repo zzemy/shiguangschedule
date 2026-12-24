@@ -224,7 +224,10 @@ object AiScheduleResponseParser {
     internal fun normalizeCourseChange(obj: JsonObject): AiParsedCourseChange? {
         val rawAction = obj["action"].asTrimmedStringOrNull()?.uppercase() ?: return null
         val action = runCatching { CourseChangeAction.valueOf(rawAction) }.getOrNull() ?: return null
-        val rawName = obj["courseName"].asTrimmedStringOrNull() ?: return null
+        val rawName = obj["courseName"].asTrimmedStringOrNull()
+            ?: obj["examName"].asTrimmedStringOrNull()
+            ?: obj["title"].asTrimmedStringOrNull()
+            ?: return null
         val courseName = CourseChangePlanner.cleanCourseName(rawName)
         if (courseName.isEmpty()) return null
 
@@ -237,10 +240,31 @@ object AiScheduleResponseParser {
 
         val toWeek = obj["toWeek"].asBoundedIntOrNull(1, MAX_WEEK_NUMBER)
         val toDay = obj["toDay"].asBoundedIntOrNull(1, 7)
+            ?: obj["day"].asBoundedIntOrNull(1, 7)
         val (toStart, toEnd) = normalizeSectionPair(
-            obj["toStartSection"].asBoundedIntOrNull(1, MAX_SECTION_NUMBER),
+            obj["toStartSection"].asBoundedIntOrNull(1, MAX_SECTION_NUMBER)
+                ?: obj["startSection"].asBoundedIntOrNull(1, MAX_SECTION_NUMBER),
             obj["toEndSection"].asBoundedIntOrNull(1, MAX_SECTION_NUMBER)
+                ?: obj["endSection"].asBoundedIntOrNull(1, MAX_SECTION_NUMBER)
         )
+
+        val weeksText = obj["weeksText"].asTrimmedStringOrNull()
+            ?: obj["weekRange"].asTrimmedStringOrNull()
+            ?: (obj["weeks"] as? JsonPrimitive)?.takeIf { it.isString }?.asTrimmedStringOrNull()
+        val weeksArray = (obj["weeks"] as? JsonArray)?.asNormalizedWeeksOrNull(maxCount = MAX_WEEK_NUMBER)
+        val weeks = weeksArray ?: weeksText?.let { CourseChangePlanner.parseWeeksText(it) }?.takeIf { it.isNotEmpty() }
+
+        val customStartTime = obj["customStartTime"].asNormalizedTimeOrNull()
+        val customEndTime = obj["customEndTime"].asNormalizedTimeOrNull()
+        val examCancel = obj["examCancel"].asBooleanOrNull() ?: false
+        val fromDate = obj["fromDate"].asIsoLocalDateOrNull()?.toString()
+        val fromStartTime = obj["fromStartTime"].asNormalizedTimeOrNull()
+        val fromEndTime = obj["fromEndTime"].asNormalizedTimeOrNull()
+        val fromLocation = obj["fromLocation"].asTrimmedStringOrNull()?.let(::normalizeDashes)
+        val toDate = obj["toDate"].asIsoLocalDateOrNull()?.toString()
+        val toStartTime = obj["toStartTime"].asNormalizedTimeOrNull()
+        val toEndTime = obj["toEndTime"].asNormalizedTimeOrNull()
+        val newTitle = obj["newTitle"].asTrimmedStringOrNull()
 
         val location = obj["location"].asTrimmedStringOrNull()?.let(::normalizeDashes)?.takeIf {
             it != "不变" && it != "原地点"
@@ -261,7 +285,20 @@ object AiScheduleResponseParser {
             toEndSection = toEnd,
             location = location,
             teacher = teacher,
-            reason = reason
+            reason = reason,
+            weeks = weeks,
+            weeksText = weeksText,
+            customStartTime = customStartTime,
+            customEndTime = customEndTime,
+            examCancel = examCancel,
+            fromDate = fromDate,
+            fromStartTime = fromStartTime,
+            fromEndTime = fromEndTime,
+            fromLocation = fromLocation,
+            toDate = toDate,
+            toStartTime = toStartTime,
+            toEndTime = toEndTime,
+            newTitle = newTitle
         )
     }
 
@@ -321,7 +358,7 @@ object AiScheduleResponseParser {
         return value.takeIf { it in min..max }
     }
 
-    private fun JsonElement?.asNormalizedWeeksOrNull(): List<Int>? {
+    private fun JsonElement?.asNormalizedWeeksOrNull(maxCount: Int = MAX_WEEKS_COUNT): List<Int>? {
         val elements = when (this) {
             null, is JsonNull -> return null
             is JsonArray -> this.toList()
@@ -336,7 +373,7 @@ object AiScheduleResponseParser {
             .filter { it in 1..MAX_WEEK_NUMBER }
             .distinct()
             .sorted()
-            .take(MAX_WEEKS_COUNT)
+            .take(maxCount)
 
         return normalized.takeIf { it.isNotEmpty() }
     }

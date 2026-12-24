@@ -258,12 +258,18 @@ class TodayScheduleViewModel(
                 } else {
                     emptyList()
                 }
+                val allExams = if (tableId.isNotBlank()) {
+                    scheduleEventRepository.getAllExams(tableId)
+                } else {
+                    emptyList()
+                }
                 val recognized = aiScheduleRecognizer.recognizeSchedule(
                     inputText = trimmed,
                     semesterStartDate = semesterStartDate,
                     currentWeek = currentWeek,
                     today = today,
-                    coursesWithWeeks = coursesWithWeeks
+                    coursesWithWeeks = coursesWithWeeks,
+                    upcomingExams = allExams
                 )
                 val candidates = AiScheduleEventConverter.expandEvents(
                     parsedEvents = recognized.events,
@@ -274,7 +280,11 @@ class TodayScheduleViewModel(
                 val courseChanges = CourseChangePlanner.previewChanges(
                     coursesWithWeeks = coursesWithWeeks,
                     changes = recognized.courseChanges,
-                    courseTableId = tableId
+                    courseTableId = tableId,
+                    existingExams = allExams,
+                    today = today,
+                    currentWeek = currentWeek,
+                    semesterStartDate = semesterStartDate
                 )
                 if (candidates.isEmpty() && courseChanges.isEmpty()) {
                     _aiRecognitionState.value = AiRecognitionState.Error("未从输入中识别出有效日程或课程变更")
@@ -444,10 +454,19 @@ class TodayScheduleViewModel(
         val selectedItems = current.courseChanges.filter { it.canApply && it.id in current.selectedCourseChangeIds }
         if (selectedItems.isEmpty()) return
 
+        val currentSnapshot = uiState.value as? TodayUiState.Success
+        val today = currentSnapshot?.today
+            ?: Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+        val semesterStartDate = currentSnapshot?.startDate
+        val currentWeek = currentSnapshot?.weekIndex?.takeIf { it > 0 }
+
         viewModelScope.launch {
             val result = aiScheduleApplier.applyCourseChanges(
                 selectedChanges = selectedItems.map { it.change },
-                allPreviewChanges = current.courseChanges.map { it.change }
+                allPreviewChanges = current.courseChanges.map { it.change },
+                today = today,
+                currentWeek = currentWeek,
+                semesterStartDate = semesterStartDate
             )
             val refreshed = result.refreshedCourseChanges
             if (refreshed != null) {

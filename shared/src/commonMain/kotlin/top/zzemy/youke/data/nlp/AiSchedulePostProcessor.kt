@@ -1,6 +1,7 @@
 package top.zzemy.youke.data.nlp
 
 import top.zzemy.youke.data.db.main.CourseWithWeeks
+import top.zzemy.youke.data.db.main.ScheduleEvent
 import kotlinx.datetime.LocalDate
 
 /**
@@ -154,7 +155,8 @@ internal object AiSchedulePostProcessor {
         today: LocalDate,
         semesterStartDate: LocalDate?,
         currentWeek: Int?,
-        coursesWithWeeks: List<CourseWithWeeks>
+        coursesWithWeeks: List<CourseWithWeeks>,
+        existingExams: List<ScheduleEvent> = emptyList()
     ): AiParsedScheduleResult {
         val refinedEvents = refine(
             events = parsed.events,
@@ -166,7 +168,11 @@ internal object AiSchedulePostProcessor {
 
         val deterministicChanges = AiCourseChangeExtractor.extract(
             inputText = inputText,
-            coursesWithWeeks = coursesWithWeeks
+            coursesWithWeeks = coursesWithWeeks,
+            existingExams = existingExams,
+            today = today,
+            currentWeek = currentWeek,
+            semesterStartDate = semesterStartDate
         )
         val normalizedAiChanges = parsed.courseChanges.map(::normalizeCourseChangeDirection)
         val mergedChanges = mergeCourseChanges(
@@ -177,15 +183,26 @@ internal object AiSchedulePostProcessor {
         if (mergedChanges.isNotEmpty()) {
             val previews = CourseChangePlanner.previewChanges(
                 coursesWithWeeks = coursesWithWeeks,
-                changes = mergedChanges
+                changes = mergedChanges,
+                existingExams = existingExams,
+                today = today,
+                currentWeek = currentWeek,
+                semesterStartDate = semesterStartDate
             )
-            // 对于已成功匹配（或 ADD 可直接建课）的课程变更，移除同一课程的重复 MAKEUP 事件；
+            // 对于已成功匹配（或 ADD 可直接建课）的课程/考试变更，移除同一课程的重复 MAKEUP 或 EXAM 事件；
             // 若未能匹配本地课程，则保留 MAKEUP 事件作为兜底候选。
             val applicableChanges = previews.filter { it.canApply }.map { it.change }
             if (applicableChanges.isNotEmpty()) {
                 refinedEvents.removeAll { event ->
-                    event.type == SmartScheduleParser.TYPE_MAKEUP &&
-                        applicableChanges.any { change -> matchesCourseEvent(change, event) }
+                    val isDupMakeup = event.type == SmartScheduleParser.TYPE_MAKEUP &&
+                        applicableChanges.any { change ->
+                            change.action != CourseChangeAction.EXAM_CHANGE && matchesCourseEvent(change, event)
+                        }
+                    val isDupExam = event.type == SmartScheduleParser.TYPE_EXAM &&
+                        applicableChanges.any { change ->
+                            change.action == CourseChangeAction.EXAM_CHANGE && matchesCourseEvent(change, event)
+                        }
+                    isDupMakeup || isDupExam
                 }
             }
         }
@@ -206,7 +223,8 @@ internal object AiSchedulePostProcessor {
         today: LocalDate,
         semesterStartDate: LocalDate?,
         currentWeek: Int?,
-        coursesWithWeeks: List<CourseWithWeeks>
+        coursesWithWeeks: List<CourseWithWeeks>,
+        existingExams: List<ScheduleEvent> = emptyList()
     ): AiAssistantParsedResponse {
         val isDeterministicClassroom = EmptyClassroomIntentParser.isEmptyClassroomQuery(inputText)
         if (parsed.intent == AiAssistantIntent.EMPTY_CLASSROOM ||
@@ -228,7 +246,8 @@ internal object AiSchedulePostProcessor {
             today = today,
             semesterStartDate = semesterStartDate,
             currentWeek = currentWeek,
-            coursesWithWeeks = coursesWithWeeks
+            coursesWithWeeks = coursesWithWeeks,
+            existingExams = existingExams
         )
         return parsed.copy(
             events = refinedSchedule.events,
@@ -256,8 +275,20 @@ internal object AiSchedulePostProcessor {
                 }
             }
 
-            CourseChangeAction.ADD -> {
-                if (change.toWeek == null && change.fromWeek != null) {
+            CourseChangeAction.ADD,
+            CourseChangeAction.ADD_COURSE -> {
+                if (change.toDay == null && change.fromDay != null) {
+                    change.copy(
+                        toWeek = change.toWeek ?: change.fromWeek,
+                        toDay = change.fromDay,
+                        toStartSection = change.toStartSection ?: change.fromStartSection,
+                        toEndSection = change.toEndSection ?: change.fromEndSection,
+                        fromWeek = null,
+                        fromDay = null,
+                        fromStartSection = null,
+                        fromEndSection = null
+                    )
+                } else if (change.toWeek == null && change.fromWeek != null && change.action == CourseChangeAction.ADD) {
                     change.copy(
                         toWeek = change.fromWeek,
                         toDay = change.toDay ?: change.fromDay,
@@ -273,7 +304,9 @@ internal object AiSchedulePostProcessor {
                 }
             }
 
-            CourseChangeAction.RESCHEDULE -> change
+            CourseChangeAction.RESCHEDULE,
+            CourseChangeAction.DELETE_COURSE,
+            CourseChangeAction.EXAM_CHANGE -> change
         }
     }
 
@@ -294,7 +327,19 @@ internal object AiSchedulePostProcessor {
                 det.copy(
                     location = det.location ?: ai.location,
                     teacher = det.teacher ?: ai.teacher,
-                    reason = det.reason ?: ai.reason
+                    reason = det.reason ?: ai.reason,
+                    weeks = det.weeks ?: ai.weeks,
+                    weeksText = det.weeksText ?: ai.weeksText,
+                    customStartTime = det.customStartTime ?: ai.customStartTime,
+                    customEndTime = det.customEndTime ?: ai.customEndTime,
+                    fromDate = det.fromDate ?: ai.fromDate,
+                    fromStartTime = det.fromStartTime ?: ai.fromStartTime,
+                    fromEndTime = det.fromEndTime ?: ai.fromEndTime,
+                    fromLocation = det.fromLocation ?: ai.fromLocation,
+                    toDate = det.toDate ?: ai.toDate,
+                    toStartTime = det.toStartTime ?: ai.toStartTime,
+                    toEndTime = det.toEndTime ?: ai.toEndTime,
+                    newTitle = det.newTitle ?: ai.newTitle
                 )
             } else {
                 det
@@ -321,6 +366,11 @@ internal object AiSchedulePostProcessor {
             change.toWeek?.toString(),
             change.toDay?.toString(),
             change.toStartSection?.toString(),
+            change.weeks?.joinToString(","),
+            change.fromDate,
+            change.toDate,
+            change.toStartTime,
+            change.examCancel.toString(),
             change.location
         ).joinToString("|")
     }

@@ -1,6 +1,8 @@
 package top.zzemy.youke.ui.ai
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -62,7 +65,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -83,7 +88,9 @@ import youke.shared.generated.resources.a11y_back
 import youke.shared.generated.resources.action_cancel
 import youke.shared.generated.resources.arrow_back_24px
 import youke.shared.generated.resources.auto_awesome_24px
+import youke.shared.generated.resources.close_24px
 import youke.shared.generated.resources.delete_24px
+import youke.shared.generated.resources.image_24px
 import youke.shared.generated.resources.send_24px
 import youke.shared.generated.resources.title_ai_assistant
 
@@ -129,8 +136,15 @@ fun AiAssistantScreen(
 
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
-    var pendingSendText by remember { mutableStateOf<String?>(null) }
+    var pendingSendOverride by remember { mutableStateOf<String?>(null) }
+    var hasPendingSendRequest by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
+
+    val aiImagePicker = rememberAiImagePicker(
+        onImagePicked = viewModel::onImageSelected,
+        onError = viewModel::onImagePickError,
+        onUnsupported = viewModel::onImagePickUnsupported
+    )
 
     val layoutType = NavigationSuiteScaffoldDefaults.calculateFromAdaptiveInfo(currentWindowAdaptiveInfoV2())
     val isCompact = layoutType == NavigationSuiteType.NavigationBar
@@ -155,9 +169,11 @@ fun AiAssistantScreen(
 
     val dispatchSend: (String?) -> Unit = { overrideText ->
         val textToSend = (overrideText ?: uiState.inputText).trim()
-        if (textToSend.isNotEmpty()) {
+        val hasImageToSend = overrideText == null && uiState.pendingImage != null
+        if (textToSend.isNotEmpty() || hasImageToSend) {
             if (!aiAvailability.privacyAcknowledged) {
-                pendingSendText = textToSend
+                pendingSendOverride = overrideText
+                hasPendingSendRequest = true
                 showPrivacyDialog = true
             } else {
                 viewModel.sendMessage(overrideText)
@@ -282,50 +298,116 @@ fun AiAssistantScreen(
                 color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = bottomPadding),
-                    verticalAlignment = Alignment.Bottom,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(start = 10.dp, end = 12.dp, top = 8.dp, bottom = bottomPadding),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(
-                        value = uiState.inputText,
-                        onValueChange = viewModel::onInputTextChanged,
-                        enabled = !uiState.isSending,
-                        placeholder = {
-                            Text(
-                                text = "粘贴调课通知，或提问今天课表/考试…",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        shape = RoundedCornerShape(20.dp),
-                        minLines = 1,
-                        maxLines = 4,
-                        modifier = Modifier.weight(1f)
-                    )
+                    AnimatedVisibility(visible = uiState.pendingImage != null) {
+                        uiState.pendingImage?.let { picked ->
+                            Box(
+                                modifier = Modifier
+                                    .padding(start = 6.dp)
+                                    .size(72.dp)
+                            ) {
+                                Image(
+                                    bitmap = picked.previewBitmap,
+                                    contentDescription = "待发送图片预览",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(12.dp))
+                                )
+                                Surface(
+                                    onClick = viewModel::clearPendingImage,
+                                    enabled = !uiState.isSending,
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                    tonalElevation = 2.dp,
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(4.dp)
+                                        .size(22.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            painter = painterResource(Res.drawable.close_24px),
+                                            contentDescription = "移除图片",
+                                            modifier = Modifier.size(14.dp),
+                                            tint = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
 
-                    FilledIconButton(
-                        onClick = { dispatchSend(null) },
-                        enabled = uiState.inputText.isNotBlank() && !uiState.isSending,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .padding(bottom = 4.dp)
-                            .size(46.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        if (uiState.isSending) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                        } else {
+                        IconButton(
+                            onClick = {
+                                if (aiImagePicker.isSupported) {
+                                    aiImagePicker.pickImage()
+                                } else {
+                                    viewModel.onImagePickUnsupported()
+                                }
+                            },
+                            enabled = !uiState.isSending,
+                            modifier = Modifier.padding(bottom = 2.dp)
+                        ) {
                             Icon(
-                                painter = painterResource(Res.drawable.send_24px),
-                                contentDescription = "发送",
-                                modifier = Modifier.size(20.dp)
+                                painter = painterResource(Res.drawable.image_24px),
+                                contentDescription = "添加图片",
+                                tint = if (uiState.pendingImage != null) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
                             )
+                        }
+
+                        OutlinedTextField(
+                            value = uiState.inputText,
+                            onValueChange = viewModel::onInputTextChanged,
+                            enabled = !uiState.isSending,
+                            placeholder = {
+                                Text(
+                                    text = "粘贴通知、提问课表/考试，或添加截图识别…",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            shape = RoundedCornerShape(20.dp),
+                            minLines = 1,
+                            maxLines = 4,
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        FilledIconButton(
+                            onClick = { dispatchSend(null) },
+                            enabled = (uiState.inputText.isNotBlank() || uiState.pendingImage != null) && !uiState.isSending,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .padding(bottom = 4.dp)
+                                .size(46.dp)
+                        ) {
+                            if (uiState.isSending) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            } else {
+                                Icon(
+                                    painter = painterResource(Res.drawable.send_24px),
+                                    contentDescription = "发送",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -337,7 +419,8 @@ fun AiAssistantScreen(
         AlertDialog(
             onDismissRequest = {
                 showPrivacyDialog = false
-                pendingSendText = null
+                pendingSendOverride = null
+                hasPendingSendRequest = false
             },
             title = {
                 Text(
@@ -347,18 +430,20 @@ fun AiAssistantScreen(
             },
             text = {
                 Text(
-                    text = "点击确认后，会把当前对话内容、今天日期、教学周基准、南邮标准作息以及当前课表课程与未来30天已导入考试摘要发送给您配置的 AI 服务，绝不会上传学号、密码、Cookie 或 API Key。",
+                    text = "点击确认后，会把当前对话内容（含您主动添加的图片）、今天日期、教学周基准、南邮标准作息以及当前课表课程与未来30天已导入考试摘要发送给您配置的 AI 服务，绝不会上传学号、密码、Cookie 或 API Key。",
                     style = MaterialTheme.typography.bodyMedium
                 )
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        val toSend = pendingSendText
+                        val toSend = pendingSendOverride
+                        val shouldSend = hasPendingSendRequest
                         showPrivacyDialog = false
-                        pendingSendText = null
+                        pendingSendOverride = null
+                        hasPendingSendRequest = false
                         viewModel.acknowledgeAiPrivacy()
-                        if (!toSend.isNullOrBlank()) {
+                        if (shouldSend) {
                             viewModel.sendMessage(toSend)
                         }
                     }
@@ -370,7 +455,8 @@ fun AiAssistantScreen(
                 TextButton(
                     onClick = {
                         showPrivacyDialog = false
-                        pendingSendText = null
+                        pendingSendOverride = null
+                        hasPendingSendRequest = false
                     }
                 ) {
                     Text(stringResource(Res.string.action_cancel))
@@ -448,7 +534,7 @@ private fun AssistantWelcomeCard(summary: AssistantContextSummary) {
                 )
             }
             Text(
-                text = "• 粘贴调课 / 停课 / 补课 / 改教室通知或日程安排，我将生成可勾选预览，经你确认后才会修改课表或日程。\n• 也可以直接问我今天的课程、近期已导入的考试安排，或用自然语言查询空教室（如“周三下午哪里有空教室”）。",
+                text = "• 粘贴调课 / 停课 / 补课 / 改教室 / 加删课 / 改考试通知或发送课表截图，我将生成可勾选预览，经你确认后才会修改本地课表或日程。\n• 也可以直接问我今天的课程、近期已导入的考试安排，或用自然语言查询空教室（如“周三下午哪里有空教室”）。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -512,12 +598,29 @@ private fun UserChatBubble(message: AssistantChatMessage) {
             ),
             modifier = Modifier.widthIn(max = 310.dp)
         ) {
-            SelectionContainer {
-                Text(
-                    text = message.text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                )
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                message.imageBitmap?.let { bitmap ->
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = "用户发送的图片",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .widthIn(max = 220.dp)
+                            .heightIn(max = 180.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                    )
+                }
+                if (message.text.isNotBlank()) {
+                    SelectionContainer {
+                        Text(
+                            text = message.text,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
             }
         }
     }
@@ -813,6 +916,13 @@ private fun AssistantCourseChangeItemCard(
         CourseChangeAction.CANCEL -> "停课" to Color(0xFFE0523F)
         CourseChangeAction.ADD -> "补课" to Color(0xFF2E9E6B)
         CourseChangeAction.CHANGE_LOCATION -> "改教室" to Color(0xFFE68A00)
+        CourseChangeAction.ADD_COURSE -> "新增课程" to Color(0xFF00897B)
+        CourseChangeAction.DELETE_COURSE -> "删除课程" to Color(0xFFD32F2F)
+        CourseChangeAction.EXAM_CHANGE -> if (item.change.examCancel) {
+            "取消考试" to Color(0xFFD32F2F)
+        } else {
+            "改考试" to Color(0xFF7B5EA7)
+        }
     }
 
     val containerColor = when {
@@ -856,9 +966,11 @@ private fun AssistantCourseChangeItemCard(
                         BadgeChip(text = "已应用", accent = Color(0xFF2E9E6B))
                     } else if (!item.canApply) {
                         BadgeChip(
-                            text = "未匹配",
+                            text = if (item.change.action == CourseChangeAction.ADD_COURSE) "未解析" else "未匹配",
                             accent = MaterialTheme.colorScheme.error
                         )
+                    } else if (!item.warningMessage.isNullOrBlank()) {
+                        BadgeChip(text = "冲突提醒", accent = Color(0xFFE68A00))
                     }
                 }
                 Text(
@@ -871,7 +983,12 @@ private fun AssistantCourseChangeItemCard(
                 val arrangementText = when {
                     item.originalSummary != null && item.targetSummary != null ->
                         "${item.originalSummary} → ${item.targetSummary}"
-                    item.targetSummary != null -> "新安排：${item.targetSummary}"
+                    item.targetSummary != null ->
+                        if (item.change.action == CourseChangeAction.ADD_COURSE) {
+                            "新增课程：${item.targetSummary}"
+                        } else {
+                            "新安排：${item.targetSummary}"
+                        }
                     item.originalSummary != null -> "原安排：${item.originalSummary}"
                     else -> null
                 }
@@ -885,6 +1002,13 @@ private fun AssistantCourseChangeItemCard(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         }
+                    )
+                }
+                item.warningMessage?.takeIf { it.isNotBlank() && item.canApply }?.let { warning ->
+                    Text(
+                        text = warning,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFE68A00)
                     )
                 }
                 item.change.reason?.takeIf { it.isNotBlank() }?.let { reason ->

@@ -1,19 +1,23 @@
 package top.zzemy.youke.data.nlp
 
 import top.zzemy.youke.data.db.main.Course
+import top.zzemy.youke.data.db.main.ScheduleEvent
 
 /**
- * 课程变更操作类型。
+ * 课程与考试变更操作类型。
  */
 enum class CourseChangeAction {
     RESCHEDULE,
     CANCEL,
     ADD,
-    CHANGE_LOCATION
+    CHANGE_LOCATION,
+    ADD_COURSE,
+    DELETE_COURSE,
+    EXAM_CHANGE
 }
 
 /**
- * AI 或确定性解析出的结构化课程变更提案。
+ * AI 或确定性解析出的结构化课程/考试变更提案。
  */
 data class AiParsedCourseChange(
     val action: CourseChangeAction,
@@ -28,11 +32,24 @@ data class AiParsedCourseChange(
     val toEndSection: Int? = null,
     val location: String? = null,
     val teacher: String? = null,
-    val reason: String? = null
+    val reason: String? = null,
+    val weeks: List<Int>? = null,
+    val weeksText: String? = null,
+    val customStartTime: String? = null,
+    val customEndTime: String? = null,
+    val examCancel: Boolean = false,
+    val fromDate: String? = null,
+    val fromStartTime: String? = null,
+    val fromEndTime: String? = null,
+    val fromLocation: String? = null,
+    val toDate: String? = null,
+    val toStartTime: String? = null,
+    val toEndTime: String? = null,
+    val newTitle: String? = null
 )
 
 /**
- * 课程变更预览项（用于 UI 展示、勾选状态与匹配结果反馈）。
+ * 课程/考试变更预览项（用于 UI 展示、勾选状态与匹配结果反馈）。
  */
 data class CourseChangePreviewItem(
     val id: String,
@@ -41,7 +58,8 @@ data class CourseChangePreviewItem(
     val matchedCourseId: String? = null,
     val originalSummary: String? = null,
     val targetSummary: String? = null,
-    val mismatchReason: String? = null
+    val mismatchReason: String? = null,
+    val warningMessage: String? = null
 )
 
 /**
@@ -55,10 +73,19 @@ sealed interface CourseChangeDbOperation {
 }
 
 /**
- * 课程变更应用计划结果。
+ * 可执行的本地考试持久化操作计划。
+ */
+sealed interface ExamChangeDbOperation {
+    data class UpdateExam(val event: ScheduleEvent) : ExamChangeDbOperation
+    data class DeleteExam(val event: ScheduleEvent) : ExamChangeDbOperation
+}
+
+/**
+ * 课程与考试变更应用计划结果。
  */
 data class CourseChangePlan(
     val operations: List<CourseChangeDbOperation>,
     val appliedCount: Int,
-    val skippedItems: List<CourseChangePreviewItem>
+    val skippedItems: List<CourseChangePreviewItem>,
+    val examOperations: List<ExamChangeDbOperation> = emptyList()
 )

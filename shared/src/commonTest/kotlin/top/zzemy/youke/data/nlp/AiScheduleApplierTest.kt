@@ -3,6 +3,7 @@ package top.zzemy.youke.data.nlp
 import top.zzemy.youke.data.db.main.Course
 import top.zzemy.youke.data.db.main.CourseWeek
 import top.zzemy.youke.data.db.main.CourseWithWeeks
+import top.zzemy.youke.data.db.main.ScheduleEvent
 import kotlinx.datetime.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -101,10 +102,10 @@ class AiScheduleApplierTest {
         assertEquals(0, plan.appliedChangesCount)
         assertTrue(plan.courseOperations.isEmpty())
         assertNotNull(plan.errorMessage)
-        assertTrue(plan.errorMessage!!.contains("失效"))
+        assertTrue(plan.errorMessage.contains("失效"))
         assertNotNull(plan.refreshedCourseChanges)
-        assertEquals(1, plan.refreshedCourseChanges!!.size)
-        assertEquals(false, plan.refreshedCourseChanges!!.single().canApply)
+        assertEquals(1, plan.refreshedCourseChanges.size)
+        assertEquals(false, plan.refreshedCourseChanges.single().canApply)
     }
 
     @Test
@@ -119,7 +120,72 @@ class AiScheduleApplierTest {
 
         assertTrue(plan.eventsToInsert.isEmpty())
         assertTrue(plan.courseOperations.isEmpty())
+        assertTrue(plan.examOperations.isEmpty())
         assertEquals(0, plan.appliedChangesCount)
         assertNull(plan.errorMessage)
+    }
+
+    @Test
+    fun plansExamUpdateAndCancelOperationsForPersistence() {
+        val existingExam1 = ScheduleEvent(
+            id = "exam-1",
+            courseTableId = "table-1",
+            title = "计算机图形学",
+            type = "EXAM",
+            date = "2026-12-26",
+            startTime = "14:00",
+            endTime = "16:00",
+            location = "教1-101"
+        )
+        val existingExam2 = ScheduleEvent(
+            id = "exam-2",
+            courseTableId = "table-1",
+            title = "线性代数",
+            type = "EXAM",
+            date = "2026-12-25",
+            startTime = "09:00",
+            endTime = "11:00",
+            location = "教2-101"
+        )
+        val updateChange = AiParsedCourseChange(
+            action = CourseChangeAction.EXAM_CHANGE,
+            courseName = "计算机图形学",
+            examCancel = false,
+            toDate = "2026-12-27",
+            toStartTime = "09:00",
+            toEndTime = "11:00",
+            location = "教2-101"
+        )
+        val cancelChange = AiParsedCourseChange(
+            action = CourseChangeAction.EXAM_CHANGE,
+            courseName = "线代",
+            examCancel = true,
+            fromDate = "2026-12-25"
+        )
+
+        val plan = AiScheduleApplier.planApply(
+            tableId = "table-1",
+            selectedCandidates = emptyList(),
+            selectedCourseChanges = listOf(updateChange, cancelChange),
+            allCourseChanges = listOf(updateChange, cancelChange),
+            latestCourses = sampleCourses(),
+            latestExams = listOf(existingExam1, existingExam2),
+            today = LocalDate(2026, 12, 24)
+        )
+
+        assertEquals(2, plan.appliedChangesCount)
+        assertNull(plan.errorMessage)
+        assertTrue(plan.courseOperations.isEmpty())
+        assertEquals(2, plan.examOperations.size)
+
+        val updateOp = plan.examOperations[0] as ExamChangeDbOperation.UpdateExam
+        assertEquals("exam-1", updateOp.event.id)
+        assertEquals("2026-12-27", updateOp.event.date)
+        assertEquals("09:00", updateOp.event.startTime)
+        assertEquals("11:00", updateOp.event.endTime)
+        assertEquals("教2-101", updateOp.event.location)
+
+        val deleteOp = plan.examOperations[1] as ExamChangeDbOperation.DeleteExam
+        assertEquals("exam-2", deleteOp.event.id)
     }
 }

@@ -1,11 +1,15 @@
 package top.zzemy.youke.data.nlp
 
+import kotlinx.datetime.LocalDate
 import top.zzemy.youke.data.db.main.Course
 import top.zzemy.youke.data.db.main.CourseWeek
 import top.zzemy.youke.data.db.main.CourseWithWeeks
+import top.zzemy.youke.data.db.main.ScheduleEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -278,5 +282,251 @@ class CourseChangePlannerTest {
         assertTrue(plan.skippedItems[0].mismatchReason!!.contains("未匹配到本地课程"))
         assertFalse(plan.skippedItems[1].canApply)
         assertTrue(plan.skippedItems[1].mismatchReason!!.contains("第16周"))
+    }
+
+    @Test
+    fun parsesOddEvenAndMultiRangeWeekExpressions() {
+        assertEquals((1..16).toList(), CourseChangePlanner.parseWeeksText("1-16周"))
+        assertEquals(listOf(1, 3, 5, 7, 9, 11, 13, 15), CourseChangePlanner.parseWeeksText("1-16单周"))
+        assertEquals(listOf(2, 4, 6, 8, 10, 12, 14, 16), CourseChangePlanner.parseWeeksText("1-16周（双）"))
+        assertEquals(
+            listOf(1, 3, 5, 7, 10, 12, 14, 16),
+            CourseChangePlanner.parseWeeksText("1-8单, 9-16双")
+        )
+        assertEquals(listOf(1, 3, 5, 9), CourseChangePlanner.parseWeeksText("第1、3、5、9周"))
+        assertTrue(CourseChangePlanner.parseWeeksText("每周三").isEmpty())
+    }
+
+    @Test
+    fun addCourseAllocatesDistinctColorAndRequiresExplicitWeeks() {
+        val existing = sampleGraphicsCourse(weeks = (1..16).toList()) // colorInt = 5
+        val addCourse = AiParsedCourseChange(
+            action = CourseChangeAction.ADD_COURSE,
+            courseName = "人工智能导论",
+            toDay = 3,
+            toStartSection = 3,
+            toEndSection = 4,
+            weeks = CourseChangePlanner.parseWeeksText("1-16单周"),
+            location = "教2-101",
+            teacher = "龙显忠"
+        )
+
+        var seq = 0
+        val plan = CourseChangePlanner.planCourseChanges(
+            coursesWithWeeks = listOf(existing),
+            changes = listOf(addCourse),
+            courseTableId = "table-njupt",
+            idGenerator = { "new-${++seq}" }
+        )
+
+        assertEquals(1, plan.appliedCount)
+        val inserted = plan.operations.single() as CourseChangeDbOperation.InsertCourse
+        assertEquals("人工智能导论", inserted.course.name)
+        assertEquals(3, inserted.course.day)
+        assertEquals(3, inserted.course.startSection)
+        assertEquals(4, inserted.course.endSection)
+        assertEquals("教2-101", inserted.course.position)
+        assertEquals("龙显忠", inserted.course.teacher)
+        assertEquals(listOf(1, 3, 5, 7, 9, 11, 13, 15), inserted.weekNumbers)
+        assertNotEquals(existing.course.colorInt, inserted.course.colorInt)
+
+        val missingWeeks = addCourse.copy(weeks = null, weeksText = null)
+        val missingPreview = CourseChangePlanner.previewChanges(
+            coursesWithWeeks = listOf(existing),
+            changes = listOf(missingWeeks),
+            courseTableId = "table-njupt",
+            idGenerator = { "m-${++seq}" }
+        ).single()
+        assertFalse(missingPreview.canApply)
+        assertTrue(missingPreview.mismatchReason!!.contains("周次"))
+    }
+
+    @Test
+    fun addCourseWarnsOnSameNameConflictWhileRemainingApplicable() {
+        val existing = sampleGraphicsCourse(weeks = (1..16).toList())
+        val conflictingSameName = AiParsedCourseChange(
+            action = CourseChangeAction.ADD_COURSE,
+            courseName = "计算机图形学",
+            toDay = 4,
+            toStartSection = 3,
+            toEndSection = 4,
+            weeks = (1..8).toList(),
+            location = "教4-415"
+        )
+
+        var seq = 0
+        val preview = CourseChangePlanner.previewChanges(
+            coursesWithWeeks = listOf(existing),
+            changes = listOf(conflictingSameName),
+            courseTableId = "table-njupt",
+            idGenerator = { "c-${++seq}" }
+        ).single()
+
+        assertTrue(preview.canApply)
+        assertNotNull(preview.warningMessage)
+        assertTrue(preview.warningMessage.contains("同名课程"))
+        assertTrue(preview.warningMessage.contains("冲突"))
+    }
+
+    @Test
+    fun deleteCourseDeletesAllMatchingSlotsAndRejectsMissingOrAmbiguous() {
+        val gfxMon = sampleGraphicsCourse(weeks = listOf(1, 2, 3))
+        val gfxWed = CourseWithWeeks(
+            course = gfxMon.course.copy(id = "course-gfx-2", day = 3, startSection = 1, endSection = 2),
+            weeks = listOf(4, 5).map { CourseWeek("course-gfx-2", it) }
+        )
+        val otherMath1 = CourseWithWeeks(
+            course = gfxMon.course.copy(id = "c-math-1", name = "高等数学", day = 1),
+            weeks = listOf(CourseWeek("c-math-1", 1))
+        )
+        val otherMath2 = CourseWithWeeks(
+            course = gfxMon.course.copy(id = "c-math-2", name = "离散数学", day = 2),
+            weeks = listOf(CourseWeek("c-math-2", 1))
+        )
+
+        val deleteGfx = AiParsedCourseChange(
+            action = CourseChangeAction.DELETE_COURSE,
+            courseName = "  计算机图形学  "
+        )
+        var seq = 0
+        val previews = CourseChangePlanner.previewChanges(
+            coursesWithWeeks = listOf(gfxMon, gfxWed, otherMath1, otherMath2),
+            changes = listOf(deleteGfx),
+            idGenerator = { "d-${++seq}" }
+        )
+        assertTrue(previews.single().canApply)
+        assertTrue(previews.single().originalSummary!!.contains("2 个时段"))
+
+        val deletePlan = CourseChangePlanner.planCourseChanges(
+            coursesWithWeeks = listOf(gfxMon, gfxWed, otherMath1, otherMath2),
+            changes = listOf(deleteGfx),
+            idGenerator = { "d-${++seq}" }
+        )
+        assertEquals(1, deletePlan.appliedCount)
+        assertEquals(2, deletePlan.operations.size)
+        assertEquals(
+            setOf("course-gfx-1", "course-gfx-2"),
+            deletePlan.operations.map { (it as CourseChangeDbOperation.DeleteCourse).courseId }.toSet()
+        )
+
+        val missingAndAmbiguous = CourseChangePlanner.planCourseChanges(
+            coursesWithWeeks = listOf(otherMath1, otherMath2),
+            changes = listOf(
+                AiParsedCourseChange(action = CourseChangeAction.DELETE_COURSE, courseName = "量子计算"),
+                AiParsedCourseChange(action = CourseChangeAction.DELETE_COURSE, courseName = "数学")
+            ),
+            idGenerator = { "d-${++seq}" }
+        )
+        assertEquals(0, missingAndAmbiguous.appliedCount)
+        assertTrue(missingAndAmbiguous.operations.isEmpty())
+        assertEquals(2, missingAndAmbiguous.skippedItems.size)
+        assertTrue(missingAndAmbiguous.skippedItems[0].mismatchReason!!.contains("未在当前课表中找到"))
+        assertTrue(missingAndAmbiguous.skippedItems[1].mismatchReason!!.contains("多门相近课程"))
+    }
+
+    @Test
+    fun examChangeSupportsMatchDisambiguationUpdateAndCancel() {
+        val gfxExam = ScheduleEvent(
+            id = "exam-gfx",
+            courseTableId = "table-njupt",
+            title = "计算机图形学",
+            type = "EXAM",
+            date = "2026-12-25",
+            startTime = "14:00",
+            endTime = "16:00",
+            location = "教1-101"
+        )
+        val mathExam1 = ScheduleEvent(
+            id = "exam-math-1",
+            courseTableId = "table-njupt",
+            title = "高等数学",
+            type = "EXAM",
+            date = "2026-12-28",
+            startTime = "09:00",
+            endTime = "11:00",
+            location = "教2-201"
+        )
+        val mathExam2 = ScheduleEvent(
+            id = "exam-math-2",
+            courseTableId = "table-njupt",
+            title = "高等数学",
+            type = "EXAM",
+            date = "2027-01-04",
+            startTime = "09:00",
+            endTime = "11:00",
+            location = "教3-301"
+        )
+        val linearExam = ScheduleEvent(
+            id = "exam-la",
+            courseTableId = "table-njupt",
+            title = "线性代数",
+            type = "EXAM",
+            date = "2026-12-25",
+            startTime = "09:00",
+            endTime = "11:00",
+            location = "教2-101"
+        )
+
+        val updateGfx = AiParsedCourseChange(
+            action = CourseChangeAction.EXAM_CHANGE,
+            courseName = "计算机图形学考试",
+            examCancel = false,
+            toDate = "2026-12-26",
+            toStartTime = "09:00",
+            location = "教2-101"
+        )
+        val cancelLa = AiParsedCourseChange(
+            action = CourseChangeAction.EXAM_CHANGE,
+            courseName = "线代",
+            examCancel = true,
+            fromDate = "2026-12-25"
+        )
+        val ambiguousMath = AiParsedCourseChange(
+            action = CourseChangeAction.EXAM_CHANGE,
+            courseName = "高等数学",
+            examCancel = true
+        )
+        val disambiguatedMath = AiParsedCourseChange(
+            action = CourseChangeAction.EXAM_CHANGE,
+            courseName = "高等数学",
+            examCancel = false,
+            fromDate = "2027-01-04",
+            location = "教4-101"
+        )
+        val missingExam = AiParsedCourseChange(
+            action = CourseChangeAction.EXAM_CHANGE,
+            courseName = "编译原理",
+            examCancel = true
+        )
+
+        var seq = 0
+        val plan = CourseChangePlanner.planCourseChanges(
+            coursesWithWeeks = emptyList(),
+            changes = listOf(updateGfx, cancelLa, ambiguousMath, disambiguatedMath, missingExam),
+            courseTableId = "table-njupt",
+            existingExams = listOf(gfxExam, mathExam1, mathExam2, linearExam),
+            today = LocalDate(2026, 12, 24),
+            idGenerator = { "ex-${++seq}" }
+        )
+
+        assertEquals(3, plan.appliedCount)
+        assertEquals(2, plan.skippedItems.size)
+        assertTrue(plan.skippedItems[0].mismatchReason!!.contains("2 场"))
+        assertTrue(plan.skippedItems[1].mismatchReason!!.contains("未在本地已导入考试中找到"))
+
+        assertEquals(3, plan.examOperations.size)
+        val updatedGfxOp = plan.examOperations[0] as ExamChangeDbOperation.UpdateExam
+        assertEquals("exam-gfx", updatedGfxOp.event.id)
+        assertEquals("2026-12-26", updatedGfxOp.event.date)
+        assertEquals("09:00", updatedGfxOp.event.startTime)
+        assertNull(updatedGfxOp.event.endTime)
+        assertEquals("教2-101", updatedGfxOp.event.location)
+
+        val cancelledLaOp = plan.examOperations[1] as ExamChangeDbOperation.DeleteExam
+        assertEquals("exam-la", cancelledLaOp.event.id)
+
+        val updatedMathOp = plan.examOperations[2] as ExamChangeDbOperation.UpdateExam
+        assertEquals("exam-math-2", updatedMathOp.event.id)
+        assertEquals("教4-101", updatedMathOp.event.location)
     }
 }

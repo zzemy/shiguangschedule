@@ -2165,6 +2165,13 @@ private fun AiCourseChangeItemCard(
         CourseChangeAction.CANCEL -> "停课" to Color(0xFFE0523F)
         CourseChangeAction.ADD -> "补课" to Color(0xFF2E9E6B)
         CourseChangeAction.CHANGE_LOCATION -> "改教室" to Color(0xFFE68A00)
+        CourseChangeAction.ADD_COURSE -> "新增课程" to Color(0xFF00897B)
+        CourseChangeAction.DELETE_COURSE -> "删除课程" to Color(0xFFD32F2F)
+        CourseChangeAction.EXAM_CHANGE -> if (item.change.examCancel) {
+            "取消考试" to Color(0xFFD32F2F)
+        } else {
+            "改考试" to Color(0xFF7B5EA7)
+        }
     }
 
     val containerColor = when {
@@ -2205,8 +2212,13 @@ private fun AiCourseChangeItemCard(
                     CountdownChip(text = actionLabel, accent = accentColor)
                     if (!item.canApply) {
                         CountdownChip(
-                            text = "未匹配到本地课程",
+                            text = if (item.change.action == CourseChangeAction.ADD_COURSE) "未解析" else "未匹配到本地课程",
                             accent = MaterialTheme.colorScheme.error
+                        )
+                    } else if (!item.warningMessage.isNullOrBlank()) {
+                        CountdownChip(
+                            text = "冲突提醒",
+                            accent = Color(0xFFE68A00)
                         )
                     }
                 }
@@ -2220,7 +2232,12 @@ private fun AiCourseChangeItemCard(
                 val arrangementText = when {
                     item.originalSummary != null && item.targetSummary != null ->
                         "${item.originalSummary} → ${item.targetSummary}"
-                    item.targetSummary != null -> "新安排：${item.targetSummary}"
+                    item.targetSummary != null ->
+                        if (item.change.action == CourseChangeAction.ADD_COURSE) {
+                            "新增课程：${item.targetSummary}"
+                        } else {
+                            "新安排：${item.targetSummary}"
+                        }
                     item.originalSummary != null -> "原安排：${item.originalSummary}"
                     else -> null
                 }
@@ -2234,6 +2251,13 @@ private fun AiCourseChangeItemCard(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         }
+                    )
+                }
+                item.warningMessage?.takeIf { it.isNotBlank() && item.canApply }?.let { warning ->
+                    Text(
+                        text = warning,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFE68A00)
                     )
                 }
                 item.change.reason?.takeIf { it.isNotBlank() }?.let { reason ->

@@ -1,5 +1,6 @@
 package top.zzemy.youke.ui.ai
 
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import top.zzemy.youke.data.api.ai.AiChatMessage
@@ -75,6 +76,7 @@ data class AssistantChatMessage(
     val id: String,
     val sender: ChatSender,
     val text: String,
+    val imageBitmap: ImageBitmap? = null,
     val isError: Boolean = false,
     val showConfigureAiAction: Boolean = false,
     val retryPrompt: String? = null,
@@ -126,6 +128,7 @@ data class AssistantContextSummary(
 data class AiAssistantUiState(
     val messages: List<AssistantChatMessage> = emptyList(),
     val inputText: String = "",
+    val pendingImage: AiPickedImage? = null,
     val isSending: Boolean = false,
     val feedbackMessage: String? = null
 )
@@ -211,6 +214,26 @@ class AiAssistantViewModel(
         _uiState.update { it.copy(inputText = text) }
     }
 
+    fun onImageSelected(image: AiPickedImage) {
+        _uiState.update { it.copy(pendingImage = image) }
+    }
+
+    fun clearPendingImage() {
+        _uiState.update { it.copy(pendingImage = null) }
+    }
+
+    fun onImagePickUnsupported() {
+        _uiState.update {
+            it.copy(feedbackMessage = "当前平台暂不支持从相册选择图片，请在 Android 端使用")
+        }
+    }
+
+    fun onImagePickError(message: String) {
+        _uiState.update {
+            it.copy(feedbackMessage = message)
+        }
+    }
+
     fun acknowledgeAiPrivacy() {
         viewModelScope.launch {
             aiConfigRepository.acknowledgePrivacy()
@@ -238,28 +261,32 @@ class AiAssistantViewModel(
         if (_uiState.value.isSending) return
         val rawText = overrideText ?: _uiState.value.inputText
         val trimmed = rawText.trim()
-        if (trimmed.isEmpty()) return
+        val attachedImage = if (overrideText == null) _uiState.value.pendingImage else null
+        if (trimmed.isEmpty() && attachedImage == null) return
 
         val historySnapshot = _uiState.value.messages
-            .filter { !it.isError && it.text.isNotBlank() }
+            .filter { !it.isError && (it.text.isNotBlank() || it.imageBitmap != null) }
             .takeLast(HISTORY_MESSAGE_LIMIT)
             .map { msg ->
+                val msgText = msg.text.ifBlank { "[用户发送了一张图片]" }
                 when (msg.sender) {
-                    ChatSender.USER -> AiChatMessage.user(msg.text)
-                    ChatSender.ASSISTANT -> AiChatMessage.assistant(msg.text)
+                    ChatSender.USER -> AiChatMessage.user(msgText)
+                    ChatSender.ASSISTANT -> AiChatMessage.assistant(msgText)
                 }
             }
 
         val userMessage = AssistantChatMessage(
             id = Uuid.random().toString(),
             sender = ChatSender.USER,
-            text = trimmed
+            text = trimmed,
+            imageBitmap = attachedImage?.previewBitmap
         )
 
         _uiState.update { state ->
             state.copy(
                 messages = state.messages + userMessage,
                 inputText = if (overrideText == null) "" else state.inputText,
+                pendingImage = if (overrideText == null) null else state.pendingImage,
                 isSending = true
             )
         }
@@ -296,14 +323,16 @@ class AiAssistantViewModel(
                 } else {
                     emptyList()
                 }
-                val endDateStr = LocalDate.fromEpochDays(today.toEpochDays() + EXAM_LOOKAHEAD_DAYS).toString()
-                val upcomingExams = if (tableId.isNotBlank()) {
-                    scheduleEventRepository.getUpcomingExamsFlow(tableId, today.toString())
-                        .first()
-                        .filter { it.date <= endDateStr }
+                val allExams = if (tableId.isNotBlank()) {
+                    scheduleEventRepository.getAllExams(tableId)
                 } else {
                     emptyList()
                 }
+                val todayStr = today.toString()
+                val endDateStr = LocalDate.fromEpochDays(today.toEpochDays() + EXAM_LOOKAHEAD_DAYS).toString()
+                val upcomingExams = allExams
+                    .filter { it.date >= todayStr && it.date <= endDateStr }
+                    .sortedWith(compareBy({ it.date }, { it.startTime.orEmpty() }))
 
                 val parsed = aiScheduleRecognizer.chatWithAssistant(
                     userMessage = trimmed,
@@ -315,7 +344,9 @@ class AiAssistantViewModel(
                     todayCourses = todayCourses,
                     upcomingExams = upcomingExams,
                     allCourses = allCourses,
-                    timeSlots = timeSlots
+                    timeSlots = timeSlots,
+                    userImageUrls = listOfNotNull(attachedImage?.dataUrl),
+                    allExams = allExams
                 )
 
                 if (parsed.intent == AiAssistantIntent.EMPTY_CLASSROOM) {
@@ -364,7 +395,11 @@ class AiAssistantViewModel(
                 val courseChanges = CourseChangePlanner.previewChanges(
                     coursesWithWeeks = allCourses,
                     changes = parsed.courseChanges,
-                    courseTableId = tableId
+                    courseTableId = tableId,
+                    existingExams = allExams,
+                    today = today,
+                    currentWeek = currentWeek,
+                    semesterStartDate = semesterStartDate
                 )
 
                 val assistantMessage = AssistantChatMessage(
@@ -387,7 +422,11 @@ class AiAssistantViewModel(
                 _uiState.update { it.copy(isSending = false) }
                 throw e
             } catch (e: Throwable) {
-                val errorText = aiScheduleRecognizer.toUserMessage(e, forAssistant = true)
+                val errorText = aiScheduleRecognizer.toUserMessage(
+                    error = e,
+                    forAssistant = true,
+                    hasImage = attachedImage != null
+                )
                 val needsConfig = e is AiClientException.InvalidConfig ||
                     e is AiClientException.AuthError ||
                     !aiAvailability.value.isReady
@@ -397,7 +436,7 @@ class AiAssistantViewModel(
                     text = errorText,
                     isError = true,
                     showConfigureAiAction = needsConfig,
-                    retryPrompt = if (!needsConfig) trimmed else null
+                    retryPrompt = if (!needsConfig && attachedImage == null) trimmed else null
                 )
                 _uiState.update { state ->
                     state.copy(
@@ -478,10 +517,22 @@ class AiAssistantViewModel(
 
         viewModelScope.launch {
             try {
+                val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+                val settings = appSettingsRepository.getAppSettingsOnce()
+                val tableId = settings.currentCourseTableId
+                val config = if (tableId.isNotBlank()) appSettingsRepository.getCourseConfigOnce(tableId) else null
+                val semesterStartDate = config?.semesterStartDate?.let {
+                    runCatching { LocalDate.parse(it) }.getOrNull()
+                }
+                val currentWeek = appSettingsRepository.calculateCurrentWeekFromDb().first()
+
                 val result = aiScheduleApplier.applySelections(
                     selectedCandidates = selectedEvents,
                     selectedCourseChanges = selectedChanges.map { it.change },
-                    allCourseChanges = message.courseChanges.map { it.change }
+                    allCourseChanges = message.courseChanges.map { it.change },
+                    today = today,
+                    currentWeek = currentWeek,
+                    semesterStartDate = semesterStartDate
                 )
 
                 updateMessage(messageId) { current ->
