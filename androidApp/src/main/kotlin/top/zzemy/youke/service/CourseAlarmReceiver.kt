@@ -7,7 +7,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
-import android.media.AudioManager
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -16,6 +15,7 @@ import androidx.core.content.getSystemService
 import top.zzemy.youke.MainActivity
 import top.zzemy.youke.R
 import top.zzemy.youke.data.model.AutoControlMode
+import top.zzemy.youke.data.model.resolveEffectiveAutoMode
 import top.zzemy.youke.widget.updateAllWidgets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,32 +43,31 @@ class CourseAlarmReceiver : BroadcastReceiver(), KoinComponent {
         const val DND_ACTION_END = "dnd_action_end"
 
         const val EXTRA_ALARM_SLOT_ID = "EXTRA_ALARM_SLOT_ID"
-        // 覆盖 50001 (DND) 到 50110 (Course Reminders)
-        private const val SLOT_START = 50001
+        const val EXTRA_ALARM_TRIGGER_TIME = "EXTRA_ALARM_TRIGGER_TIME"
+        // 覆盖 50000 (DND 基准) / 50001-50002 (DND) 到 50110 (Course Reminders)
+        private const val SLOT_START = 50000
         private const val SLOT_END = 50110
 
         const val ACTION_DISMISS_NOTIFICATION = "top.zzemy.youke.ACTION_DISMISS_NOTIFICATION"
+        const val ACTION_COURSE_REMIND = "top.zzemy.youke.ACTION_COURSE_REMIND"
 
         private const val ALARM_IDS_PREFS = "alarm_ids_prefs"
         private const val KEY_ACTIVE_ALARM_IDS = "active_alarm_ids"
         private const val TAG = "CourseAlarmReceiver"
 
-        fun toggleMode(context: Context, enableMode: Boolean, modeType: AutoControlMode) {
-            val audioManager = context.getSystemService<AudioManager>()
-            val notificationManager = context.getSystemService<NotificationManager>()
-            if (audioManager == null || notificationManager == null) return
-            if (!notificationManager.isNotificationPolicyAccessGranted) return
-            when (modeType) {
-                AutoControlMode.DND -> {
-                    notificationManager.setInterruptionFilter(
-                        if (enableMode) NotificationManager.INTERRUPTION_FILTER_PRIORITY
-                        else NotificationManager.INTERRUPTION_FILTER_ALL
-                    )
-                }
-                AutoControlMode.SILENT -> {
-                    audioManager.ringerMode = if (enableMode) AudioManager.RINGER_MODE_SILENT
-                    else AudioManager.RINGER_MODE_NORMAL
-                }
+        suspend fun toggleMode(context: Context, enableMode: Boolean, modeType: AutoControlMode?) {
+            if (enableMode) {
+                AutoModeController.enterMode(
+                    context = context,
+                    modeType = modeType,
+                    preferForegroundService = true
+                )
+            } else {
+                AutoModeController.exitOnClassEnd(
+                    context = context,
+                    configuredMode = modeType,
+                    preferForegroundService = true
+                )
             }
         }
     }
@@ -96,7 +95,10 @@ class CourseAlarmReceiver : BroadcastReceiver(), KoinComponent {
             CoroutineScope(Dispatchers.IO).launch {
                 try {
                     val appSettings = appSettingsRepository.getAppSettingsOnce()
-                    val modeToUse = appSettings.autoControlMode
+                    val modeToUse = resolveEffectiveAutoMode(
+                        autoModeEnabled = appSettings.autoModeEnabled,
+                        autoControlMode = appSettings.autoControlMode
+                    )
                     val isCompatMode = appSettings.compatWearableSync
 
                     if (!dndAction.isNullOrEmpty()) {
@@ -104,7 +106,13 @@ class CourseAlarmReceiver : BroadcastReceiver(), KoinComponent {
                             DND_ACTION_START -> toggleMode(ctx, true, modeToUse)
                             DND_ACTION_END -> {
                                 toggleMode(ctx, false, modeToUse)
-                                DndSchedulerWorker.enqueueWork(ctx)
+                                val triggerTime = intent.getLongExtra(EXTRA_ALARM_TRIGGER_TIME, 0L)
+                                val minRefMillis = if (triggerTime > 0L) triggerTime + 1_000L else 0L
+                                DndSchedulerWorker.enqueueWork(
+                                    context = ctx,
+                                    expedited = true,
+                                    minReferenceTimeMillis = minRefMillis
+                                )
                             }
                         }
                     } else {

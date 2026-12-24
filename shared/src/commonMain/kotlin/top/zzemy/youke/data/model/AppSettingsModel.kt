@@ -117,6 +117,17 @@ data class AutoModeOffset(
 )
 
 /**
+ * 自动模式运行时状态。
+ *
+ * @property ringerModeBeforeSilent 自动静音前的铃声模式（AudioManager.RINGER_MODE_*），null 表示当前未处于自动静音接管状态
+ * @property autoDndActive 当前勿扰是否由自动模式开启
+ */
+data class AutoModeState(
+    val ringerModeBeforeSilent: Int? = null,
+    val autoDndActive: Boolean = false,
+)
+
+/**
  * 应用全局设置业务模型（DataStore 专用）
  * 集中管理业务字段、存储键 (Keys) 以及默认值。
  */
@@ -175,6 +186,9 @@ data class AppSettingsModel(
 
     /** 开发者功能总开关（默认关闭） */
     val developerModeEnabled: Boolean = false,
+
+    /** 自动模式运行时状态 */
+    val autoModeState: AutoModeState = AutoModeState(),
 ) {
     /**
      * 将 DataStore 的 Key 定义在伴生对象中。
@@ -218,6 +232,10 @@ data class AppSettingsModel(
         val KEY_BACKGROUND_IMAGE_PATH_DARK = stringPreferencesKey("background_image_path_dark")
         /** 开发者模式总开关的存储键 */
         val KEY_DEVELOPER_MODE_ENABLED = booleanPreferencesKey("developer_mode_enabled")
+        /** 自动静音前铃声模式的存储键 */
+        val KEY_RINGER_MODE_BEFORE_SILENT = intPreferencesKey("ringer_mode_before_silent")
+        /** 自动勿扰当前是否激活的存储键 */
+        val KEY_AUTO_DND_ACTIVE = booleanPreferencesKey("auto_dnd_active")
 
         /**
          * 允许备份的 DataStore 键集合白名单。
@@ -271,6 +289,10 @@ data class AppSettingsModel(
                     dark = prefs[KEY_BACKGROUND_IMAGE_PATH_DARK] ?: d.backgroundImagePath.dark
                 ),
                 developerModeEnabled = prefs[KEY_DEVELOPER_MODE_ENABLED] ?: d.developerModeEnabled,
+                autoModeState = AutoModeState(
+                    ringerModeBeforeSilent = prefs[KEY_RINGER_MODE_BEFORE_SILENT],
+                    autoDndActive = prefs[KEY_AUTO_DND_ACTIVE] ?: d.autoModeState.autoDndActive
+                ),
             )
         }
     }

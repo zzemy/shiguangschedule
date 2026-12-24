@@ -11,6 +11,7 @@ import top.zzemy.youke.data.db.main.CourseTableConfig
 import top.zzemy.youke.data.db.main.CourseTableConfigDao
 import top.zzemy.youke.data.db.main.CourseTableDao
 import top.zzemy.youke.data.model.AppSettingsModel
+import top.zzemy.youke.data.model.AutoModeState
 import top.zzemy.youke.data.model.schedule_style.ScheduleGridStyleProto
 import top.zzemy.youke.tool.PlatformWidgetRefresher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -302,8 +303,36 @@ class AppSettingsRepository(
             prefs[AppSettingsModel.KEY_BACKGROUND_IMAGE_PATH_LIGHT] = newSettings.backgroundImagePath.light
             prefs[AppSettingsModel.KEY_BACKGROUND_IMAGE_PATH_DARK] = newSettings.backgroundImagePath.dark
             prefs[AppSettingsModel.KEY_DEVELOPER_MODE_ENABLED] = newSettings.developerModeEnabled
+            val ringerModeBeforeSilent = newSettings.autoModeState.ringerModeBeforeSilent
+            if (ringerModeBeforeSilent == null) {
+                prefs.remove(AppSettingsModel.KEY_RINGER_MODE_BEFORE_SILENT)
+            } else {
+                prefs[AppSettingsModel.KEY_RINGER_MODE_BEFORE_SILENT] = ringerModeBeforeSilent
+            }
+            prefs[AppSettingsModel.KEY_AUTO_DND_ACTIVE] = newSettings.autoModeState.autoDndActive
         }
         PlatformWidgetRefresher.refreshNextClassWidget()
+    }
+
+    /**
+     * 原子更新自动模式运行时状态（静音前铃声模式 / 自动勿扰激活标记）。
+     * 仅读写对应的两个偏好键，避免与用户设置页面写入产生竞态覆盖。
+     */
+    suspend fun updateAutoModeState(transform: (AutoModeState) -> AutoModeState) {
+        dataStore.edit { prefs ->
+            val current = AutoModeState(
+                ringerModeBeforeSilent = prefs[AppSettingsModel.KEY_RINGER_MODE_BEFORE_SILENT],
+                autoDndActive = prefs[AppSettingsModel.KEY_AUTO_DND_ACTIVE] ?: false,
+            )
+            val updated = transform(current)
+            val ringerMode = updated.ringerModeBeforeSilent
+            if (ringerMode == null) {
+                prefs.remove(AppSettingsModel.KEY_RINGER_MODE_BEFORE_SILENT)
+            } else {
+                prefs[AppSettingsModel.KEY_RINGER_MODE_BEFORE_SILENT] = ringerMode
+            }
+            prefs[AppSettingsModel.KEY_AUTO_DND_ACTIVE] = updated.autoDndActive
+        }
     }
 
     /**

@@ -71,6 +71,10 @@ class WidgetDataSynchronizer(
      */
     @OptIn(ExperimentalCoroutinesApi::class)
     private val syncFlow: Flow<Unit> = appSettingsRepository.getAppSettings()
+        .distinctUntilChanged { old, new ->
+            old.currentCourseTableId == new.currentCourseTableId &&
+                old.holidays == new.holidays
+        }
         .flatMapLatest { appSettings ->
             val tableId = appSettings.currentCourseTableId
 

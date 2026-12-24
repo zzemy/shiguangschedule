@@ -84,4 +84,11 @@
     <string name="widget_next_class_unknown_location">Location TBD</string>
     <string name="widget_next_class_unknown_exam_location">Room TBD</string>
     <string name="widget_next_class_loading">Loading next class...</string>
+
+    <string name="auto_mode_service_channel_name">Auto class mode switcher</string>
+    <string name="auto_mode_service_notification_title">Updating class silent mode</string>
+    <string name="auto_mode_zen_rule_name">Auto Class DND</string>
+    <string name="auto_mode_zen_rule_trigger_desc">Managed by YouKe</string>
+    <string name="auto_mode_zen_rule_active_summary">Class DND active</string>
+    <string name="auto_mode_zen_rule_inactive_summary">Class DND inactive</string>
 </resources>

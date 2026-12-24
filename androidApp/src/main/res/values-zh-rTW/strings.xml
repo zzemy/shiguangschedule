@@ -85,4 +85,11 @@
     <string name="widget_next_class_unknown_location">地點待定</string>
     <string name="widget_next_class_unknown_exam_location">考場待定</string>
     <string name="widget_next_class_loading">正在載入下節課...</string>
+
+    <string name="auto_mode_service_channel_name">上課自動模式切換</string>
+    <string name="auto_mode_service_notification_title">正在切換上課靜音狀態</string>
+    <string name="auto_mode_zen_rule_name">上課自動勿擾</string>
+    <string name="auto_mode_zen_rule_trigger_desc">由郵課自動管理</string>
+    <string name="auto_mode_zen_rule_active_summary">上課勿擾已啟用</string>
+    <string name="auto_mode_zen_rule_inactive_summary">上課勿擾已停用</string>
 </resources>

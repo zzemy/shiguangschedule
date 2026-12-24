@@ -1,8 +1,10 @@
 package top.zzemy.youke.data.sync
 
+import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.util.Log
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
@@ -77,16 +79,28 @@ internal fun enqueueCourseNotificationWorker(context: Context) {
 }
 
 /**
- * 开机广播接收器：设备重启后系统会清空所有 AlarmManager 闹钟，
- * 这里重新入队课程提醒与自动模式调度 Worker 以恢复闹钟。
+ * 开机/系统时间变更/应用更新/精确闹钟权限变更广播接收器：
+ * 重新调度课程提醒、恢复自动模式闹钟并校准当前自动模式状态。
  */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
-        Log.d("BootReceiver", "收到开机广播，重新调度课程提醒、自动模式闹钟与小组件刷新。")
+        val action = intent.action ?: return
+        val isExactAlarmPermissionChanged =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                action == AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
+        val isSupported = action == Intent.ACTION_BOOT_COMPLETED ||
+            action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+            action == Intent.ACTION_TIME_CHANGED ||
+            action == Intent.ACTION_TIMEZONE_CHANGED ||
+            isExactAlarmPermissionChanged
+        if (!isSupported) return
+
+        Log.i("BootReceiver", "收到系统事件 $action，正在恢复闹钟调度与自动模式状态校准。")
         enqueueCourseNotificationWorker(context)
-        DndSchedulerWorker.enqueueWork(context)
-        WidgetMidnightScheduler.scheduleNextMidnightRefresh(context)
-        WorkManagerHelper.enqueueWidgetRefreshNow(context)
+        DndSchedulerWorker.enqueueWork(context, expedited = true)
+        if (action == Intent.ACTION_BOOT_COMPLETED) {
+            WidgetMidnightScheduler.scheduleNextMidnightRefresh(context)
+            WorkManagerHelper.enqueueWidgetRefreshNow(context)
+        }
     }
 }
