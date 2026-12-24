@@ -36,9 +36,11 @@ import top.zzemy.youke.data.repository.TimeScheduleRepository
 import top.zzemy.youke.data.repository.WebVpnCredentialRepository
 import top.zzemy.youke.data.repository.WebVpnSession
 import top.zzemy.youke.tool.PlatformExamChangeNotifier
+import top.zzemy.youke.ui.jwglxt.SilentWebVpnLoginResult
 import top.zzemy.youke.ui.jwglxt.WebVpnBridgeMessage
 import top.zzemy.youke.ui.jwglxt.extractWebVpnBasePath
 import top.zzemy.youke.ui.jwglxt.extractWebVpnBaseUrl
+import top.zzemy.youke.ui.jwglxt.performSilentWebVpnLogin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -156,6 +158,7 @@ class ExamCenterViewModel(
     private var gradeJob: Job? = null
     private var scheduleJob: Job? = null
     private var classroomJob: Job? = null
+    private var silentWebVpnJob: Job? = null
     private var loadedClassroomCampusId: String? = null
     private val scheduleCacheBySemester = mutableMapOf<Pair<String, String>, Pair<JwglxtSchedule, Long>>()
 
@@ -189,6 +192,7 @@ class ExamCenterViewModel(
             hasSavedWebVpnCredential = hasSavedWebVpnCredential,
             silentWebVpnAutoAttempted = if (effectiveLoggedIn) false else _syncState.value.silentWebVpnAutoAttempted
         )
+        maybeStartSilentWebVpnLogin()
     }
 
     init {
@@ -239,6 +243,7 @@ class ExamCenterViewModel(
      */
     fun loginJwglxt(studentId: String, password: String) {
         initialRestoreJob.cancel()
+        silentWebVpnJob?.cancel()
         syncJob?.cancel()
         gradeJob?.cancel()
         scheduleJob?.cancel()
@@ -250,6 +255,8 @@ class ExamCenterViewModel(
                 errorMessage = null,
                 importMessage = null,
                 syncStatusMessage = null,
+                silentWebVpnLoggingIn = false,
+                silentWebVpnError = null,
                 silentWebVpnAutoAttempted = false
             )
             try {
@@ -263,6 +270,8 @@ class ExamCenterViewModel(
                     dataSourceMode = DATA_SOURCE_PERSONAL,
                     savedStudentId = trimmedId.takeIf { it.isNotEmpty() } ?: _syncState.value.savedStudentId,
                     needsWebVpnLoginPrompt = false,
+                    silentWebVpnLoggingIn = false,
+                    silentWebVpnError = null,
                     silentWebVpnAutoAttempted = false
                 )
                 syncPersonalExams()
@@ -281,6 +290,7 @@ class ExamCenterViewModel(
                     dataSourceMode = DATA_SOURCE_PUBLIC,
                     needsWebVpnLoginPrompt = isVpnOrNetworkFailure(msg)
                 )
+                maybeStartSilentWebVpnLogin()
             }
         }
     }
@@ -290,6 +300,7 @@ class ExamCenterViewModel(
      */
     fun logoutJwglxt() {
         initialRestoreJob.cancel()
+        silentWebVpnJob?.cancel()
         syncJob?.cancel()
         gradeJob?.cancel()
         scheduleJob?.cancel()
@@ -337,7 +348,9 @@ class ExamCenterViewModel(
             savedStudentId = null,
             pendingExamChanges = emptyList(),
             needsWebVpnLoginPrompt = false,
-            silentWebVpnAutoAttempted = false
+            silentWebVpnAutoAttempted = false,
+            silentWebVpnLoggingIn = false,
+            silentWebVpnError = null
         )
         loadedClassroomCampusId = null
         scheduleCacheBySemester.clear()
@@ -360,6 +373,120 @@ class ExamCenterViewModel(
                 .getOrDefault(false)
             if (_syncState.value.hasSavedWebVpnCredential != hasSaved) {
                 _syncState.value = _syncState.value.copy(hasSavedWebVpnCredential = hasSaved)
+            }
+            if (hasSaved) {
+                maybeStartSilentWebVpnLogin()
+            }
+        }
+    }
+
+    /**
+     * 当需要 WebVPN 登录且本地已保存加密凭据时，在后台静默完成一次 WebVPN 登录，
+     * 成功后直接写入会话并刷新个人考试、成绩与课表，不跳转占用前台页面。
+     */
+    fun maybeStartSilentWebVpnLogin() {
+        val current = _syncState.value
+        if (!current.needsWebVpnLoginPrompt ||
+            current.jwglxtLoggedIn ||
+            current.jwglxtBusy ||
+            !current.hasSavedWebVpnCredential ||
+            current.silentWebVpnAutoAttempted ||
+            current.silentWebVpnLoggingIn ||
+            silentWebVpnJob?.isActive == true
+        ) {
+            return
+        }
+
+        _syncState.value = current.copy(
+            silentWebVpnLoggingIn = true,
+            silentWebVpnError = null,
+            silentWebVpnAutoAttempted = true
+        )
+
+        silentWebVpnJob = viewModelScope.launch {
+            try {
+                val credential = runCatching { webVpnCredentialRepository.load() }.getOrNull()
+                if (credential == null || credential.studentId.isBlank() || credential.password.isEmpty()) {
+                    _syncState.value = _syncState.value.copy(
+                        hasSavedWebVpnCredential = false,
+                        silentWebVpnLoggingIn = false,
+                        silentWebVpnError = null
+                    )
+                    return@launch
+                }
+
+                when (val result = performSilentWebVpnLogin(credential.studentId, credential.password)) {
+                    is SilentWebVpnLoginResult.Success -> {
+                        val nowMillis = Clock.System.now().toEpochMilliseconds()
+                        val basePath = extractWebVpnBasePath(result.baseUrl)
+                            ?: result.baseUrl.trim().trimEnd('/')
+                        val fullBaseUrl = extractWebVpnBaseUrl(result.baseUrl)
+                            ?: JwglxtClient.buildWebVpnUrl(basePath, "").trimEnd('/')
+
+                        withContext(NonCancellable) {
+                            runCatching {
+                                jwglxtSessionRepository.saveWebVpnSession(
+                                    WebVpnSession(
+                                        baseUrl = basePath,
+                                        cookie = result.cookies.trim(),
+                                        savedAt = nowMillis
+                                    )
+                                )
+                            }
+                            runCatching {
+                                jwglxtClient.applyWebVpnSession(
+                                    rawCookies = result.cookies,
+                                    webVpnBaseUrl = fullBaseUrl,
+                                    studentId = credential.studentId
+                                )
+                            }
+                            runCatching {
+                                jwglxtSessionRepository.saveStudentId(credential.studentId)
+                            }
+                        }
+
+                        val trimmedId = credential.studentId.trim()
+                        _syncState.value = _syncState.value.copy(
+                            jwglxtLoggedIn = true,
+                            jwglxtBusy = false,
+                            jwglxtError = null,
+                            jwglxtSessionSource = JwglxtSession.SOURCE_WEBVPN,
+                            dataSourceMode = DATA_SOURCE_PERSONAL,
+                            source = EXAM_SOURCE_JWGLXT,
+                            tableHasClassColumn = false,
+                            savedStudentId = trimmedId.takeIf { it.isNotEmpty() }
+                                ?: _syncState.value.savedStudentId,
+                            needsWebVpnLoginPrompt = false,
+                            silentWebVpnLoggingIn = false,
+                            silentWebVpnError = null,
+                            silentWebVpnAutoAttempted = true
+                        )
+
+                        refreshPersonalExams(resetSilentRetry = false)
+                        loadGrades(force = true, resetSilentRetry = false)
+                        loadSchedule(force = true, silentErrors = true, resetSilentRetry = false)
+                    }
+
+                    is SilentWebVpnLoginResult.Failure -> {
+                        _syncState.value = _syncState.value.copy(
+                            silentWebVpnLoggingIn = false,
+                            silentWebVpnError = result.message,
+                            silentWebVpnAutoAttempted = true,
+                            needsWebVpnLoginPrompt = true
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                _syncState.value = _syncState.value.copy(silentWebVpnLoggingIn = false)
+                throw e
+            } catch (e: Exception) {
+                val msg = extractErrorMessage(e, "后台静默登录失败，请手动通过 WebVPN 登录")
+                _syncState.value = _syncState.value.copy(
+                    silentWebVpnLoggingIn = false,
+                    silentWebVpnError = msg,
+                    silentWebVpnAutoAttempted = true,
+                    needsWebVpnLoginPrompt = true
+                )
             }
         }
     }
@@ -412,6 +539,7 @@ class ExamCenterViewModel(
         studentId: String
     ): Result<Unit> {
         initialRestoreJob.cancel()
+        silentWebVpnJob?.cancel()
         syncJob?.cancel()
         gradeJob?.cancel()
         scheduleJob?.cancel()
@@ -641,7 +769,9 @@ class ExamCenterViewModel(
             pendingExamChanges = if (detectedChanges.isNotEmpty()) detectedChanges else _syncState.value.pendingExamChanges,
             needsWebVpnLoginPrompt = false,
             hasSavedWebVpnCredential = hasSavedCredential,
-            silentWebVpnAutoAttempted = false
+            silentWebVpnAutoAttempted = false,
+            silentWebVpnLoggingIn = false,
+            silentWebVpnError = null
         )
         if (_syncState.value.schedule == null) {
             loadSchedule(silentErrors = true)
@@ -655,11 +785,13 @@ class ExamCenterViewModel(
      * 仅在已登录状态下执行；默认 4 小时内命中本地缓存则不发起网络请求，
      * 传入 `force = true` 时强制刷新最新成绩并写入缓存。
      */
-    fun loadGrades(force: Boolean = false) {
+    fun loadGrades(force: Boolean = false, resetSilentRetry: Boolean = true) {
         if (!force && gradeJob?.isActive == true) return
         if (force) {
             gradeJob?.cancel()
-            resetSilentWebVpnAutoAttempt()
+            if (resetSilentRetry) {
+                resetSilentWebVpnAutoAttempt()
+            }
         }
 
         gradeJob = viewModelScope.launch {
@@ -725,6 +857,7 @@ class ExamCenterViewModel(
                         missingGradeSemesters = missingSemesters,
                         needsWebVpnLoginPrompt = isVpnOrNetworkFailure(message)
                     )
+                    maybeStartSilentWebVpnLogin()
                     return@launch
                 }
 
@@ -774,6 +907,7 @@ class ExamCenterViewModel(
                         needsWebVpnLoginPrompt = isVpnOrNetworkFailure(message)
                     )
                 }
+                maybeStartSilentWebVpnLogin()
             }
         }
     }
@@ -807,11 +941,17 @@ class ExamCenterViewModel(
      * 仅在已登录状态下执行；默认 30 分钟内已拉取过且学期一致则直接复用内存结果，
      * 传入 `force = true` 时强制向教务系统重新拉取最新课表。
      */
-    fun loadSchedule(force: Boolean = false, silentErrors: Boolean = false) {
+    fun loadSchedule(
+        force: Boolean = false,
+        silentErrors: Boolean = false,
+        resetSilentRetry: Boolean = true
+    ) {
         if (!force && scheduleJob?.isActive == true) return
         if (force) {
             scheduleJob?.cancel()
-            resetSilentWebVpnAutoAttempt()
+            if (resetSilentRetry) {
+                resetSilentWebVpnAutoAttempt()
+            }
         }
 
         scheduleJob = viewModelScope.launch {
@@ -906,6 +1046,7 @@ class ExamCenterViewModel(
                         dataSourceMode = DATA_SOURCE_PUBLIC,
                         needsWebVpnLoginPrompt = true
                     )
+                    maybeStartSilentWebVpnLogin()
                 } else if (silentErrors) {
                     _syncState.value = _syncState.value.copy(scheduleLoading = false)
                 } else {
@@ -914,6 +1055,7 @@ class ExamCenterViewModel(
                         scheduleError = message,
                         needsWebVpnLoginPrompt = isVpnOrNetworkFailure(message)
                     )
+                    maybeStartSilentWebVpnLogin()
                 }
             }
         }
@@ -1050,6 +1192,7 @@ class ExamCenterViewModel(
                         needsWebVpnLoginPrompt = isVpnOrNetworkFailure(message)
                     )
                 }
+                maybeStartSilentWebVpnLogin()
             }
         }
     }
@@ -1167,8 +1310,10 @@ class ExamCenterViewModel(
     /**
      * 手动触发同步已登录账号的个人考试安排。
      */
-    fun refreshPersonalExams() {
-        resetSilentWebVpnAutoAttempt()
+    fun refreshPersonalExams(resetSilentRetry: Boolean = true) {
+        if (resetSilentRetry) {
+            resetSilentWebVpnAutoAttempt()
+        }
         syncJob?.cancel()
         syncJob = viewModelScope.launch {
             initialRestoreJob.join()
@@ -1252,6 +1397,7 @@ class ExamCenterViewModel(
                     errorMessage = if (silentErrors && !isWebVpnExpired) null else message,
                     needsWebVpnLoginPrompt = true
                 )
+                maybeStartSilentWebVpnLogin()
             } else if (silentErrors) {
                 _syncState.value = _syncState.value.copy(
                     isQuerying = false,
@@ -1268,6 +1414,7 @@ class ExamCenterViewModel(
                     dataSourceMode = DATA_SOURCE_PERSONAL,
                     needsWebVpnLoginPrompt = isVpnOrNetworkFailure(message)
                 )
+                maybeStartSilentWebVpnLogin()
             }
         }
     }
@@ -1421,6 +1568,7 @@ class ExamCenterViewModel(
                     myCoursesLoaded = false,
                     needsWebVpnLoginPrompt = true
                 )
+                maybeStartSilentWebVpnLogin()
             }
         }
     }
@@ -1989,7 +2137,9 @@ data class ExamCenterSyncUiState(
     val pendingExamChanges: List<ExamArrangementChange> = emptyList(),
     val needsWebVpnLoginPrompt: Boolean = false,
     val hasSavedWebVpnCredential: Boolean = false,
-    val silentWebVpnAutoAttempted: Boolean = false
+    val silentWebVpnAutoAttempted: Boolean = false,
+    val silentWebVpnLoggingIn: Boolean = false,
+    val silentWebVpnError: String? = null
 )
 
 /**

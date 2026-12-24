@@ -6,6 +6,7 @@ import top.zzemy.youke.data.db.main.CourseWithWeeks
 import top.zzemy.youke.ui.exam.computeCurrentSectionLinePosition
 import top.zzemy.youke.ui.exam.countTodayWeekCourses
 import top.zzemy.youke.ui.exam.findNextUpcomingCourse
+import top.zzemy.youke.ui.exam.isLegacyAutoScheduleRemark
 import top.zzemy.youke.ui.exam.layoutJwglxtScheduleWeek
 import top.zzemy.youke.ui.exam.planJwglxtScheduleImport
 import top.zzemy.youke.ui.exam.summarizeScheduleForImport
@@ -389,5 +390,180 @@ class JwglxtScheduleTest {
         val inserted2 = plan.toInsert[1]
         assertEquals(inserted1.course.colorInt, inserted2.course.colorInt)
         assertEquals(listOf(2, 4, 6, 8, 10, 12, 14, 16), inserted2.weeks)
+        assertNull(inserted1.course.remark)
+        assertNull(inserted2.course.remark)
+    }
+
+    @Test
+    fun planJwglxtScheduleImport_omitsTeachingClassRemarkAndCleansLegacyRemarks() {
+        val existingWithLegacyCampusAndCode = CourseWithWeeks(
+            course = Course(
+                id = "c-legacy-1",
+                courseTableId = "table-1",
+                name = "大学英语",
+                teacher = "赵老师",
+                position = "教2-201",
+                day = 1,
+                startSection = 1,
+                endSection = 2,
+                isCustomTime = false,
+                customStartTime = null,
+                customEndTime = null,
+                colorInt = 2,
+                remark = "仙林 · (2026-2027-1)-LX1021F6S-LXY00006-1"
+            ),
+            weeks = (1..16).map { CourseWeek("c-legacy-1", it) }
+        )
+        val existingWithLegacyCodeOnly = CourseWithWeeks(
+            course = Course(
+                id = "c-legacy-2",
+                courseTableId = "table-1",
+                name = "线性代数",
+                teacher = "钱老师",
+                position = "教3-105",
+                day = 2,
+                startSection = 3,
+                endSection = 4,
+                isCustomTime = false,
+                customStartTime = null,
+                customEndTime = null,
+                colorInt = 4,
+                remark = "(2026-2027-1)-MA1002-02"
+            ),
+            weeks = (1..16).map { CourseWeek("c-legacy-2", it) }
+        )
+        val existingWithUserRemarkUnchanged = CourseWithWeeks(
+            course = Course(
+                id = "c-user-skip",
+                courseTableId = "table-1",
+                name = "物理实验",
+                teacher = "孙老师",
+                position = "实验楼301",
+                day = 4,
+                startSection = 5,
+                endSection = 6,
+                isCustomTime = false,
+                customStartTime = null,
+                customEndTime = null,
+                colorInt = 1,
+                remark = "记得穿实验服"
+            ),
+            weeks = (1..8).map { CourseWeek("c-user-skip", it) }
+        )
+        val existingWithUserRemarkUpdated = CourseWithWeeks(
+            course = Course(
+                id = "c-user-update",
+                courseTableId = "table-1",
+                name = "计算机网络",
+                teacher = "周老师",
+                position = "教1-101",
+                day = 5,
+                startSection = 7,
+                endSection = 8,
+                isCustomTime = false,
+                customStartTime = null,
+                customEndTime = null,
+                colorInt = 6,
+                remark = "带笔记本电脑"
+            ),
+            weeks = (1..16).map { CourseWeek("c-user-update", it) }
+        )
+
+        val entries = listOf(
+            // 教室/教师/周次完全一致，但带有旧自动备注 -> 触发更新并清空 remark
+            JwglxtScheduleEntry(
+                courseName = "大学英语",
+                teacher = "赵老师",
+                classroom = "教2-201",
+                campus = "仙林",
+                className = "(2026-2027-1)-LX1021F6S-LXY00006-1",
+                weekday = 1,
+                startSection = 1,
+                endSection = 2,
+                weeks = (1..16).toSet(),
+                weekText = "1-16周"
+            ),
+            // 仅含教学班代码的旧备注 -> 触发更新并清空 remark
+            JwglxtScheduleEntry(
+                courseName = "线性代数",
+                teacher = "钱老师",
+                classroom = "教3-105",
+                weekday = 2,
+                startSection = 3,
+                endSection = 4,
+                weeks = (1..16).toSet(),
+                weekText = "1-16周"
+            ),
+            // 用户手写备注且信息未变 -> 跳过并保留原备注
+            JwglxtScheduleEntry(
+                courseName = "物理实验",
+                teacher = "孙老师",
+                classroom = "实验楼301",
+                campus = "仙林",
+                className = "(2026-2027-1)-PH101-01",
+                weekday = 4,
+                startSection = 5,
+                endSection = 6,
+                weeks = (1..8).toSet(),
+                weekText = "1-8周"
+            ),
+            // 用户手写备注且教室变化 -> 更新教室同时保留用户备注
+            JwglxtScheduleEntry(
+                courseName = "计算机网络",
+                teacher = "周老师",
+                classroom = "教2-408",
+                campus = "仙林",
+                className = "(2026-2027-1)-CS301-01",
+                weekday = 5,
+                startSection = 7,
+                endSection = 8,
+                weeks = (1..16).toSet(),
+                weekText = "1-16周"
+            ),
+            // 新导入课程带 campus 与教学班代码 -> remark 必须为 null
+            JwglxtScheduleEntry(
+                courseName = "编译原理",
+                teacher = "吴老师",
+                classroom = "教4-102",
+                campus = "仙林",
+                className = "(2026-2027-1)-CS401-03",
+                weekday = 3,
+                startSection = 1,
+                endSection = 2,
+                weeks = (1..16).toSet(),
+                weekText = "1-16周"
+            )
+        )
+
+        var seq = 0
+        val plan = planJwglxtScheduleImport(
+            entries = entries,
+            existingCourses = listOf(
+                existingWithLegacyCampusAndCode,
+                existingWithLegacyCodeOnly,
+                existingWithUserRemarkUnchanged,
+                existingWithUserRemarkUpdated
+            ),
+            courseTableId = "table-1",
+            idGenerator = { "new-${++seq}" }
+        )
+
+        assertEquals(1, plan.skippedCount)
+        assertEquals(3, plan.updatedCount)
+        assertEquals(1, plan.insertedCount)
+
+        val updatedById = plan.toUpdate.associateBy { it.course.id }
+        assertNull(updatedById.getValue("c-legacy-1").course.remark)
+        assertNull(updatedById.getValue("c-legacy-2").course.remark)
+        assertEquals("带笔记本电脑", updatedById.getValue("c-user-update").course.remark)
+        assertEquals("教2-408", updatedById.getValue("c-user-update").course.position)
+
+        val inserted = plan.toInsert.single()
+        assertEquals("编译原理", inserted.course.name)
+        assertNull(inserted.course.remark)
+
+        assertTrue(isLegacyAutoScheduleRemark("仙林 · (2026-2027-1)-LX1021F6S-LXY00006-1"))
+        assertTrue(isLegacyAutoScheduleRemark("(2026-2027-1)-LX1021F6S-LXY00006-1"))
+        assertFalse(isLegacyAutoScheduleRemark("记得穿实验服"))
     }
 }

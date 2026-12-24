@@ -72,6 +72,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -103,6 +104,8 @@ import youke.shared.generated.resources.arrow_drop_down_24px
 import youke.shared.generated.resources.close_24px
 import youke.shared.generated.resources.delete_24px
 import youke.shared.generated.resources.refresh_24px
+import youke.shared.generated.resources.visibility_24px
+import youke.shared.generated.resources.visibility_off_24px
 import kotlin.math.abs
 import kotlin.math.round
 import kotlin.time.Instant
@@ -282,24 +285,6 @@ fun ExamCenterScreen(
         viewModel.checkUpdates()
     }
 
-    LaunchedEffect(
-        state.needsWebVpnLoginPrompt,
-        state.jwglxtLoggedIn,
-        state.jwglxtBusy,
-        state.hasSavedWebVpnCredential,
-        state.silentWebVpnAutoAttempted
-    ) {
-        if (state.needsWebVpnLoginPrompt &&
-            !state.jwglxtLoggedIn &&
-            !state.jwglxtBusy &&
-            state.hasSavedWebVpnCredential &&
-            !state.silentWebVpnAutoAttempted
-        ) {
-            viewModel.markSilentWebVpnAutoAttempted()
-            onNavigate(Destination.JwglxtWebVpn)
-        }
-    }
-
     LaunchedEffect(selectedTab, state.jwglxtLoggedIn) {
         if (selectedTab == JwglxtTab.GRADE && state.jwglxtLoggedIn) {
             viewModel.loadGrades()
@@ -428,6 +413,16 @@ fun ExamCenterScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                if (state.silentWebVpnLoggingIn || (!state.jwglxtLoggedIn && !state.silentWebVpnError.isNullOrBlank())) {
+                    item(key = "silent_webvpn_status") {
+                        SilentWebVpnStatusBanner(
+                            loggingIn = state.silentWebVpnLoggingIn,
+                            errorMessage = state.silentWebVpnError,
+                            onOpenWebVpn = openWebVpnLogin
+                        )
+                    }
+                }
+
                 item(key = "jwglxt_card") {
                     JwglxtAccountCard(
                         loggedIn = state.jwglxtLoggedIn,
@@ -1249,6 +1244,69 @@ fun ExamCenterScreen(
 }
 
 @Composable
+private fun SilentWebVpnStatusBanner(
+    loggingIn: Boolean,
+    errorMessage: String?,
+    onOpenWebVpn: () -> Unit
+) {
+    if (loggingIn) {
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+            ),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+                Text(
+                    text = "正在后台静默登录教务系统…",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+    } else if (!errorMessage.isNullOrBlank()) {
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer
+            ),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = onOpenWebVpn) {
+                    Text("去 WebVPN 登录")
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun JwglxtAccountCard(
     loggedIn: Boolean,
     busy: Boolean,
@@ -1344,12 +1402,36 @@ private fun JwglxtAccountCard(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                var passwordVisible by rememberSaveable { mutableStateOf(false) }
+
                 OutlinedTextField(
                     value = password,
                     onValueChange = onPasswordChange,
                     label = { Text("密码") },
                     enabled = !busy,
-                    visualTransformation = PasswordVisualTransformation(),
+                    visualTransformation = if (passwordVisible) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { passwordVisible = !passwordVisible },
+                            enabled = !busy
+                        ) {
+                            Icon(
+                                painter = painterResource(
+                                    if (passwordVisible) {
+                                        Res.drawable.visibility_off_24px
+                                    } else {
+                                        Res.drawable.visibility_24px
+                                    }
+                                ),
+                                contentDescription = if (passwordVisible) "隐藏密码" else "显示密码",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     keyboardOptions = KeyboardOptions(

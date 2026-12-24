@@ -56,6 +56,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -80,6 +81,8 @@ import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.a11y_back
 import youke.shared.generated.resources.arrow_back_24px
 import youke.shared.generated.resources.arrow_drop_down_24px
+import youke.shared.generated.resources.visibility_24px
+import youke.shared.generated.resources.visibility_off_24px
 
 private const val NJUPT_WEBVPN_ENTRY_URL = "https://vpn.njupt.edu.cn:8443/"
 private const val AUTO_LOGIN_STAGE_TIMEOUT_MILLIS = 20_000L
@@ -727,12 +730,36 @@ private fun AutoLoginCard(
                         modifier = Modifier.fillMaxWidth()
                     )
 
+                    var passwordVisible by rememberSaveable { mutableStateOf(false) }
+
                     OutlinedTextField(
                         value = password,
                         onValueChange = onPasswordChange,
                         label = { Text("密码") },
                         placeholder = { Text("请输入统一身份认证密码") },
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (passwordVisible) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { passwordVisible = !passwordVisible },
+                                enabled = !isRunning
+                            ) {
+                                Icon(
+                                    painter = painterResource(
+                                        if (passwordVisible) {
+                                            Res.drawable.visibility_off_24px
+                                        } else {
+                                            Res.drawable.visibility_24px
+                                        }
+                                    ),
+                                    contentDescription = if (passwordVisible) "隐藏密码" else "显示密码",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        },
                         singleLine = true,
                         enabled = !isRunning,
                         shape = RoundedCornerShape(10.dp),

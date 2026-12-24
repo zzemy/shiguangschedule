@@ -43,21 +43,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import top.zzemy.youke.data.di.TargetPlatform
 import top.zzemy.youke.data.di.isPlatformSupported
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
 import org.koin.compose.viewmodel.koinViewModel
 import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.a11y_back
 import youke.shared.generated.resources.arrow_back_24px
+import youke.shared.generated.resources.visibility_24px
+import youke.shared.generated.resources.visibility_off_24px
 
 private val TIMEOUT_OPTIONS = listOf(15, 25, 40, 60)
 
@@ -274,6 +281,8 @@ fun AiSettingsScreen(
                     )
 
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        var apiKeyVisible by rememberSaveable { mutableStateOf(false) }
+
                         OutlinedTextField(
                             value = state.apiKeyInput,
                             onValueChange = viewModel::onApiKeyInputChanged,
@@ -287,7 +296,26 @@ fun AiSettingsScreen(
                                     }
                                 )
                             },
-                            visualTransformation = PasswordVisualTransformation(),
+                            visualTransformation = if (apiKeyVisible) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            trailingIcon = {
+                                IconButton(onClick = { apiKeyVisible = !apiKeyVisible }) {
+                                    Icon(
+                                        painter = painterResource(
+                                            if (apiKeyVisible) {
+                                                Res.drawable.visibility_off_24px
+                                            } else {
+                                                Res.drawable.visibility_24px
+                                            }
+                                        ),
+                                        contentDescription = if (apiKeyVisible) "隐藏密钥" else "显示密钥",
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             supportingText = {

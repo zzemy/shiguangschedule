@@ -169,6 +169,19 @@ private data class ScheduleImportDedupKey(
     val startSection: Int
 )
 
+private val LEGACY_TEACHING_CLASS_REGEX = Regex("""\(\d{4}-\d{4}-\d+\)-?""")
+private val LEGACY_CAMPUS_PREFIX_REGEX = Regex("""^.+?\s*·\s*\(\d{4}-\d{4}-""")
+
+/**
+ * 判断课程备注是否为早期版本自动导入时生成的「校区 · 教学班代码」格式备注。
+ */
+internal fun isLegacyAutoScheduleRemark(remark: String): Boolean {
+    val trimmed = remark.trim()
+    if (trimmed.isEmpty()) return false
+    return LEGACY_TEACHING_CLASS_REGEX.containsMatchIn(trimmed) ||
+        LEGACY_CAMPUS_PREFIX_REGEX.containsMatchIn(trimmed)
+}
+
 /**
  * 汇总待导入教务课表的课程门数（按课程名去重）与排课时段总数。
  */
@@ -243,10 +256,7 @@ internal fun planJwglxtScheduleImport(
         val newWeeks = entry.weeks.filter { it > 0 }.distinct().sorted()
         val newWeeksSet = newWeeks.toSet()
         val newCredit = entry.credit?.trim()?.toFloatOrNull()
-        val newRemark = listOfNotNull(
-            entry.campus?.trim()?.takeIf { it.isNotEmpty() },
-            entry.className?.trim()?.takeIf { it.isNotEmpty() }
-        ).joinToString(" · ").take(300).ifBlank { null }
+        val newRemark: String? = null
 
         val existing = existingByKey[key]
         if (existing != null) {
@@ -257,10 +267,20 @@ internal fun planJwglxtScheduleImport(
             val sameSections = !existing.course.isCustomTime &&
                 existing.course.startSection == startSec &&
                 existing.course.endSection == endSec
+            val existingRemark = existing.course.remark?.trim()?.takeIf { it.isNotEmpty() }
+            val legacyRemarkForEntry = listOfNotNull(
+                entry.campus?.trim()?.takeIf { it.isNotEmpty() },
+                entry.className?.trim()?.takeIf { it.isNotEmpty() }
+            ).joinToString(" · ").take(300).ifBlank { null }
+            val hasLegacyRemark = existingRemark != null && (
+                isLegacyAutoScheduleRemark(existingRemark) ||
+                    (legacyRemarkForEntry != null && existingRemark == legacyRemarkForEntry)
+                )
 
-            if (samePosition && sameTeacher && sameWeeks && sameSections) {
+            if (samePosition && sameTeacher && sameWeeks && sameSections && !hasLegacyRemark) {
                 skippedCount++
             } else {
+                val resolvedRemark = newRemark ?: if (hasLegacyRemark) null else existing.course.remark
                 val updatedCourse = existing.course.copy(
                     courseTableId = courseTableId,
                     name = courseName,
@@ -273,7 +293,7 @@ internal fun planJwglxtScheduleImport(
                     customStartTime = null,
                     customEndTime = null,
                     credit = newCredit ?: existing.course.credit,
-                    remark = newRemark ?: existing.course.remark
+                    remark = resolvedRemark
                 )
                 val updatedPlan = PlannedCourseUpsert(course = updatedCourse, weeks = newWeeks)
                 if (key in toInsertMap) {
