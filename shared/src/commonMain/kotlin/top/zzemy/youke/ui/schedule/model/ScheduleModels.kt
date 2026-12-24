@@ -23,7 +23,9 @@ data class MergedCourseBlock(
     val needsProportionalRendering: Boolean = false,
     val isVisualDemoted: Boolean = false,
     val nonActiveRanges: List<Pair<Float, Float>> = emptyList(),
-    val clusterCourses: List<CourseWithWeeks> = emptyList()
+    val clusterCourses: List<CourseWithWeeks> = emptyList(),
+    val startMinutes: Int? = null,
+    val endMinutes: Int? = null
 )
 
 data class WeeklyScheduleUiState(
@@ -52,7 +54,9 @@ data class WeeklyScheduleUiState(
 internal data class NormalizedCourse(
     val raw: CourseWithWeeks,
     val start: Float,
-    val end: Float
+    val end: Float,
+    val startMinutes: Int,
+    val endMinutes: Int
 )
 
 internal data class ScheduleConfigPackage(

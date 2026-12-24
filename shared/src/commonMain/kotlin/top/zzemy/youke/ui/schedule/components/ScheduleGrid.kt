@@ -16,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -214,34 +215,47 @@ fun ScheduleGrid(
                     Layout(
                     content = {
                         visibleSchedulables.forEach { item ->
-                            val isExpanded = state.expandedItem != null && state.expandedItem?.parentBlock === item.parentBlock
-
-                            Box(
-                                modifier = Modifier
-                                    .padding(style.courseBlockOuterPadding)
-                                    .zIndex(
-                                        if (isExpanded) 100f
-                                        else if (item.stackCount > 1) (item.stackCount - item.stackRank).toFloat()
-                                        else 0f
-                                    )
-                                    .then(
-                                        if (!isExpanded) {
-                                            Modifier.pointerInput(item) {
-                                                detectTapGestures(
-                                                    onTap = { actions.onCourseBlockClicked(item.parentBlock) },
-                                                    onLongPress = {
-                                                        state.expandedItem = item
-                                                        actions.onHoldStateChanged(true)
-                                                    }
-                                                )
-                                            }
-                                        } else {
-                                            Modifier.pointerInput(item) {
-                                                detectTapGestures(onTap = { state.expandedItem = null; actions.onHoldStateChanged(false) })
-                                            }
-                                        }
-                                    )
+                            key(
+                                item.courseWrapper.course.id,
+                                item.columnIndex,
+                                item.subColumnIndex,
+                                item.startSection,
+                                item.endSection,
+                                item.stackRank
                             ) {
+                                val isExpanded = state.expandedItem != null && state.expandedItem?.parentBlock === item.parentBlock
+                                val duration = (item.endSection - item.startSection).coerceAtLeast(0.01f)
+                                // 短时擦边事件不挤占主课列宽时允许在尾端轻微叠加：较短的本周事件置于上层以便完整展示与点击
+                                val itemZIndex = if (isExpanded) {
+                                    100f
+                                } else {
+                                    val activeBase = if (item.parentBlock.isVisualDemoted) 0f else 50f
+                                    val shorterOnTop = (24f - duration).coerceIn(0f, 24f)
+                                    activeBase + shorterOnTop
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .padding(style.courseBlockOuterPadding)
+                                        .zIndex(itemZIndex)
+                                        .then(
+                                            if (!isExpanded) {
+                                                Modifier.pointerInput(item) {
+                                                    detectTapGestures(
+                                                        onTap = { actions.onCourseBlockClicked(item.parentBlock) },
+                                                        onLongPress = {
+                                                            state.expandedItem = item
+                                                            actions.onHoldStateChanged(true)
+                                                        }
+                                                    )
+                                                }
+                                            } else {
+                                                Modifier.pointerInput(item) {
+                                                    detectTapGestures(onTap = { state.expandedItem = null; actions.onHoldStateChanged(false) })
+                                                }
+                                            }
+                                        )
+                                ) {
                                 CourseBlock(
                                     courseWrapper = item.courseWrapper,
                                     isVisualDemoted = item.parentBlock.isVisualDemoted,
@@ -390,6 +404,7 @@ fun ScheduleGrid(
                                         }
                                     )
                                 }
+                            }
                             }
                         }
                     },

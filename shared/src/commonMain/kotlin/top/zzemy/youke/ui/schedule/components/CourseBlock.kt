@@ -7,7 +7,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -89,7 +91,9 @@ fun CourseBlock(
 
     // 字体大小保持原设计
     val s13 = (13 * style.fontScale).sp
+    val s11 = (11 * style.fontScale).sp
     val s10 = (10 * style.fontScale).sp
+    val s9 = (9 * style.fontScale).sp
 
     // 核心分支逻辑：判断 24小时模式 与 节次模式 的时间文本渲染
     val customStartTime = course.customStartTime
@@ -166,51 +170,100 @@ fun CourseBlock(
             .clip(shape)
             .background(color = blockColor)
     ) {
-        // 课程文字内容容器
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(style.courseBlockInnerPadding)
-                .padding(top = badgeTopPadding),
-            horizontalAlignment = horizontalAlignment,
-            verticalArrangement = verticalArrangement
-        ) {
-            if (timeTextToShow != null) {
-                Text(
-                    text = timeTextToShow,
-                    fontSize = s10,
-                    color = secondaryTextColor,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = textAlign,
-                    style = TextStyle(lineHeight = 1.em)
-                )
-            }
-
-            Text(
-                text = course.name,
-                fontSize = s13,
-                fontWeight = FontWeight.Bold,
-                color = textColor,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = textAlign,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false),
-                style = TextStyle(lineHeight = 1.2.em)
-            )
-
-            if (!style.hideTeacher) {
-                val teacher = course.teacher
-                if (teacher.isNotBlank()) {
-                    Text(text = teacher, fontSize = s10, color = textColor, textAlign = textAlign, overflow = TextOverflow.Ellipsis, style = TextStyle(lineHeight = 1.em))
+        // 课程文字内容容器：极短紧凑块（如节次模式下 12:00 考试）采用单行横排，避免仅显示时间碎片而挤没标题
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isCompactHeight = maxHeight < 36.dp
+            if (isCompactHeight) {
+                val compactEndPadding = if (showStackBadge) {
+                    style.courseBlockInnerPadding + 24.dp
+                } else {
+                    style.courseBlockInnerPadding
                 }
-            }
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(
+                            start = style.courseBlockInnerPadding,
+                            end = compactEndPadding,
+                            top = 1.dp,
+                            bottom = 1.dp
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = if (style.textAlignCenterHorizontal) {
+                        Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+                    } else {
+                        Arrangement.spacedBy(4.dp)
+                    }
+                ) {
+                    Text(
+                        text = course.name,
+                        fontSize = s11,
+                        fontWeight = FontWeight.Bold,
+                        color = textColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                        style = TextStyle(lineHeight = 1.1.em)
+                    )
+                    if (timeTextToShow != null) {
+                        Text(
+                            text = timeTextToShow,
+                            fontSize = s9,
+                            color = secondaryTextColor,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            style = TextStyle(lineHeight = 1.em)
+                        )
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(style.courseBlockInnerPadding)
+                        .padding(top = badgeTopPadding),
+                    horizontalAlignment = horizontalAlignment,
+                    verticalArrangement = verticalArrangement
+                ) {
+                    if (timeTextToShow != null) {
+                        Text(
+                            text = timeTextToShow,
+                            fontSize = s10,
+                            color = secondaryTextColor,
+                            fontWeight = FontWeight.SemiBold,
+                            textAlign = textAlign,
+                            style = TextStyle(lineHeight = 1.em)
+                        )
+                    }
 
-            if (!style.hideLocation) {
-                val position = course.position
-                if (position.isNotBlank()) {
-                    val prefix = if (style.removeLocationAt) "" else "@"
-                    Text(text = "$prefix$position", fontSize = s10, color = textColor, textAlign = textAlign, overflow = TextOverflow.Ellipsis, style = TextStyle(lineHeight = 1.em))
+                    Text(
+                        text = course.name,
+                        fontSize = s13,
+                        fontWeight = FontWeight.Bold,
+                        color = textColor,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = textAlign,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
+                        style = TextStyle(lineHeight = 1.2.em)
+                    )
+
+                    if (!style.hideTeacher) {
+                        val teacher = course.teacher
+                        if (teacher.isNotBlank()) {
+                            Text(text = teacher, fontSize = s10, color = textColor, textAlign = textAlign, overflow = TextOverflow.Ellipsis, style = TextStyle(lineHeight = 1.em))
+                        }
+                    }
+
+                    if (!style.hideLocation) {
+                        val position = course.position
+                        if (position.isNotBlank()) {
+                            val prefix = if (style.removeLocationAt) "" else "@"
+                            Text(text = "$prefix$position", fontSize = s10, color = textColor, textAlign = textAlign, overflow = TextOverflow.Ellipsis, style = TextStyle(lineHeight = 1.em))
+                        }
+                    }
                 }
             }
         }

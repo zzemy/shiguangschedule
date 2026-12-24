@@ -132,6 +132,7 @@ class StackLayoutTest {
     fun transitiveOverlapDoesNotMergeNonOverlappingCoursesIntoSameStack() {
         val math = courseWithWeeks("math", "高等数学", listOf(10), day = 3, startSection = 3, endSection = 4)
         val ai = courseWithWeeks("ai", "人工智能", listOf(10), day = 3, startSection = 3, endSection = 5)
+        // 11:45 - 13:00 与 ai 第 5 节（11:30 - 12:15）真实重叠 30 分钟（0.667 节）
         val exam = courseWithWeeks(
             id = "exam",
             name = "[考试] C语言阶段考试",
@@ -140,15 +141,15 @@ class StackLayoutTest {
             startSection = null,
             endSection = null,
             isCustomTime = true,
-            customStartTime = "12:00",
-            customEndTime = "13:15"
+            customStartTime = "11:45",
+            customEndTime = "13:00"
         )
         // 即使上游传入了包含三者的传递 cluster，堆叠布局也只把真正互叠的 math+ai 分为一组
         val transitiveCluster = listOf(math, ai, exam)
         val merged = listOf(
             block(math, isDemoted = false, cluster = transitiveCluster, day = 3, startSection = 2f, endSection = 4f, subColumn = 0f, totalColumns = 2f),
             block(ai, isDemoted = false, cluster = transitiveCluster, day = 3, startSection = 2f, endSection = 5f, subColumn = 1f, totalColumns = 2f),
-            block(exam, isDemoted = false, cluster = transitiveCluster, day = 3, startSection = 4.667f, endSection = 5f, subColumn = 0f, totalColumns = 2f)
+            block(exam, isDemoted = false, cluster = transitiveCluster, day = 3, startSection = 4.333f, endSection = 5f, subColumn = 0f, totalColumns = 2f)
         )
 
         val defaultStacked = calculateSingleSchedulables(
@@ -166,7 +167,7 @@ class StackLayoutTest {
         assertEquals(mathDefault.stackClusterKey, aiDefault.stackClusterKey)
         assertEquals(setOf("math", "ai"), mathDefault.parentBlock.clusterCourses.map { it.course.id }.toSet())
 
-        // 考试仅与 ai 第 5 节尾重叠，不应被串进 math 的堆叠组或徽标
+        // 考试仅与 ai 第 5 节尾显著重叠，不应被串进 math 的堆叠组或徽标
         assertEquals(1, examDefault.stackCount)
         assertEquals(1, examDefault.conflictCount)
         assertFalse(examDefault.isStackTop)
@@ -176,7 +177,7 @@ class StackLayoutTest {
         assertEquals(1, mathDefault.subColumnCount)
         assertEquals(1, examDefault.subColumnCount)
 
-        // 若用户把 ai(3-5) 置顶，ai 与 exam 在第 5 节重叠，二者应并排分列显示而非堆叠混组
+        // 若用户把 ai(3-5) 置顶，ai 与 exam 在第 5 节重叠 30 分钟，二者应并排分列显示而非堆叠混组
         val aiTopOrder = StackClusterOrder(
             clusterKey = StackOrderUtils.clusterKey(3, listOf("math", "ai")),
             courseIds = listOf("ai", "math")
@@ -196,6 +197,56 @@ class StackLayoutTest {
         assertEquals(2, aiTopItem.subColumnCount)
         assertEquals(2, examSideItem.subColumnCount)
         assertNotEquals(aiTopItem.subColumnIndex, examSideItem.subColumnIndex)
+    }
+
+    @Test
+    fun fifteenMinuteTailTouchExamDoesNotStackOrNarrowMainCourses() {
+        val math = courseWithWeeks("math", "高等数学A(I)上", listOf(18), day = 3, startSection = 3, endSection = 5)
+        val ai = courseWithWeeks("ai", "人工智能导论及其Python应用", listOf(18), day = 3, startSection = 3, endSection = 4)
+        val exam = courseWithWeeks(
+            id = "exam",
+            name = "[考试] C语言阶段考试",
+            weeks = listOf(18),
+            day = 3,
+            startSection = null,
+            endSection = null,
+            isCustomTime = true,
+            customStartTime = "12:00",
+            customEndTime = "13:15"
+        )
+        // 即使上游传入污染过的 3 项 cluster，堆叠布局也按 >=20 分钟阈值剔除 15 分钟擦边考试
+        val pollutedCluster = listOf(math, ai, exam)
+        val items = calculateSingleSchedulables(
+            mergedCourses = listOf(
+                block(math, isDemoted = false, cluster = pollutedCluster, day = 3, startSection = 2f, endSection = 5f)
+                    .copy(startMinutes = 9 * 60 + 50, endMinutes = 12 * 60 + 15),
+                block(ai, isDemoted = false, cluster = pollutedCluster, day = 3, startSection = 2f, endSection = 4f)
+                    .copy(startMinutes = 9 * 60 + 50, endMinutes = 11 * 60 + 25),
+                block(exam, isDemoted = false, cluster = pollutedCluster, day = 3, startSection = 4.667f, endSection = 5f)
+                    .copy(startMinutes = 12 * 60, endMinutes = 13 * 60 + 15)
+            ),
+            firstDayOfWeek = 1,
+            showWeekends = true,
+            stackConflictCourses = true
+        )
+
+        val mathItem = items.single { it.courseWrapper.course.id == "math" }
+        val aiItem = items.single { it.courseWrapper.course.id == "ai" }
+        val examItem = items.single { it.courseWrapper.course.id == "exam" }
+
+        assertTrue(mathItem.isStackTop)
+        assertEquals(2, mathItem.stackCount)
+        assertEquals(2, mathItem.conflictCount)
+        assertEquals(1, mathItem.subColumnCount)
+        assertEquals(listOf("math", "ai"), mathItem.parentBlock.clusterCourses.map { it.course.id })
+        assertFalse(aiItem.isStackTop)
+
+        assertFalse(examItem.isStackTop)
+        assertEquals(1, examItem.stackCount)
+        assertEquals(1, examItem.conflictCount)
+        assertEquals(1, examItem.subColumnCount)
+        assertEquals("", examItem.stackClusterKey)
+        assertEquals(listOf("exam"), examItem.parentBlock.clusterCourses.map { it.course.id })
     }
 
     @Test
@@ -231,6 +282,7 @@ class StackLayoutTest {
     @Test
     fun directOverlapWithScheduleEventProducesConflictBadgeAndCleanPopupEntries() {
         val ai = courseWithWeeks("ai", "人工智能", listOf(10), day = 3, startSection = 3, endSection = 5)
+        // 11:45 - 13:00 与第 5 节（11:30 - 12:15）真实重叠 30 分钟（>= 20 分钟）
         val exam = courseWithWeeks(
             id = "exam",
             name = "[考试] C语言阶段考试",
@@ -239,13 +291,13 @@ class StackLayoutTest {
             startSection = null,
             endSection = null,
             isCustomTime = true,
-            customStartTime = "12:00",
-            customEndTime = "13:15"
+            customStartTime = "11:45",
+            customEndTime = "13:00"
         )
         val items = calculateSingleSchedulables(
             mergedCourses = listOf(
                 block(ai, isDemoted = false, cluster = listOf(ai, exam), day = 3, startSection = 2f, endSection = 5f),
-                block(exam, isDemoted = false, cluster = listOf(ai, exam), day = 3, startSection = 4.667f, endSection = 5f)
+                block(exam, isDemoted = false, cluster = listOf(ai, exam), day = 3, startSection = 4.333f, endSection = 5f)
             ),
             firstDayOfWeek = 1,
             showWeekends = true,
@@ -260,7 +312,7 @@ class StackLayoutTest {
             wrapper.course.toStackOrderEntry(dayText = "周三", sectionSuffix = "节", color = Color.Gray)
         }
         assertEquals(listOf("ai", "exam"), popupEntries.map { it.courseId })
-        assertEquals(listOf("周三 · 3-5节", "周三 · 12:00 - 13:15"), popupEntries.map { it.subtitle })
+        assertEquals(listOf("周三 · 3-5节", "周三 · 11:45 - 13:00"), popupEntries.map { it.subtitle })
     }
 
     @Test
