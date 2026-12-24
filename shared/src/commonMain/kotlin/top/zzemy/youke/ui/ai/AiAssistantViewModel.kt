@@ -9,14 +9,19 @@ import top.zzemy.youke.data.api.ai.AiScheduleRecognizer
 import top.zzemy.youke.data.api.exam.JwglxtClassroom
 import top.zzemy.youke.data.api.exam.classroomFavoriteKey
 import top.zzemy.youke.data.api.exam.isClassroomFavorite
+import top.zzemy.youke.data.db.main.CourseWithWeeks
+import top.zzemy.youke.data.db.main.ScheduleEvent
+import top.zzemy.youke.data.db.main.TimeSlot
 import top.zzemy.youke.data.nlp.AiAssistantIntent
 import top.zzemy.youke.data.nlp.AiScheduleApplier
 import top.zzemy.youke.data.nlp.AiScheduleCandidate
 import top.zzemy.youke.data.nlp.AiScheduleEventConverter
+import top.zzemy.youke.data.nlp.AiSchedulePromptBuilder
 import top.zzemy.youke.data.nlp.CourseChangePlanner
 import top.zzemy.youke.data.nlp.CourseChangePreviewItem
 import top.zzemy.youke.data.nlp.EmptyClassroomIntentParser
 import top.zzemy.youke.data.nlp.ResolvedEmptyClassroomQuery
+import top.zzemy.youke.data.nlp.SmartScheduleParser
 import top.zzemy.youke.data.repository.AiConfigRepository
 import top.zzemy.youke.data.repository.AppSettingsRepository
 import top.zzemy.youke.data.repository.CourseTableRepository
@@ -76,6 +81,7 @@ data class AssistantChatMessage(
     val id: String,
     val sender: ChatSender,
     val text: String,
+    val timestamp: String = "",
     val imageBitmap: ImageBitmap? = null,
     val isError: Boolean = false,
     val showConfigureAiAction: Boolean = false,
@@ -122,8 +128,52 @@ data class AssistantContextSummary(
     val tableName: String = "",
     val currentWeek: Int? = null,
     val todayCourseCount: Int = 0,
+    val todayMakeupCount: Int = 0,
+    val todayOtherEventCount: Int = 0,
     val upcomingExamCount: Int = 0
 )
+
+internal fun buildAssistantContextSummary(
+    tableName: String,
+    currentWeek: Int?,
+    todayCourses: List<CourseWithWeeks>,
+    todayEvents: List<ScheduleEvent>,
+    timeSlots: List<TimeSlot> = emptyList(),
+    upcomingExamsCount: Int = 0
+): AssistantContextSummary {
+    val dedupEvents = AiSchedulePromptBuilder.deduplicateTodayEvents(
+        todayCourses = todayCourses,
+        todayEvents = todayEvents,
+        timeSlots = timeSlots
+    )
+    val makeupCount = dedupEvents.count {
+        it.type.equals(SmartScheduleParser.TYPE_MAKEUP, ignoreCase = true)
+    }
+    val otherEventCount = dedupEvents.count {
+        !it.type.equals(SmartScheduleParser.TYPE_MAKEUP, ignoreCase = true)
+    }
+    return AssistantContextSummary(
+        tableName = tableName,
+        currentWeek = currentWeek,
+        todayCourseCount = todayCourses.size + makeupCount,
+        todayMakeupCount = makeupCount,
+        todayOtherEventCount = otherEventCount,
+        upcomingExamCount = upcomingExamsCount
+    )
+}
+
+internal fun formatTodaySummaryText(summary: AssistantContextSummary): String {
+    val base = if (summary.todayMakeupCount > 0) {
+        "今日 ${summary.todayCourseCount} 节课（含 ${summary.todayMakeupCount} 节补课）"
+    } else {
+        "今日 ${summary.todayCourseCount} 节课"
+    }
+    return if (summary.todayOtherEventCount > 0) {
+        "$base · ${summary.todayOtherEventCount} 项日程/考试"
+    } else {
+        base
+    }
+}
 
 data class AiAssistantUiState(
     val messages: List<AssistantChatMessage> = emptyList(),
@@ -177,23 +227,27 @@ class AiAssistantViewModel(
             combine(
                 courseTableRepository.getAllCourseTables(),
                 appSettingsRepository.calculateCurrentWeekFromDb(),
-                scheduleEventRepository.getUpcomingExamsFlow(tableId, today.toString())
-            ) { tables, week, exams ->
-                Triple(tables, week, exams)
-            }.flatMapLatest { (tables, week, exams) ->
-                val coursesFlow = if (week != null && !isHoliday) {
-                    courseTableRepository.getCoursesForDay(tableId, week, today.dayOfWeek.isoDayNumber)
+                scheduleEventRepository.getUpcomingExamsFlow(tableId, today.toString()),
+                scheduleEventRepository.getEventsForDateFlow(tableId, today.toString()),
+                timeScheduleRepository.observeEffectiveTimeSlots(tableId, today)
+            ) { tables, week, exams, todayEvents, timeSlots ->
+                SummarySnapshot(tables, week, exams, todayEvents, timeSlots)
+            }.flatMapLatest { snapshot ->
+                val coursesFlow = if (snapshot.week != null && !isHoliday) {
+                    courseTableRepository.getCoursesForDay(tableId, snapshot.week, today.dayOfWeek.isoDayNumber)
                 } else {
                     flowOf(emptyList())
                 }
                 coursesFlow.map { todayCourses ->
-                    val tableName = tables.firstOrNull { it.id == tableId }?.name.orEmpty()
-                    val upcomingExamsCount = exams.count { it.date <= endDateStr }
-                    AssistantContextSummary(
+                    val tableName = snapshot.tables.firstOrNull { it.id == tableId }?.name.orEmpty()
+                    val upcomingExamsCount = snapshot.exams.count { it.date <= endDateStr }
+                    buildAssistantContextSummary(
                         tableName = tableName,
-                        currentWeek = week,
-                        todayCourseCount = todayCourses.size,
-                        upcomingExamCount = upcomingExamsCount
+                        currentWeek = snapshot.week,
+                        todayCourses = todayCourses,
+                        todayEvents = snapshot.todayEvents,
+                        timeSlots = snapshot.timeSlots,
+                        upcomingExamsCount = upcomingExamsCount
                     )
                 }
             }
@@ -279,6 +333,7 @@ class AiAssistantViewModel(
             id = Uuid.random().toString(),
             sender = ChatSender.USER,
             text = trimmed,
+            timestamp = currentTimeHHmm(),
             imageBitmap = attachedImage?.previewBitmap
         )
 
@@ -329,6 +384,11 @@ class AiAssistantViewModel(
                     emptyList()
                 }
                 val todayStr = today.toString()
+                val todayEvents = if (tableId.isNotBlank()) {
+                    scheduleEventRepository.getEventsForDateFlow(tableId, todayStr).first()
+                } else {
+                    emptyList()
+                }
                 val endDateStr = LocalDate.fromEpochDays(today.toEpochDays() + EXAM_LOOKAHEAD_DAYS).toString()
                 val upcomingExams = allExams
                     .filter { it.date >= todayStr && it.date <= endDateStr }
@@ -346,7 +406,8 @@ class AiAssistantViewModel(
                     allCourses = allCourses,
                     timeSlots = timeSlots,
                     userImageUrls = listOfNotNull(attachedImage?.dataUrl),
-                    allExams = allExams
+                    allExams = allExams,
+                    todayEvents = todayEvents
                 )
 
                 if (parsed.intent == AiAssistantIntent.EMPTY_CLASSROOM) {
@@ -367,6 +428,7 @@ class AiAssistantViewModel(
                         id = messageId,
                         sender = ChatSender.ASSISTANT,
                         text = replyText,
+                        timestamp = currentTimeHHmm(),
                         classroomQuery = AssistantClassroomQueryResult(
                             resolvedQuery = resolvedQuery,
                             status = AssistantClassroomQueryStatus.Loading
@@ -406,6 +468,7 @@ class AiAssistantViewModel(
                     id = Uuid.random().toString(),
                     sender = ChatSender.ASSISTANT,
                     text = parsed.reply,
+                    timestamp = currentTimeHHmm(),
                     courseChanges = courseChanges,
                     selectedCourseChangeIds = courseChanges.filter { it.canApply }.map { it.id }.toSet(),
                     events = candidates,
@@ -434,6 +497,7 @@ class AiAssistantViewModel(
                     id = Uuid.random().toString(),
                     sender = ChatSender.ASSISTANT,
                     text = errorText,
+                    timestamp = currentTimeHHmm(),
                     isError = true,
                     showConfigureAiAction = needsConfig,
                     retryPrompt = if (!needsConfig && attachedImage == null) trimmed else null
@@ -691,4 +755,17 @@ class AiAssistantViewModel(
             )
         }
     }
+
+    private fun currentTimeHHmm(): String {
+        val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).time
+        return "${now.hour.toString().padStart(2, '0')}:${now.minute.toString().padStart(2, '0')}"
+    }
+
+    private data class SummarySnapshot(
+        val tables: List<top.zzemy.youke.data.db.main.CourseTable>,
+        val week: Int?,
+        val exams: List<ScheduleEvent>,
+        val todayEvents: List<ScheduleEvent>,
+        val timeSlots: List<TimeSlot>
+    )
 }

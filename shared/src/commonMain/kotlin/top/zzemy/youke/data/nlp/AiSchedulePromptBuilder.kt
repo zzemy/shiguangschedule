@@ -184,14 +184,17 @@ object AiSchedulePromptBuilder {
         todayCourses: List<CourseWithWeeks> = emptyList(),
         upcomingExams: List<ScheduleEvent> = emptyList(),
         allCourses: List<CourseWithWeeks> = emptyList(),
-        timeSlots: List<TimeSlot> = emptyList()
+        timeSlots: List<TimeSlot> = emptyList(),
+        todayEvents: List<ScheduleEvent> = emptyList()
     ): String {
         val weekdayCn = weekdayNameCn(today.dayOfWeek)
         val semesterStartText = semesterStartDate?.toString() ?: "未设置"
         val currentWeekText = currentWeek?.let { "第${it}周" } ?: "未知"
         val tableNameText = courseTableName?.trim()?.takeIf { it.isNotEmpty() } ?: "当前课表"
         val sectionTable = formatSectionTimeTable()
+        val dedupEvents = deduplicateTodayEvents(todayCourses, todayEvents, timeSlots)
         val todayCoursesText = formatTodayCoursesContext(todayCourses, timeSlots)
+        val todayEventsText = formatTodayEventsContext(dedupEvents, timeSlots)
         val upcomingExamsText = formatUpcomingExamsContext(upcomingExams)
         val allCoursesText = formatCoursesContext(allCourses)
 
@@ -207,6 +210,8 @@ object AiSchedulePromptBuilder {
             appendLine("- 南邮标准节次作息：$sectionTable")
             appendLine("- 今日课程列表：")
             appendLine(todayCoursesText)
+            appendLine("- 今日日程/补课/考试事件列表（含补课 MAKEUP、考试 EXAM、日常日程 DAILY）：")
+            appendLine(todayEventsText)
             appendLine("- 未来约30天已导入/已同步的考试：")
             appendLine(upcomingExamsText)
             appendLine("- 当前课表课程总览（用于匹配调课/停课/补课/改教室）：")
@@ -280,7 +285,11 @@ object AiSchedulePromptBuilder {
             )
             appendLine()
             appendLine("对话与解析规则：")
-            appendLine("1. 若用户在提问或闲聊（如“今天有什么课？”“下周有什么考试？”），设置 intent=\"CHAT\"，依据上方注入上下文在 reply 中直接给出简洁中文回答，emptyClassroomQuery 填 null，events 和 courseChanges 均返回 []。")
+            appendLine("1. 若用户在提问或闲聊（如“今天有什么课？”“今天的安排？”“下周有什么考试？”），设置 intent=\"CHAT\"，依据上方注入上下文在 reply 中直接给出简洁中文回答，emptyClassroomQuery 填 null，events 和 courseChanges 均返回 []。")
+            appendLine("   - 回答“今天有什么课/今天的安排”时，必须合并今日事件与今日课程列表（同时考虑「今日课程列表」与「今日日程/补课/考试事件列表」，不要漏掉任何一项）：")
+            appendLine("     * 补课（MAKEUP）即使不在常规课程表周次内，也必须算作今天的课并明确标注“[补课]”（例如：今天共 5 节课，含 1 节补课：[补课] Python 实验课 18:30-20:05（第10-11节）@计算机学科楼108）；")
+            appendLine("     * 今日的考试（EXAM）和日常日程（DAILY）也必须一并说明；")
+            appendLine("     * 若今日事件与今日课程在时间上冲突或重叠，必须把两者都列出并提醒用户存在时间冲突/重叠。")
             appendLine("2. 若用户在查询空教室/自习教室/可借用教室（如“周三下午哪里有空教室”“明天 3-4 节仙林有空教室吗”“第17周周五 1-2 节空教室”），设置 intent=\"EMPTY_CLASSROOM\"，在 emptyClassroomQuery 中尽量提取 date/week/weekday/period/startSection/endSection/campus/building/minSeats/onlyBorrowable，reply 简短说明即将为其查询空教室，events 和 courseChanges 均返回 []。")
             appendLine("3. 严禁编造上方上下文与用户输入中未出现的课程、考试、教室、教师、时间或座位号；上下文没有时如实说明暂无记录。")
             appendLine("4. 若用户粘贴了日程或调课/停课/补课/改教室/加删课/改考试通知，或发送了课表/通知/考试截图，设置 intent=\"SCHEDULE_OR_CHANGE\"，在 reply 中简要说明识别结果与注意事项（提示确认预览后应用），并把结构化提案放入 events / courseChanges；emptyClassroomQuery 填 null。")
@@ -323,6 +332,120 @@ object AiSchedulePromptBuilder {
             val locText = course.position.trim().takeIf { it.isNotEmpty() } ?: "未填写地点"
             val teacherText = course.teacher.trim().takeIf { it.isNotEmpty() } ?: "未填写教师"
             "  - ${course.name} | $sectionText$clockText | 地点:$locText | 教师:$teacherText"
+        }
+    }
+
+    /**
+     * 过滤掉与今日课程列表中已存在的伪课程重复的事件（同 id 或同 `[补课]/[考试]` 伪课程名称与起止时间），
+     * 但保留与常规课程时间重叠的独立补课/考试/日程事件以便提示冲突。
+     */
+    internal fun deduplicateTodayEvents(
+        todayCourses: List<CourseWithWeeks>,
+        todayEvents: List<ScheduleEvent>,
+        timeSlots: List<TimeSlot> = emptyList()
+    ): List<ScheduleEvent> {
+        if (todayEvents.isEmpty()) return emptyList()
+        val courseIds = todayCourses.map { it.course.id }.toSet()
+        val slotMap = timeSlots.associateBy { it.number }
+        val pseudoSignatures = todayCourses.mapNotNull { item ->
+            val name = item.course.name.trim()
+            val strippedName = when {
+                name.startsWith("[补课]") -> name.removePrefix("[补课]").trim()
+                name.startsWith("[考试]") -> name.removePrefix("[考试]").trim()
+                name.startsWith("[日程]") -> name.removePrefix("[日程]").trim()
+                else -> null
+            } ?: return@mapNotNull null
+            val resolvedStart = item.course.customStartTime
+                ?: item.course.startSection?.let { slotMap[it]?.startTime ?: defaultSectionStart(it) }
+                ?: ""
+            val resolvedEnd = item.course.customEndTime
+                ?: item.course.endSection?.let { slotMap[it]?.endTime ?: defaultSectionEnd(it) }
+                ?: ""
+            Triple(
+                strippedName.lowercase(),
+                resolvedStart,
+                resolvedEnd
+            )
+        }.toSet()
+
+        return todayEvents.filter { event ->
+            if (event.id in courseIds) return@filter false
+            val sig = Triple(
+                event.title.trim().lowercase(),
+                event.startTime.orEmpty(),
+                event.endTime.orEmpty()
+            )
+            sig !in pseudoSignatures
+        }
+    }
+
+    internal fun formatTodayEventsContext(
+        events: List<ScheduleEvent>,
+        timeSlots: List<TimeSlot> = emptyList()
+    ): String {
+        if (events.isEmpty()) return "  （今日无补课、考试或日程事件）"
+        return events.joinToString("\n") { event ->
+            val (typeTag, typeLabel) = when (event.type.uppercase()) {
+                SmartScheduleParser.TYPE_MAKEUP -> "[补课]" to "补课(MAKEUP)"
+                SmartScheduleParser.TYPE_EXAM -> "[考试]" to "考试(EXAM)"
+                SmartScheduleParser.TYPE_DAILY -> "[日程]" to "日程(DAILY)"
+                else -> "[${event.type}]" to event.type
+            }
+            val sectionHint = resolveSectionHint(event.startTime, event.endTime, timeSlots)
+            val timeText = when {
+                !event.startTime.isNullOrBlank() && !event.endTime.isNullOrBlank() ->
+                    buildString {
+                        append("${event.startTime}-${event.endTime}")
+                        if (sectionHint != null) append(" ($sectionHint)")
+                    }
+                !event.startTime.isNullOrBlank() -> "${event.startTime}起"
+                else -> "全天"
+            }
+            val locText = event.location?.trim()?.takeIf { it.isNotEmpty() } ?: "未填写地点"
+            val extraParts = buildList {
+                event.teacher?.trim()?.takeIf { it.isNotEmpty() }?.let { add("教师:$it") }
+                event.detail?.trim()?.takeIf { it.isNotEmpty() }?.let { add("备注:$it") }
+                if (event.type.equals(SmartScheduleParser.TYPE_DAILY, ignoreCase = true) && event.isCompleted) {
+                    add("状态:已完成")
+                }
+            }
+            val extraSuffix = if (extraParts.isNotEmpty()) " | ${extraParts.joinToString(" | ")}" else ""
+            "  - $typeTag ${event.title} | 类型:$typeLabel | 时间:$timeText | 地点:$locText$extraSuffix"
+        }
+    }
+
+    private fun resolveSectionHint(
+        startTime: String?,
+        endTime: String?,
+        timeSlots: List<TimeSlot>
+    ): String? {
+        if (startTime.isNullOrBlank() || endTime.isNullOrBlank()) return null
+        val matchedFromSlots = if (timeSlots.isNotEmpty()) {
+            val startNum = timeSlots.firstOrNull { it.startTime == startTime }?.number
+            val endNum = timeSlots.firstOrNull { it.endTime == endTime }?.number
+            if (startNum != null && endNum != null && startNum <= endNum) {
+                startNum to endNum
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+        val matched = matchedFromSlots ?: run {
+            val startIdx = SmartScheduleParser.SECTION_TIME_RANGES.indexOfFirst { (s, _) ->
+                formatMinutes(s) == startTime
+            }
+            val endIdx = SmartScheduleParser.SECTION_TIME_RANGES.indexOfFirst { (_, e) ->
+                formatMinutes(e) == endTime
+            }
+            if (startIdx >= 0 && endIdx >= startIdx) {
+                (startIdx + 1) to (endIdx + 1)
+            } else {
+                null
+            }
+        }
+        return matched?.let { (start, end) ->
+            if (start == end) "第${start}节" else "第${start}-${end}节"
         }
     }
 

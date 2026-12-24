@@ -19,16 +19,18 @@ data class AiAssistantParsedResponse(
     val events: List<AiParsedEvent> = emptyList(),
     val courseChanges: List<AiParsedCourseChange> = emptyList(),
     val intent: AiAssistantIntent = AiAssistantIntent.GENERAL,
-    val emptyClassroomParams: AiEmptyClassroomParams? = null
+    val emptyClassroomParams: AiEmptyClassroomParams? = null,
+    val isPlainTextFallback: Boolean = false
 )
 
 /**
- * 容错型 AI 助手 JSON 响应解析器。
+ * 容错型 AI 助手响应解析器。
  *
  * 期望结构：
  * `{"intent": "CHAT|SCHEDULE_OR_CHANGE|EMPTY_CLASSROOM", "reply": "...", "emptyClassroomQuery": {...}, "events": [...], "courseChanges": [...]}`。
- * 对 `<think>` 块、Markdown 代码围栏、缺失字段（如省略 `intent`/`emptyClassroomQuery`/`events`/`courseChanges`）做容错处理，
- * 并在非法 JSON 或完全无效结构时抛出可读中文 [AiScheduleParseException]。
+ * 对 `<think>` 块、Markdown 代码围栏、缺失字段（如省略 `intent`/`emptyClassroomQuery`/`events`/`courseChanges`）做容错处理；
+ * 若模型返回非空且可用的纯文本（无 JSON 结构）时，剥离 `<think>` 与代码围栏后按 `CHAT` 对话文本正常返回；
+ * 仅在空响应、乱码、损坏 JSON 或无效结构时抛出可读中文 [AiScheduleParseException]。
  */
 object AiAssistantResponseParser {
 
@@ -36,6 +38,9 @@ object AiAssistantResponseParser {
         ignoreUnknownKeys = true
         isLenient = true
     }
+
+    private val THINK_BLOCK_REGEX = Regex("""(?is)<think>[\s\S]*?</think>""")
+    private val CODE_FENCE_REGEX = Regex("""```([a-zA-Z0-9_-]*)\s*([\s\S]*?)\s*```""")
 
     /**
      * 解析模型原始输出为 [Result]<[AiAssistantParsedResponse]>。
@@ -48,7 +53,16 @@ object AiAssistantResponseParser {
      * 解析模型原始输出为 [AiAssistantParsedResponse]，失败时抛出 [AiScheduleParseException]。
      */
     fun parseOrThrow(rawResponse: String): AiAssistantParsedResponse {
-        val jsonPayload = AiScheduleResponseParser.extractJsonPayload(rawResponse)
+        val withoutThink = THINK_BLOCK_REGEX.replace(rawResponse, "").trim()
+        if (withoutThink.isEmpty()) {
+            throw AiScheduleParseException("AI 返回内容为空")
+        }
+
+        val jsonPayload = extractAssistantJsonPayloadOrNull(withoutThink)
+        if (jsonPayload == null) {
+            return buildPlainTextFallback(withoutThink)
+        }
+
         val root = try {
             json.parseToJsonElement(jsonPayload)
         } catch (e: Throwable) {
@@ -111,8 +125,97 @@ object AiAssistantResponseParser {
             events = parsedEvents,
             courseChanges = parsedCourseChanges,
             intent = parsedIntent,
-            emptyClassroomParams = emptyClassroomParams
+            emptyClassroomParams = emptyClassroomParams,
+            isPlainTextFallback = false
         )
+    }
+
+    /**
+     * 尝试从响应中提取助手 JSON 负载；若确认是无 JSON 的普通纯文本则返回 null 以便降级为纯文本回复。
+     * 若发现明确意图为 JSON 但损坏/不完整的结构，则抛出 [AiScheduleParseException]。
+     */
+    private fun extractAssistantJsonPayloadOrNull(withoutThink: String): String? {
+        val fenceMatch = CODE_FENCE_REGEX.find(withoutThink)
+        if (fenceMatch != null) {
+            val lang = fenceMatch.groupValues[1].trim().lowercase()
+            val body = fenceMatch.groupValues[2].trim()
+            val isExplicitJsonFence = lang == "json"
+            val bodyFirstObj = body.indexOf('{')
+            val bodyLastObj = body.lastIndexOf('}')
+            if (isExplicitJsonFence || body.trimStart().startsWith("{")) {
+                if (bodyFirstObj == -1 || bodyLastObj <= bodyFirstObj) {
+                    throw AiScheduleParseException("AI 返回的 JSON 对象不完整")
+                }
+                return body.substring(bodyFirstObj, bodyLastObj + 1)
+            }
+            if (bodyFirstObj != -1 && bodyLastObj > bodyFirstObj) {
+                val candidate = body.substring(bodyFirstObj, bodyLastObj + 1)
+                if (runCatching { json.parseToJsonElement(candidate) }.getOrNull() is JsonObject) {
+                    return candidate
+                }
+            }
+        }
+
+        val trimmedStart = withoutThink.trimStart()
+        val firstObj = withoutThink.indexOf('{')
+        val lastObj = withoutThink.lastIndexOf('}')
+
+        if (trimmedStart.startsWith("{")) {
+            if (lastObj <= firstObj) {
+                throw AiScheduleParseException("AI 返回的 JSON 对象不完整")
+            }
+            return withoutThink.substring(firstObj, lastObj + 1)
+        }
+
+        if (trimmedStart.startsWith("[") && withoutThink.trimEnd().endsWith("]")) {
+            val parsedArray = runCatching { json.parseToJsonElement(withoutThink.trim()) }.getOrNull()
+            if (parsedArray is JsonArray) {
+                return withoutThink.trim()
+            }
+        }
+
+        if (firstObj != -1 && lastObj > firstObj) {
+            val candidate = withoutThink.substring(firstObj, lastObj + 1)
+            if (runCatching { json.parseToJsonElement(candidate) }.getOrNull() is JsonObject) {
+                return candidate
+            }
+        }
+
+        return null
+    }
+
+    private fun buildPlainTextFallback(withoutThink: String): AiAssistantParsedResponse {
+        val unfenced = CODE_FENCE_REGEX
+            .replace(withoutThink) { match -> match.groupValues[2].trim() }
+            .replace(Regex("""^\s*```[a-zA-Z0-9_-]*\s*"""), "")
+            .replace(Regex("""\s*```\s*$"""), "")
+            .trim()
+
+        if (unfenced.isEmpty()) {
+            throw AiScheduleParseException("AI 返回内容为空")
+        }
+
+        if (isGarbledOrUnusable(unfenced)) {
+            throw AiScheduleParseException("AI 返回内容异常，请重试")
+        }
+
+        return AiAssistantParsedResponse(
+            reply = unfenced,
+            events = emptyList(),
+            courseChanges = emptyList(),
+            intent = AiAssistantIntent.CHAT,
+            emptyClassroomParams = null,
+            isPlainTextFallback = true
+        )
+    }
+
+    private fun isGarbledOrUnusable(text: String): Boolean {
+        if (text.none { it.isLetterOrDigit() }) return true
+        val replacementCount = text.count { it == '\uFFFD' }
+        if (replacementCount > 0 && replacementCount * 3 >= text.length) return true
+        val controlCount = text.count { it.isISOControl() && it != '\n' && it != '\r' && it != '\t' }
+        if (controlCount > 0 && controlCount * 4 >= text.length) return true
+        return false
     }
 
     private fun parseIntent(

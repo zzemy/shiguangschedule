@@ -7,6 +7,8 @@ import kotlinx.datetime.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AiAssistantResponseParserTest {
@@ -113,16 +115,68 @@ class AiAssistantResponseParserTest {
     }
 
     @Test
-    fun throwsChineseErrorsOnInvalidJsonOrMissingReply() {
+    fun fallsBackToPlainTextReplyWithoutErrorAndStripsThinkAndFences() {
+        val plainAnswer = AiAssistantResponseParser.parseOrThrow(
+            "下周以及近期暂无已导入的考试安排，如有通知可以直接发给我解析。"
+        )
+        assertEquals(AiAssistantIntent.CHAT, plainAnswer.intent)
+        assertEquals("下周以及近期暂无已导入的考试安排，如有通知可以直接发给我解析。", plainAnswer.reply)
+        assertTrue(plainAnswer.events.isEmpty())
+        assertTrue(plainAnswer.courseChanges.isEmpty())
+        assertNull(plainAnswer.emptyClassroomParams)
+        assertTrue(plainAnswer.isPlainTextFallback)
+
+        val plainWithBrackets = AiAssistantResponseParser.parseOrThrow(
+            "今天共有两节课，另有一条 [补课] Python 实验课（18:30-20:05 @计算机学科楼108）。"
+        )
+        assertEquals(AiAssistantIntent.CHAT, plainWithBrackets.intent)
+        assertTrue(plainWithBrackets.reply.contains("[补课] Python 实验课"))
+        assertTrue(plainWithBrackets.isPlainTextFallback)
+
+        val thinkAndPlain = AiAssistantResponseParser.parseOrThrow(
+            """
+            <think>用户询问考试安排，查看上下文发现近期无考试。</think>
+            ```markdown
+            近期（未来30天）暂无已导入的考试安排。
+            ```
+            """.trimIndent()
+        )
+        assertEquals(AiAssistantIntent.CHAT, thinkAndPlain.intent)
+        assertEquals("近期（未来30天）暂无已导入的考试安排。", thinkAndPlain.reply)
+        assertFalse(thinkAndPlain.reply.contains("<think>"))
+        assertFalse(thinkAndPlain.reply.contains("```"))
+        assertTrue(thinkAndPlain.isPlainTextFallback)
+
+        val fencedJsonWithIntro = AiAssistantResponseParser.parseOrThrow(
+            """
+            好的，这是为你整理的课表查询结果：
+            ```json
+            {"intent":"CHAT","reply":"明天第3-4节有高等数学。","events":[],"courseChanges":[]}
+            ```
+            如有需要请随时告诉我！
+            """.trimIndent()
+        )
+        assertEquals(AiAssistantIntent.CHAT, fencedJsonWithIntro.intent)
+        assertEquals("明天第3-4节有高等数学。", fencedJsonWithIntro.reply)
+        assertFalse(fencedJsonWithIntro.isPlainTextFallback)
+    }
+
+    @Test
+    fun throwsChineseErrorsOnEmptyGarbledInvalidJsonOrMissingReply() {
+        val emptyResp = assertFailsWith<AiScheduleParseException> {
+            AiAssistantResponseParser.parseOrThrow("<think>只有思考没有正文</think>   ")
+        }
+        assertTrue(emptyResp.message!!.contains("空"))
+
+        val garbledResp = assertFailsWith<AiScheduleParseException> {
+            AiAssistantResponseParser.parseOrThrow("\uFFFD\uFFFD\uFFFD ???")
+        }
+        assertTrue(garbledResp.message!!.isNotBlank())
+
         val invalidJson = assertFailsWith<AiScheduleParseException> {
             AiAssistantResponseParser.parseOrThrow("{not valid json")
         }
         assertTrue(invalidJson.message!!.contains("JSON"))
-
-        val noJson = assertFailsWith<AiScheduleParseException> {
-            AiAssistantResponseParser.parseOrThrow("直接输出了一段非JSON纯文本")
-        }
-        assertTrue(noJson.message!!.contains("JSON"))
 
         val emptyObj = assertFailsWith<AiScheduleParseException> {
             AiAssistantResponseParser.parseOrThrow("""{"events":[],"courseChanges":[]}""")

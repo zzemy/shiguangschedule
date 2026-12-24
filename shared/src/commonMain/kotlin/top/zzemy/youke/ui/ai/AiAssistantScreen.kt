@@ -1,17 +1,20 @@
 package top.zzemy.youke.ui.ai
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,17 +23,18 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -39,12 +43,15 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -68,10 +75,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.max
+import androidx.compose.ui.unit.sp
 import top.zzemy.youke.Destination
 import top.zzemy.youke.data.api.exam.JwglxtClassroom
 import top.zzemy.youke.data.nlp.AiScheduleCandidate
@@ -102,12 +110,12 @@ private data class QuickPromptItem(
 
 private val QUICK_PROMPTS = listOf(
     QuickPromptItem(
-        label = "今天有什么课？",
+        label = "今天有什么课",
         prompt = "今天有什么课？",
         sendImmediately = true
     ),
     QuickPromptItem(
-        label = "下周有什么考试？",
+        label = "近期考试",
         prompt = "下周以及近期有什么考试安排？",
         sendImmediately = true
     ),
@@ -117,7 +125,7 @@ private val QUICK_PROMPTS = listOf(
         sendImmediately = true
     ),
     QuickPromptItem(
-        label = "粘贴调课通知",
+        label = "解析调课通知",
         prompt = "请帮我解析这段通知：\n",
         sendImmediately = false
     )
@@ -148,11 +156,11 @@ fun AiAssistantScreen(
 
     val layoutType = NavigationSuiteScaffoldDefaults.calculateFromAdaptiveInfo(currentWindowAdaptiveInfoV2())
     val isCompact = layoutType == NavigationSuiteType.NavigationBar
-    val navBarReserve = if (isCompact) 80.dp else 8.dp
-    val bottomPadding = max(
-        WindowInsets.ime.asPaddingValues().calculateBottomPadding() + 8.dp,
-        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + navBarReserve
+    val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val closedBottomInset = WindowInsets.navigationBars.add(
+        WindowInsets(bottom = if (isCompact) 80.dp else 0.dp)
     )
+    val contentBottomInsets = WindowInsets.ime.union(closedBottomInset)
 
     LaunchedEffect(uiState.feedbackMessage) {
         val msg = uiState.feedbackMessage ?: return@LaunchedEffect
@@ -160,7 +168,7 @@ fun AiAssistantScreen(
         viewModel.consumeFeedbackMessage()
     }
 
-    LaunchedEffect(uiState.messages.size, uiState.isSending) {
+    LaunchedEffect(uiState.messages.size, uiState.isSending, isImeVisible) {
         val totalItems = uiState.messages.size + 1 + (if (uiState.isSending) 1 else 0)
         if (totalItems > 1) {
             listState.animateScrollToItem(totalItems - 1)
@@ -182,20 +190,34 @@ fun AiAssistantScreen(
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.windowInsetsPadding(contentBottomInsets)
+            )
+        },
         topBar = {
             CenterAlignedTopAppBar(
                 title = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            painter = painterResource(Res.drawable.auto_awesome_24px),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    painter = painterResource(Res.drawable.auto_awesome_24px),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                         Text(
                             text = stringResource(Res.string.title_ai_assistant),
                             style = MaterialTheme.typography.titleLarge,
@@ -230,6 +252,7 @@ fun AiAssistantScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding())
+                .windowInsetsPadding(contentBottomInsets)
         ) {
             AnimatedVisibility(visible = !aiAvailability.isReady) {
                 AiUnavailableBanner(
@@ -244,8 +267,8 @@ fun AiAssistantScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 item(key = "welcome_card") {
                     AssistantWelcomeCard(summary = contextSummary)
@@ -294,119 +317,156 @@ fun AiAssistantScreen(
             )
 
             Surface(
-                tonalElevation = 2.dp,
                 color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 10.dp, end = 12.dp, top = 8.dp, bottom = bottomPadding),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    AnimatedVisibility(visible = uiState.pendingImage != null) {
-                        uiState.pendingImage?.let { picked ->
-                            Box(
-                                modifier = Modifier
-                                    .padding(start = 6.dp)
-                                    .size(72.dp)
-                            ) {
-                                Image(
-                                    bitmap = picked.previewBitmap,
-                                    contentDescription = "待发送图片预览",
-                                    contentScale = ContentScale.Crop,
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 10.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AnimatedVisibility(visible = uiState.pendingImage != null) {
+                            uiState.pendingImage?.let { picked ->
+                                Row(
                                     modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(RoundedCornerShape(12.dp))
-                                )
-                                Surface(
-                                    onClick = viewModel::clearPendingImage,
-                                    enabled = !uiState.isSending,
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                                    tonalElevation = 2.dp,
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(4.dp)
-                                        .size(22.dp)
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            painter = painterResource(Res.drawable.close_24px),
-                                            contentDescription = "移除图片",
-                                            modifier = Modifier.size(14.dp),
-                                            tint = MaterialTheme.colorScheme.onSurface
+                                    Box(modifier = Modifier.size(64.dp)) {
+                                        Image(
+                                            bitmap = picked.previewBitmap,
+                                            contentDescription = "待发送图片预览",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(RoundedCornerShape(12.dp))
+                                        )
+                                        Surface(
+                                            onClick = viewModel::clearPendingImage,
+                                            enabled = !uiState.isSending,
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                                            tonalElevation = 2.dp,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(3.dp)
+                                                .size(20.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    painter = painterResource(Res.drawable.close_24px),
+                                                    contentDescription = "移除图片",
+                                                    modifier = Modifier.size(13.dp),
+                                                    tint = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text(
+                                            text = "已添加截图，发送后将随文本一起识别",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                         )
                                     }
                                 }
                             }
                         }
-                    }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        IconButton(
-                            onClick = {
-                                if (aiImagePicker.isSupported) {
-                                    aiImagePicker.pickImage()
-                                } else {
-                                    viewModel.onImagePickUnsupported()
-                                }
-                            },
-                            enabled = !uiState.isSending,
-                            modifier = Modifier.padding(bottom = 2.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                painter = painterResource(Res.drawable.image_24px),
-                                contentDescription = "添加图片",
-                                tint = if (uiState.pendingImage != null) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
-
-                        OutlinedTextField(
-                            value = uiState.inputText,
-                            onValueChange = viewModel::onInputTextChanged,
-                            enabled = !uiState.isSending,
-                            placeholder = {
-                                Text(
-                                    text = "粘贴通知、提问课表/考试，或添加截图识别…",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            shape = RoundedCornerShape(20.dp),
-                            minLines = 1,
-                            maxLines = 4,
-                            modifier = Modifier.weight(1f)
-                        )
-
-                        FilledIconButton(
-                            onClick = { dispatchSend(null) },
-                            enabled = (uiState.inputText.isNotBlank() || uiState.pendingImage != null) && !uiState.isSending,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .padding(bottom = 4.dp)
-                                .size(46.dp)
-                        ) {
-                            if (uiState.isSending) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary
-                                )
-                            } else {
+                            IconButton(
+                                onClick = {
+                                    if (aiImagePicker.isSupported) {
+                                        aiImagePicker.pickImage()
+                                    } else {
+                                        viewModel.onImagePickUnsupported()
+                                    }
+                                },
+                                enabled = !uiState.isSending,
+                                modifier = Modifier
+                                    .padding(bottom = 2.dp)
+                                    .size(42.dp)
+                            ) {
                                 Icon(
-                                    painter = painterResource(Res.drawable.send_24px),
-                                    contentDescription = "发送",
-                                    modifier = Modifier.size(20.dp)
+                                    painter = painterResource(Res.drawable.image_24px),
+                                    contentDescription = "添加图片",
+                                    tint = if (uiState.pendingImage != null) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
                                 )
+                            }
+
+                            OutlinedTextField(
+                                value = uiState.inputText,
+                                onValueChange = viewModel::onInputTextChanged,
+                                enabled = !uiState.isSending,
+                                placeholder = {
+                                    Text(
+                                        text = "输入问题、粘贴通知，或添加截图…",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                shape = RoundedCornerShape(22.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                    focusedBorderColor = MaterialTheme.colorScheme.primary
+                                ),
+                                minLines = 1,
+                                maxLines = 4,
+                                modifier = Modifier.weight(1f)
+                            )
+
+                            val canSend = (uiState.inputText.isNotBlank() || uiState.pendingImage != null) && !uiState.isSending
+                            FilledIconButton(
+                                onClick = { dispatchSend(null) },
+                                enabled = canSend,
+                                shape = CircleShape,
+                                colors = IconButtonDefaults.filledIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    disabledContentColor = MaterialTheme.colorScheme.outline
+                                ),
+                                modifier = Modifier
+                                    .padding(bottom = 4.dp)
+                                    .size(44.dp)
+                            ) {
+                                if (uiState.isSending) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                } else {
+                                    Icon(
+                                        painter = painterResource(Res.drawable.send_24px),
+                                        contentDescription = "发送",
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -504,52 +564,123 @@ private fun AiUnavailableBanner(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AssistantWelcomeCard(summary: AssistantContextSummary) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        shape = RoundedCornerShape(16.dp),
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    painter = painterResource(Res.drawable.auto_awesome_24px),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(
-                    text = "你好，我是邮课 AI 助手",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = painterResource(Res.drawable.auto_awesome_24px),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "你好，我是邮课 AI 助手",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "南邮课表咨询 · 通知解析 · 空教室查询",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
-            Text(
-                text = "• 粘贴调课 / 停课 / 补课 / 改教室 / 加删课 / 改考试通知或发送课表截图，我将生成可勾选预览，经你确认后才会修改本地课表或日程。\n• 也可以直接问我今天的课程、近期已导入的考试安排，或用自然语言查询空教室（如“周三下午哪里有空教室”）。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            val contextMeta = buildList {
-                if (summary.tableName.isNotBlank()) add(summary.tableName)
-                summary.currentWeek?.let { add("第${it}周") }
-                add("今日 ${summary.todayCourseCount} 节课")
-                add("近期 ${summary.upcomingExamCount} 场考试")
-            }.joinToString(" · ")
-            Text(
-                text = "当前上下文：$contextMeta",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary
-            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                WelcomeCapabilityLine("粘贴调/停/补课、改教室、加删课通知或发送截图，确认预览后生效")
+                WelcomeCapabilityLine("直接提问今日课程（含补课与日程）、近期考试或学业安排")
+                WelcomeCapabilityLine("支持自然语言查询教务空教室，如“明天 3-4 节仙林有空教室吗”")
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (summary.tableName.isNotBlank()) {
+                    ContextSummaryChip(text = summary.tableName)
+                }
+                summary.currentWeek?.let { week ->
+                    ContextSummaryChip(text = "第${week}周")
+                }
+                ContextSummaryChip(
+                    text = formatTodaySummaryText(summary),
+                    highlighted = true
+                )
+                ContextSummaryChip(text = "近期 ${summary.upcomingExamCount} 场考试")
+            }
         }
+    }
+}
+
+@Composable
+private fun WelcomeCapabilityLine(text: String) {
+    Row(
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(top = 6.dp)
+                .size(5.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.75f))
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun ContextSummaryChip(
+    text: String,
+    highlighted: Boolean = false
+) {
+    Surface(
+        shape = CircleShape,
+        color = if (highlighted) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        }
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (highlighted) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
     }
 }
 
@@ -558,69 +689,97 @@ private fun QuickPromptChipsRow(
     enabled: Boolean,
     onPromptClick: (QuickPromptItem) -> Unit
 ) {
-    Row(
+    LazyRow(
         modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 4.dp),
+            .padding(vertical = 6.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        QUICK_PROMPTS.forEach { item ->
-            AssistChip(
+        items(
+            items = QUICK_PROMPTS,
+            key = { it.label }
+        ) { item ->
+            Surface(
                 onClick = { onPromptClick(item) },
                 enabled = enabled,
-                label = {
-                    Text(
-                        text = item.label,
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                },
-                shape = CircleShape
-            )
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                )
+            ) {
+                Text(
+                    text = item.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = if (enabled) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                    },
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun UserChatBubble(message: AssistantChatMessage) {
-    Box(
-        modifier = Modifier.fillMaxWidth(),
-        contentAlignment = Alignment.CenterEnd
-    ) {
-        Surface(
-            color = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            shape = RoundedCornerShape(
-                topStart = 18.dp,
-                topEnd = 4.dp,
-                bottomStart = 18.dp,
-                bottomEnd = 18.dp
-            ),
-            modifier = Modifier.widthIn(max = 310.dp)
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val maxBubbleWidth = maxWidth * 0.85f
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                shape = RoundedCornerShape(
+                    topStart = 18.dp,
+                    topEnd = 4.dp,
+                    bottomStart = 18.dp,
+                    bottomEnd = 18.dp
+                ),
+                modifier = Modifier.widthIn(max = maxBubbleWidth)
             ) {
-                message.imageBitmap?.let { bitmap ->
-                    Image(
-                        bitmap = bitmap,
-                        contentDescription = "用户发送的图片",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .widthIn(max = 220.dp)
-                            .heightIn(max = 180.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                    )
-                }
-                if (message.text.isNotBlank()) {
-                    SelectionContainer {
-                        Text(
-                            text = message.text,
-                            style = MaterialTheme.typography.bodyMedium
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    message.imageBitmap?.let { bitmap ->
+                        Image(
+                            bitmap = bitmap,
+                            contentDescription = "用户发送的图片",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .widthIn(max = 220.dp)
+                                .heightIn(max = 180.dp)
+                                .clip(RoundedCornerShape(12.dp))
                         )
                     }
+                    if (message.text.isNotBlank()) {
+                        SelectionContainer {
+                            Text(
+                                text = message.text,
+                                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp)
+                            )
+                        }
+                    }
                 }
+            }
+            if (message.timestamp.isNotBlank()) {
+                Text(
+                    text = message.timestamp,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(end = 4.dp)
+                )
             }
         }
     }
@@ -628,18 +787,18 @@ private fun UserChatBubble(message: AssistantChatMessage) {
 
 @Composable
 private fun AssistantTypingBubble(modelName: String) {
-    Box(
-        modifier = Modifier.fillMaxWidth(),
-        contentAlignment = Alignment.CenterStart
-    ) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val maxBubbleWidth = maxWidth * 0.85f
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
             shape = RoundedCornerShape(
                 topStart = 4.dp,
                 topEnd = 18.dp,
                 bottomStart = 18.dp,
                 bottomEnd = 18.dp
-            )
+            ),
+            modifier = Modifier.widthIn(max = maxBubbleWidth)
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -647,13 +806,15 @@ private fun AssistantTypingBubble(modelName: String) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(15.dp),
                     strokeWidth = 2.dp
                 )
                 Text(
                     text = "正在思考${modelName.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()}…",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -673,80 +834,116 @@ private fun AssistantChatBubble(
     onApplySelected: () -> Unit
 ) {
     val hasProposals = message.courseChanges.isNotEmpty() || message.events.isNotEmpty()
-    val containerColor = if (message.isError) {
-        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f)
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh
-    }
-    val textColor = if (message.isError) {
-        MaterialTheme.colorScheme.onErrorContainer
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
 
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.Start,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Surface(
-            color = containerColor,
-            contentColor = textColor,
-            shape = RoundedCornerShape(
-                topStart = 4.dp,
-                topEnd = 18.dp,
-                bottomStart = 18.dp,
-                bottomEnd = 18.dp
-            ),
-            modifier = Modifier.widthIn(max = 330.dp)
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val maxBubbleWidth = maxWidth * 0.85f
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                SelectionContainer {
-                    Text(
-                        text = message.text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = textColor
-                    )
-                }
-
-                if (message.isError && (message.showConfigureAiAction || message.retryPrompt != null)) {
+            if (message.isError) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.3f),
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.25f)
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.widthIn(max = maxBubbleWidth)
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        SelectionContainer(modifier = Modifier.weight(1f, fill = false)) {
+                            Text(
+                                text = message.text,
+                                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                         if (message.showConfigureAiAction) {
-                            TextButton(onClick = onConfigureAi) {
-                                Text("前往 AI 设置", color = textColor, fontWeight = FontWeight.SemiBold)
+                            TextButton(
+                                onClick = onConfigureAi,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "去设置",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                         } else if (message.retryPrompt != null) {
-                            TextButton(onClick = { onRetry(message.retryPrompt) }) {
-                                Text("重试", color = textColor, fontWeight = FontWeight.SemiBold)
+                            TextButton(
+                                onClick = { onRetry(message.retryPrompt) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = "重试",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
                         }
                     }
                 }
+            } else {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                    ),
+                    shape = RoundedCornerShape(
+                        topStart = 4.dp,
+                        topEnd = 18.dp,
+                        bottomStart = 18.dp,
+                        bottomEnd = 18.dp
+                    ),
+                    modifier = Modifier.widthIn(max = maxBubbleWidth)
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = message.text,
+                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                    }
+                }
             }
-        }
 
-        message.classroomQuery?.let { classroomResult ->
-            AssistantClassroomQueryCard(
-                result = classroomResult,
-                onRetry = onRetryClassroomQuery,
-                onGoToExamCenter = onGoToExamCenter
-            )
-        }
+            if (message.timestamp.isNotBlank()) {
+                Text(
+                    text = message.timestamp,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+            }
 
-        if (hasProposals) {
-            AssistantProposalPreviewCard(
-                message = message,
-                onToggleCourseChange = onToggleCourseChange,
-                onToggleEvent = onToggleEvent,
-                onToggleSelectAll = onToggleSelectAll,
-                onApplySelected = onApplySelected
-            )
+            message.classroomQuery?.let { classroomResult ->
+                AssistantClassroomQueryCard(
+                    result = classroomResult,
+                    onRetry = onRetryClassroomQuery,
+                    onGoToExamCenter = onGoToExamCenter
+                )
+            }
+
+            if (hasProposals) {
+                AssistantProposalPreviewCard(
+                    message = message,
+                    onToggleCourseChange = onToggleCourseChange,
+                    onToggleEvent = onToggleEvent,
+                    onToggleSelectAll = onToggleSelectAll,
+                    onApplySelected = onApplySelected
+                )
+            }
         }
     }
 }

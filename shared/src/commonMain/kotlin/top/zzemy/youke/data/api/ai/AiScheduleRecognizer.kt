@@ -3,6 +3,7 @@ package top.zzemy.youke.data.api.ai
 import top.zzemy.youke.data.db.main.CourseWithWeeks
 import top.zzemy.youke.data.db.main.ScheduleEvent
 import top.zzemy.youke.data.db.main.TimeSlot
+import top.zzemy.youke.data.model.AiConfig
 import top.zzemy.youke.data.nlp.AiAssistantParsedResponse
 import top.zzemy.youke.data.nlp.AiAssistantResponseParser
 import top.zzemy.youke.data.nlp.AiParsedEvent
@@ -103,7 +104,8 @@ class AiScheduleRecognizer(
         allCourses: List<CourseWithWeeks> = emptyList(),
         timeSlots: List<TimeSlot> = emptyList(),
         userImageUrls: List<String> = emptyList(),
-        allExams: List<ScheduleEvent> = emptyList()
+        allExams: List<ScheduleEvent> = emptyList(),
+        todayEvents: List<ScheduleEvent> = emptyList()
     ): AiAssistantParsedResponse {
         val trimmedInput = userMessage.trim()
         val validImages = userImageUrls.map { it.trim() }.filter { it.isNotEmpty() }
@@ -112,6 +114,42 @@ class AiScheduleRecognizer(
         }
 
         val config = requireReadyConfig()
+        return chatWithAssistantWithConfig(
+            config = config,
+            userMessage = trimmedInput,
+            conversationHistory = conversationHistory,
+            semesterStartDate = semesterStartDate,
+            currentWeek = currentWeek,
+            today = today,
+            courseTableName = courseTableName,
+            todayCourses = todayCourses,
+            upcomingExams = upcomingExams,
+            allCourses = allCourses,
+            timeSlots = timeSlots,
+            userImageUrls = validImages,
+            allExams = allExams,
+            todayEvents = todayEvents
+        )
+    }
+
+    internal suspend fun chatWithAssistantWithConfig(
+        config: AiConfig,
+        userMessage: String,
+        conversationHistory: List<AiChatMessage> = emptyList(),
+        semesterStartDate: LocalDate? = null,
+        currentWeek: Int? = null,
+        today: LocalDate = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date,
+        courseTableName: String? = null,
+        todayCourses: List<CourseWithWeeks> = emptyList(),
+        upcomingExams: List<ScheduleEvent> = emptyList(),
+        allCourses: List<CourseWithWeeks> = emptyList(),
+        timeSlots: List<TimeSlot> = emptyList(),
+        userImageUrls: List<String> = emptyList(),
+        allExams: List<ScheduleEvent> = emptyList(),
+        todayEvents: List<ScheduleEvent> = emptyList()
+    ): AiAssistantParsedResponse {
+        val trimmedInput = userMessage.trim()
+        val validImages = userImageUrls.map { it.trim() }.filter { it.isNotEmpty() }
         val systemPrompt = AiSchedulePromptBuilder.buildAssistantSystemPrompt(
             today = today,
             currentWeek = currentWeek,
@@ -120,7 +158,8 @@ class AiScheduleRecognizer(
             todayCourses = todayCourses,
             upcomingExams = upcomingExams,
             allCourses = allCourses,
-            timeSlots = timeSlots
+            timeSlots = timeSlots,
+            todayEvents = todayEvents
         )
 
         val userChatMessage = AiVisionImageUtils.buildVisionUserMessage(
@@ -141,9 +180,27 @@ class AiScheduleRecognizer(
             temperature = 0.2
         )
 
-        val parsed = AiAssistantResponseParser.parseOrThrow(rawContent)
+        val parsed = AiAssistantResponseParser.parse(rawContent).getOrElse { firstParseError ->
+            // 仅在模型返回异常结构时做 1 次严格 JSON 提醒重试；API/网络/鉴权/限流错误已在上一步直接抛出
+            val retryMessages = messages + listOf(
+                AiChatMessage.assistant(rawContent),
+                AiChatMessage.user(
+                    "请严格仅输出一个合法的 JSON 对象（包含 intent、reply、emptyClassroomQuery、events、courseChanges），不要输出额外说明或残缺 JSON。"
+                )
+            )
+            val retryRaw = openAiCompatibleClient.complete(
+                config = config,
+                messages = retryMessages,
+                jsonMode = true,
+                temperature = 0.1
+            )
+            AiAssistantResponseParser.parse(retryRaw).getOrElse {
+                throw firstParseError
+            }
+        }
+
         val examsForMatching = if (allExams.isNotEmpty()) allExams else upcomingExams
-        return AiSchedulePostProcessor.refineAssistant(
+        val refined = AiSchedulePostProcessor.refineAssistant(
             parsed = parsed,
             inputText = trimmedInput,
             today = today,
@@ -152,6 +209,39 @@ class AiScheduleRecognizer(
             coursesWithWeeks = allCourses,
             existingExams = examsForMatching
         )
+
+        if (refined.isPlainTextFallback &&
+            refined.events.isEmpty() &&
+            refined.courseChanges.isEmpty() &&
+            refined.intent != top.zzemy.youke.data.nlp.AiAssistantIntent.EMPTY_CLASSROOM &&
+            (validImages.isNotEmpty() || looksLikeScheduleEditRequest(trimmedInput))
+        ) {
+            val softHint = "（未识别到可直接应用的课表变更或日程条目；如需修改课表或添加日程，请补充明确课程名、日期/周次与节次后重试。）"
+            val nextReply = if (refined.reply.contains("未识别到")) {
+                refined.reply
+            } else {
+                "${refined.reply}\n\n$softHint"
+            }
+            return refined.copy(reply = nextReply)
+        }
+
+        return refined
+    }
+
+    private fun looksLikeScheduleEditRequest(inputText: String): Boolean {
+        if (inputText.isBlank()) return false
+        val isQuestion = inputText.endsWith("？") ||
+            inputText.endsWith("?") ||
+            inputText.contains("吗") ||
+            inputText.contains("有什么") ||
+            inputText.contains("有没有") ||
+            inputText.contains("几节")
+        if (isQuestion) return false
+        val actionKeywords = listOf(
+            "调课", "调整到", "调到", "停课", "改教室", "加课", "删掉", "删除课程",
+            "添加日程", "记一下", "帮我加", "帮我改", "帮我删", "解析这段通知"
+        )
+        return actionKeywords.any { inputText.contains(it) }
     }
 
     private suspend fun requireReadyConfig() = aiConfigRepository.getSnapshot().let { snapshot ->

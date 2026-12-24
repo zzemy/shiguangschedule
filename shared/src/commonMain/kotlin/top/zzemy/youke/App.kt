@@ -7,7 +7,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.material3.Surface
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
@@ -22,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavEntry
@@ -139,8 +142,9 @@ fun AppNavigation(startDestination: Destination) {
     // 判断当前是否为移动端窄屏（NavigationBar 模式）
     val layoutType = NavigationSuiteScaffoldDefaults.calculateFromAdaptiveInfo(currentWindowAdaptiveInfoV2())
     val isCompact = layoutType == NavigationSuiteType.NavigationBar
+    val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
-    val showNavigation = !isCompact || currentDestination.isMainScreen
+    val showNavigation = (!isCompact || currentDestination.isMainScreen) && !(isCompact && isImeVisible)
 
     // 动画规格定义
     val slideAnimSpec = tween<IntOffset>(300)

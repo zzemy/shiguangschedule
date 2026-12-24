@@ -5,8 +5,11 @@ import top.zzemy.youke.data.db.main.CourseWeek
 import top.zzemy.youke.data.db.main.CourseWithWeeks
 import top.zzemy.youke.data.db.main.ScheduleEvent
 import top.zzemy.youke.data.db.main.TimeSlot
+import top.zzemy.youke.ui.ai.buildAssistantContextSummary
+import top.zzemy.youke.ui.ai.formatTodaySummaryText
 import kotlinx.datetime.LocalDate
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -132,5 +135,124 @@ class AiSchedulePromptBuilderTest {
         assertFalse(prompt.contains("学号："))
         assertFalse(prompt.contains("密码："))
         assertFalse(prompt.contains("sk-"))
+    }
+
+    @Test
+    fun assistantPromptIncludesTodayEventsDeduplicatesPseudoCoursesAndCountsMakeupInSummary() {
+        val slots = listOf(
+            TimeSlot(number = 1, startTime = "08:00", endTime = "08:45", timeTableId = "t-1"),
+            TimeSlot(number = 2, startTime = "08:50", endTime = "09:35", timeTableId = "t-1"),
+            TimeSlot(number = 3, startTime = "09:50", endTime = "10:35", timeTableId = "t-1"),
+            TimeSlot(number = 4, startTime = "10:40", endTime = "11:25", timeTableId = "t-1"),
+            TimeSlot(number = 6, startTime = "14:00", endTime = "14:45", timeTableId = "t-1"),
+            TimeSlot(number = 7, startTime = "14:50", endTime = "15:35", timeTableId = "t-1"),
+            TimeSlot(number = 8, startTime = "15:50", endTime = "16:35", timeTableId = "t-1"),
+            TimeSlot(number = 9, startTime = "16:40", endTime = "17:25", timeTableId = "t-1"),
+            TimeSlot(number = 10, startTime = "18:30", endTime = "19:15", timeTableId = "t-1"),
+            TimeSlot(number = 11, startTime = "19:20", endTime = "20:05", timeTableId = "t-1")
+        )
+        val regularCourses = listOf(
+            "线性代数与解析几何" to (1 to 2),
+            "计算机图形学（双语）" to (3 to 4),
+            "计算机问题求解" to (6 to 7),
+            "概率论与数理统计" to (8 to 9)
+        ).mapIndexed { idx, (name, sections) ->
+            CourseWithWeeks(
+                course = Course(
+                    id = "c-$idx",
+                    courseTableId = "t-1",
+                    name = name,
+                    teacher = "教师$idx",
+                    position = "教2-10$idx",
+                    day = 4,
+                    startSection = sections.first,
+                    endSection = sections.second,
+                    isCustomTime = false,
+                    customStartTime = null,
+                    customEndTime = null,
+                    colorInt = idx
+                ),
+                weeks = listOf(CourseWeek("c-$idx", 17))
+            )
+        }
+        val makeupEvent = ScheduleEvent(
+            id = "ev-makeup-1",
+            courseTableId = "t-1",
+            title = "Python 实验课",
+            type = "MAKEUP",
+            date = "2026-12-24",
+            startTime = "18:30",
+            endTime = "20:05",
+            location = "计算机学科楼108",
+            detail = "带笔记本电脑"
+        )
+        val dailyEvent = ScheduleEvent(
+            id = "ev-daily-1",
+            courseTableId = "t-1",
+            title = "提交实验报告",
+            type = "DAILY",
+            date = "2026-12-24",
+            startTime = null,
+            endTime = null,
+            location = null
+        )
+
+        val prompt = AiSchedulePromptBuilder.buildAssistantSystemPrompt(
+            today = LocalDate(2026, 12, 24),
+            currentWeek = 17,
+            semesterStartDate = LocalDate(2026, 9, 7),
+            courseTableName = "大二上课表",
+            todayCourses = regularCourses,
+            upcomingExams = emptyList(),
+            allCourses = regularCourses,
+            timeSlots = slots,
+            todayEvents = listOf(makeupEvent, dailyEvent)
+        )
+
+        assertTrue(prompt.contains("合并今日事件"))
+        assertTrue(prompt.contains("[补课] Python 实验课"))
+        assertTrue(prompt.contains("18:30-20:05 (第10-11节)"))
+        assertTrue(prompt.contains("计算机学科楼108"))
+        assertTrue(prompt.contains("带笔记本电脑"))
+        assertTrue(prompt.contains("[日程] 提交实验报告"))
+        assertTrue(prompt.contains("冲突"))
+
+        // 4 门常规课 + 1 条补课事件 => 摘要计入 5 节课且标明含 1 节补课
+        val summary = buildAssistantContextSummary(
+            tableName = "大二上课表",
+            currentWeek = 17,
+            todayCourses = regularCourses,
+            todayEvents = listOf(makeupEvent),
+            timeSlots = slots,
+            upcomingExamsCount = 0
+        )
+        assertEquals(5, summary.todayCourseCount)
+        assertEquals(1, summary.todayMakeupCount)
+        assertEquals("今日 5 节课（含 1 节补课）", formatTodaySummaryText(summary))
+
+        // 若今日课程已包含对应伪课程（同 id 或 [补课] 伪课程），不应重复计算或列出两遍
+        val pseudoCourse = CourseWithWeeks(
+            course = Course(
+                id = "ev-makeup-1",
+                courseTableId = "t-1",
+                name = "[补课] Python 实验课",
+                teacher = "",
+                position = "计算机学科楼108",
+                day = 4,
+                startSection = 10,
+                endSection = 11,
+                isCustomTime = false,
+                customStartTime = null,
+                customEndTime = null,
+                colorInt = 0
+            ),
+            weeks = listOf(CourseWeek("ev-makeup-1", 17))
+        )
+        val deduped = AiSchedulePromptBuilder.deduplicateTodayEvents(
+            todayCourses = regularCourses + pseudoCourse,
+            todayEvents = listOf(makeupEvent, dailyEvent),
+            timeSlots = slots
+        )
+        assertEquals(listOf(dailyEvent), deduped)
     }
 }
