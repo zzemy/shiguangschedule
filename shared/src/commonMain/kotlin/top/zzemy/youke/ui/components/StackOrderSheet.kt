@@ -134,7 +134,7 @@ fun StackOrderSheetContent(
                         Text(
                             text = entry.title,
                             style = MaterialTheme.typography.bodyLarge,
-                            maxLines = 2,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
