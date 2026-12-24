@@ -13,6 +13,9 @@ import top.zzemy.youke.data.db.main.CourseWithWeeks
 import top.zzemy.youke.data.db.main.ScheduleEvent
 import top.zzemy.youke.data.db.main.TimeSlot
 import top.zzemy.youke.data.nlp.AiAssistantIntent
+import top.zzemy.youke.data.nlp.AiEventEditDraft
+import top.zzemy.youke.data.nlp.AiParsedCourseChange
+import top.zzemy.youke.data.nlp.AiPreviewEditor
 import top.zzemy.youke.data.nlp.AiScheduleApplier
 import top.zzemy.youke.data.nlp.AiScheduleCandidate
 import top.zzemy.youke.data.nlp.AiScheduleEventConverter
@@ -100,13 +103,13 @@ data class AssistantChatMessage(
 ) {
     val hasUnappliedApplicableItems: Boolean
         get() = courseChanges.any { it.canApply && it.id !in appliedCourseChangeIds } ||
-            events.any { it.id !in appliedEventIds }
+            events.any { it.canApply && it.id !in appliedEventIds }
 
     val selectedPendingCount: Int
         get() = courseChanges.count {
             it.canApply && it.id in selectedCourseChangeIds && it.id !in appliedCourseChangeIds
         } + events.count {
-            it.id in selectedEventIds && it.id !in appliedEventIds
+            it.canApply && it.id in selectedEventIds && it.id !in appliedEventIds
         }
 
     val allPendingApplicableSelected: Boolean
@@ -115,7 +118,7 @@ data class AssistantChatMessage(
                 .filter { it.canApply && it.id !in appliedCourseChangeIds }
                 .map { it.id }
             val pendingEventIds = events
-                .filter { it.id !in appliedEventIds }
+                .filter { it.canApply && it.id !in appliedEventIds }
                 .map { it.id }
             val totalPending = pendingChangeIds.size + pendingEventIds.size
             if (totalPending == 0) return false
@@ -530,6 +533,8 @@ class AiAssistantViewModel(
     fun toggleEventSelected(messageId: String, eventId: String) {
         updateMessage(messageId) { msg ->
             if (msg.isApplying || eventId in msg.appliedEventIds) return@updateMessage msg
+            val target = msg.events.firstOrNull { it.id == eventId } ?: return@updateMessage msg
+            if (!target.canApply) return@updateMessage msg
             val next = if (eventId in msg.selectedEventIds) {
                 msg.selectedEventIds - eventId
             } else {
@@ -547,7 +552,7 @@ class AiAssistantViewModel(
                 .map { it.id }
                 .toSet()
             val pendingEventIds = msg.events
-                .filter { it.id !in msg.appliedEventIds }
+                .filter { it.canApply && it.id !in msg.appliedEventIds }
                 .map { it.id }
                 .toSet()
             if (msg.allPendingApplicableSelected) {
@@ -564,6 +569,120 @@ class AiAssistantViewModel(
         }
     }
 
+    fun updateEventCandidate(messageId: String, candidateId: String, draft: AiEventEditDraft) {
+        val message = _uiState.value.messages.firstOrNull { it.id == messageId } ?: return
+        if (message.isApplying || candidateId in message.appliedEventIds) return
+        val target = message.events.firstOrNull { it.id == candidateId } ?: return
+
+        viewModelScope.launch {
+            val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+            val settings = appSettingsRepository.getAppSettingsOnce()
+            val tableId = settings.currentCourseTableId
+            val config = if (tableId.isNotBlank()) appSettingsRepository.getCourseConfigOnce(tableId) else null
+            val semesterStartDate = config?.semesterStartDate?.let {
+                runCatching { LocalDate.parse(it) }.getOrNull()
+            }
+            val currentWeek = appSettingsRepository.calculateCurrentWeekFromDb().first()
+
+            val edited = AiPreviewEditor.applyEditToCandidate(
+                original = target,
+                draft = draft,
+                semesterStartDate = semesterStartDate,
+                currentWeek = currentWeek,
+                today = today
+            ) ?: return@launch
+
+            val replaced = message.events.map { if (it.id == candidateId) edited else it }
+            val existingEvents = if (tableId.isNotBlank()) {
+                replaced.map { it.date.toString() }.distinct().flatMap { dateStr ->
+                    scheduleEventRepository.getEventsForDateFlow(tableId, dateStr).first()
+                }
+            } else {
+                emptyList()
+            }
+
+            var feedback: String? = null
+            updateMessage(messageId) { current ->
+                if (current.isApplying || candidateId in current.appliedEventIds) return@updateMessage current
+                val currentReplaced = current.events.map { if (it.id == candidateId) edited else it }
+                val revalidated = AiPreviewEditor.revalidateEventCandidates(
+                    candidates = currentReplaced,
+                    selectedIds = current.selectedEventIds,
+                    appliedIds = current.appliedEventIds,
+                    existingEvents = existingEvents,
+                    editedId = candidateId
+                )
+                if (revalidated.becameUnapplicable) {
+                    val reason = revalidated.editedCandidate?.invalidReason ?: "请检查日程字段"
+                    feedback = "已更新，但该日程暂不可应用：$reason"
+                }
+                current.copy(
+                    events = revalidated.candidates,
+                    selectedEventIds = revalidated.selectedIds
+                )
+            }
+            feedback?.let { msg ->
+                _uiState.update { it.copy(feedbackMessage = msg) }
+            }
+        }
+    }
+
+    fun updateCourseChange(messageId: String, previewId: String, editedChange: AiParsedCourseChange) {
+        val message = _uiState.value.messages.firstOrNull { it.id == messageId } ?: return
+        if (message.isApplying || previewId in message.appliedCourseChangeIds) return
+        if (message.courseChanges.none { it.id == previewId }) return
+
+        viewModelScope.launch {
+            val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+            val settings = appSettingsRepository.getAppSettingsOnce()
+            val tableId = settings.currentCourseTableId
+            val config = if (tableId.isNotBlank()) appSettingsRepository.getCourseConfigOnce(tableId) else null
+            val semesterStartDate = config?.semesterStartDate?.let {
+                runCatching { LocalDate.parse(it) }.getOrNull()
+            }
+            val currentWeek = appSettingsRepository.calculateCurrentWeekFromDb().first()
+            val allCourses = if (tableId.isNotBlank()) {
+                courseTableRepository.getCoursesWithWeeksByTableId(tableId).first()
+            } else {
+                emptyList()
+            }
+            val allExams = if (tableId.isNotBlank()) {
+                scheduleEventRepository.getAllExams(tableId)
+            } else {
+                emptyList()
+            }
+
+            var feedback: String? = null
+            updateMessage(messageId) { current ->
+                if (current.isApplying || previewId in current.appliedCourseChangeIds) return@updateMessage current
+                val updated = AiPreviewEditor.repreviewCourseChanges(
+                    existingPreviews = current.courseChanges,
+                    selectedIds = current.selectedCourseChangeIds,
+                    appliedIds = current.appliedCourseChangeIds,
+                    previewId = previewId,
+                    editedChange = editedChange,
+                    coursesWithWeeks = allCourses,
+                    courseTableId = tableId,
+                    existingExams = allExams,
+                    today = today,
+                    currentWeek = currentWeek,
+                    semesterStartDate = semesterStartDate
+                )
+                if (updated.becameUnapplicable) {
+                    val reason = updated.editedItem?.mismatchReason ?: "未匹配到本地课程"
+                    feedback = "已更新，但变更暂不可应用：$reason"
+                }
+                current.copy(
+                    courseChanges = updated.courseChanges,
+                    selectedCourseChangeIds = updated.selectedIds
+                )
+            }
+            feedback?.let { msg ->
+                _uiState.update { it.copy(feedbackMessage = msg) }
+            }
+        }
+    }
+
     fun applyMessageSelections(messageId: String) {
         val message = _uiState.value.messages.firstOrNull { it.id == messageId } ?: return
         if (message.isApplying) return
@@ -572,7 +691,7 @@ class AiAssistantViewModel(
             it.canApply && it.id in message.selectedCourseChangeIds && it.id !in message.appliedCourseChangeIds
         }
         val selectedEvents = message.events.filter {
-            it.id in message.selectedEventIds && it.id !in message.appliedEventIds
+            it.canApply && it.id in message.selectedEventIds && it.id !in message.appliedEventIds
         }
         if (selectedChanges.isEmpty() && selectedEvents.isEmpty()) return
 

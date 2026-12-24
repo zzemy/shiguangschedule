@@ -191,9 +191,10 @@ class AiScheduleApplier(
                 }
             }
 
-            val eventsToInsert = if (selectedCandidates.isNotEmpty()) {
+            val applicableCandidates = selectedCandidates.filter { it.canApply }
+            val eventsToInsert = if (applicableCandidates.isNotEmpty()) {
                 AiScheduleEventConverter.toScheduleEvents(
-                    candidates = selectedCandidates,
+                    candidates = applicableCandidates,
                     courseTableId = tableId
                 )
             } else {

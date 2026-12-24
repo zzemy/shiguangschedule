@@ -275,7 +275,17 @@ object CourseChangePlanner {
             position = targetPosition
         )
 
+        val warningMessage: String?
         if (remainingWeeks.isEmpty()) {
+            val conflicts = findConflictingCourses(
+                working = working,
+                candidateCourse = updatedFieldsCourse,
+                candidateWeeks = listOf(targetWeek),
+                excludeCourseId = matchedCourse.id
+            )
+            warningMessage = conflicts.firstOrNull()?.let { conflict ->
+                "注意：调整后的时段与已有课程「${conflict.course.name}」冲突（${formatConflictBrief(conflict)}），仍可勾选应用"
+            }
             operations.add(CourseChangeDbOperation.UpdateCourse(updatedFieldsCourse))
             operations.add(CourseChangeDbOperation.UpdateCourseWeeks(matchedCourse.id, listOf(targetWeek)))
             replaceWorkingCourse(
@@ -299,6 +309,14 @@ object CourseChangePlanner {
                     weeks = remainingWeeks.map { CourseWeek(courseId = matchedCourse.id, weekNumber = it) }
                 )
             )
+            val conflicts = findConflictingCourses(
+                working = working,
+                candidateCourse = clonedCourse,
+                candidateWeeks = listOf(targetWeek)
+            )
+            warningMessage = conflicts.firstOrNull()?.let { conflict ->
+                "注意：调整后的时段与已有课程「${conflict.course.name}」冲突（${formatConflictBrief(conflict)}），仍可勾选应用"
+            }
             working.add(
                 CourseWithWeeks(
                     course = clonedCourse,
@@ -313,7 +331,8 @@ object CourseChangePlanner {
             canApply = true,
             matchedCourseId = matchedCourse.id,
             originalSummary = formatCourseSlot(fromWeek, matchedCourse),
-            targetSummary = formatCandidateSlot(targetWeek, targetDay, targetStart, targetEnd, targetPosition)
+            targetSummary = formatCandidateSlot(targetWeek, targetDay, targetStart, targetEnd, targetPosition),
+            warningMessage = warningMessage
         )
     }
 
@@ -428,6 +447,14 @@ object CourseChangePlanner {
             courseCode = template?.courseCode
         )
 
+        val warningMessage = findConflictingCourses(
+            working = working,
+            candidateCourse = newCourse,
+            candidateWeeks = listOf(targetWeek)
+        ).firstOrNull()?.let { conflict ->
+            "注意：与课表已有课程「${conflict.course.name}」时段冲突（${formatConflictBrief(conflict)}），仍可勾选应用"
+        }
+
         operations.add(CourseChangeDbOperation.InsertCourse(newCourse, listOf(targetWeek)))
         working.add(
             CourseWithWeeks(
@@ -442,7 +469,8 @@ object CourseChangePlanner {
             canApply = true,
             matchedCourseId = template?.id,
             originalSummary = null,
-            targetSummary = formatCandidateSlot(targetWeek, targetDay, targetStart, targetEnd, resolvedPosition)
+            targetSummary = formatCandidateSlot(targetWeek, targetDay, targetStart, targetEnd, resolvedPosition),
+            warningMessage = warningMessage
         )
     }
 
@@ -1280,29 +1308,43 @@ object CourseChangePlanner {
         return parts.takeIf { it.isNotEmpty() }?.joinToString(" ")
     }
 
+    private fun findConflictingCourses(
+        working: List<CourseWithWeeks>,
+        candidateCourse: Course,
+        candidateWeeks: List<Int>,
+        excludeCourseId: String? = null
+    ): List<CourseWithWeeks> {
+        val weekSet = candidateWeeks.toSet()
+        val candidateRange = courseMinuteRange(candidateCourse)
+        return working.filter { existing ->
+            val c = existing.course
+            if (excludeCourseId != null && c.id == excludeCourseId) return@filter false
+            if (c.day != candidateCourse.day) return@filter false
+            if (existing.weeks.none { it.weekNumber in weekSet }) return@filter false
+            if (!c.isCustomTime && !candidateCourse.isCustomTime &&
+                c.startSection != null && c.endSection != null &&
+                candidateCourse.startSection != null && candidateCourse.endSection != null
+            ) {
+                maxOf(c.startSection, candidateCourse.startSection) <= minOf(c.endSection, candidateCourse.endSection)
+            } else {
+                val existingRange = courseMinuteRange(c)
+                candidateRange != null && existingRange != null &&
+                    maxOf(candidateRange.first, existingRange.first) < minOf(candidateRange.second, existingRange.second)
+            }
+        }
+    }
+
     private fun detectAddCourseWarning(
         working: List<CourseWithWeeks>,
         newCourse: Course,
         newWeeks: List<Int>,
         sameNameExists: Boolean
     ): String? {
-        val newWeekSet = newWeeks.toSet()
-        val newRange = courseMinuteRange(newCourse)
-        val conflicts = working.filter { existing ->
-            val c = existing.course
-            if (c.day != newCourse.day) return@filter false
-            if (existing.weeks.none { it.weekNumber in newWeekSet }) return@filter false
-            if (!c.isCustomTime && !newCourse.isCustomTime &&
-                c.startSection != null && c.endSection != null &&
-                newCourse.startSection != null && newCourse.endSection != null
-            ) {
-                maxOf(c.startSection, newCourse.startSection) <= minOf(c.endSection, newCourse.endSection)
-            } else {
-                val existingRange = courseMinuteRange(c)
-                newRange != null && existingRange != null &&
-                    maxOf(newRange.first, existingRange.first) < minOf(newRange.second, existingRange.second)
-            }
-        }
+        val conflicts = findConflictingCourses(
+            working = working,
+            candidateCourse = newCourse,
+            candidateWeeks = newWeeks
+        )
 
         val sameNameKey = normalizeCourseKey(newCourse.name)
         val sameNameConflict = conflicts.firstOrNull { normalizeCourseKey(it.course.name) == sameNameKey }

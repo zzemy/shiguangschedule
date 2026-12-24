@@ -19,7 +19,9 @@ data class AiScheduleCandidate(
     val location: String?,
     val teacher: String?,
     val detail: String?,
-    val weekLabel: String? = null
+    val weekLabel: String? = null,
+    val canApply: Boolean = true,
+    val invalidReason: String? = null
 ) {
     fun toScheduleEvent(
         courseTableId: String = "",

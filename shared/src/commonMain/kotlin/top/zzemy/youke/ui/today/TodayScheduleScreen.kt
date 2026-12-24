@@ -91,11 +91,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.zzemy.youke.Destination
 import top.zzemy.youke.ui.ai.AiAssistantPendingRequest
+import top.zzemy.youke.ui.ai.AiCandidateEditDialog
+import top.zzemy.youke.ui.ai.CourseChangeEditDialog
+import top.zzemy.youke.ui.ai.SharedCourseChangeItemCard
+import top.zzemy.youke.ui.ai.SharedEventCandidateItemCard
 import top.zzemy.youke.data.api.exam.ExamImportItem
 import top.zzemy.youke.data.api.exam.ExamMatchState
 import top.zzemy.youke.data.api.exam.IcsExamParser
 import top.zzemy.youke.data.db.main.ScheduleEvent
 import top.zzemy.youke.data.model.ScheduleGridStyle
+import top.zzemy.youke.data.nlp.AiEventEditDraft
+import top.zzemy.youke.data.nlp.AiParsedCourseChange
 import top.zzemy.youke.data.nlp.AiScheduleCandidate
 import top.zzemy.youke.data.nlp.CourseChangeAction
 import top.zzemy.youke.data.nlp.CourseChangePreviewItem
@@ -502,6 +508,9 @@ fun TodayScheduleScreen(
             onAcknowledgeAiPrivacy = { viewModel.acknowledgeAiPrivacy() },
             onToggleAiCandidate = { id -> viewModel.toggleAiCandidateSelected(id) },
             onToggleSelectAllAiCandidates = { viewModel.toggleSelectAllAiCandidates() },
+            onEditAiCandidate = { id, draft ->
+                viewModel.updateAiCandidate(id, draft) { msg -> ToastManager.show(msg) }
+            },
             onApplySelectedAiCandidates = {
                 viewModel.applySelectedAiCandidates { count, hasRemainingChanges ->
                     if (!hasRemainingChanges) {
@@ -517,6 +526,9 @@ fun TodayScheduleScreen(
             onDismissEventCandidates = { viewModel.dismissEventCandidates() },
             onToggleCourseChange = { id -> viewModel.toggleCourseChangeSelected(id) },
             onToggleSelectAllCourseChanges = { viewModel.toggleSelectAllCourseChanges() },
+            onEditCourseChange = { id, editedChange ->
+                viewModel.updateCourseChange(id, editedChange) { msg -> ToastManager.show(msg) }
+            },
             onApplySelectedCourseChanges = {
                 viewModel.applySelectedCourseChanges { count, hasRemainingCandidates ->
                     if (count <= 0) {
@@ -572,6 +584,9 @@ fun TodayScheduleScreen(
             onAcknowledgeAiPrivacy = { viewModel.acknowledgeAiPrivacy() },
             onToggleAiCandidate = { id -> viewModel.toggleAiCandidateSelected(id) },
             onToggleSelectAllAiCandidates = { viewModel.toggleSelectAllAiCandidates() },
+            onEditAiCandidate = { id, draft ->
+                viewModel.updateAiCandidate(id, draft) { msg -> ToastManager.show(msg) }
+            },
             onApplySelectedAiCandidates = {},
             onNavigateToAiSettings = {
                 viewModel.clearAiRecognition()
@@ -1767,10 +1782,12 @@ fun AddScheduleEventBottomSheet(
     onAcknowledgeAiPrivacy: () -> Unit = {},
     onToggleAiCandidate: (String) -> Unit = {},
     onToggleSelectAllAiCandidates: () -> Unit = {},
+    onEditAiCandidate: (String, AiEventEditDraft) -> Unit = { _, _ -> },
     onApplySelectedAiCandidates: () -> Unit = {},
     onDismissEventCandidates: () -> Unit = {},
     onToggleCourseChange: (String) -> Unit = {},
     onToggleSelectAllCourseChanges: () -> Unit = {},
+    onEditCourseChange: (String, AiParsedCourseChange) -> Unit = { _, _ -> },
     onApplySelectedCourseChanges: () -> Unit = {},
     onDismissCourseChanges: () -> Unit = {},
     onNavigateToAiSettings: (DraftState) -> Unit = {}
@@ -1796,6 +1813,8 @@ fun AddScheduleEventBottomSheet(
     var showDatePicker by remember { mutableStateOf(false) }
     var timePickerTarget by remember { mutableStateOf<EventTimeField?>(null) }
     var showAiPrivacyDialog by remember { mutableStateOf(false) }
+    var editingAiCandidate by remember { mutableStateOf<AiScheduleCandidate?>(null) }
+    var editingCourseChange by remember { mutableStateOf<CourseChangePreviewItem?>(null) }
     val smartSource = workingDraft.smartInput.ifBlank { workingDraft.title }
     val smartResult = remember(smartSource, semesterStartDate, currentWeek) {
         smartSource.takeIf { it.isNotBlank() }?.let {
@@ -1965,6 +1984,7 @@ fun AddScheduleEventBottomSheet(
                             courseChanges = aiState.courseChanges,
                             selectedIds = aiState.selectedCourseChangeIds,
                             onToggleChange = onToggleCourseChange,
+                            onEditChange = { item -> editingCourseChange = item },
                             onToggleSelectAll = onToggleSelectAllCourseChanges,
                             onApplySelected = onApplySelectedCourseChanges,
                             onDismiss = onDismissCourseChanges
@@ -1976,6 +1996,7 @@ fun AddScheduleEventBottomSheet(
                             selectedIds = aiState.selectedIds,
                             allowBatchSave = !isEditing,
                             onToggleCandidate = onToggleAiCandidate,
+                            onEditCandidate = { cand -> editingAiCandidate = cand },
                             onToggleSelectAll = onToggleSelectAllAiCandidates,
                             onFillToForm = { candidate ->
                                 updateDraft { current ->
@@ -2395,6 +2416,30 @@ fun AddScheduleEventBottomSheet(
             onDismiss = { showAiPrivacyDialog = false }
         )
     }
+
+    editingAiCandidate?.let { candidate ->
+        AiCandidateEditDialog(
+            candidate = candidate,
+            defaultDate = initialDate,
+            onDismiss = { editingAiCandidate = null },
+            onSave = { editedDraft ->
+                onEditAiCandidate(candidate.id, editedDraft)
+                editingAiCandidate = null
+            }
+        )
+    }
+
+    editingCourseChange?.let { item ->
+        CourseChangeEditDialog(
+            item = item,
+            defaultDate = initialDate,
+            onDismiss = { editingCourseChange = null },
+            onSave = { editedChange ->
+                onEditCourseChange(item.id, editedChange)
+                editingCourseChange = null
+            }
+        )
+    }
 }
 
 @Composable
@@ -2576,6 +2621,7 @@ private fun AiCourseChangeResultSection(
     courseChanges: List<CourseChangePreviewItem>,
     selectedIds: Set<String>,
     onToggleChange: (String) -> Unit,
+    onEditChange: (CourseChangePreviewItem) -> Unit,
     onToggleSelectAll: () -> Unit,
     onApplySelected: () -> Unit,
     onDismiss: () -> Unit
@@ -2617,8 +2663,8 @@ private fun AiCourseChangeResultSection(
                         text = when {
                             hasApplicable -> "已勾选 $selectedCount / ${applicableItems.size} 项可应用变更，确认后更新本地课表"
                             courseChanges.all { it.change.action == CourseChangeAction.EXAM_CHANGE } ->
-                                "未匹配到已导入考试；若需新建考试，请直接填写下方日程表单"
-                            else -> "未匹配到本地课表课程或已导入考试，请先去课表/考试页确认"
+                                "未匹配到已导入考试；可点击编辑调整匹配条件，或直接填写下方日程表单"
+                            else -> "未匹配到本地课表课程或已导入考试，可点击编辑调整或去课表确认"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2647,10 +2693,14 @@ private fun AiCourseChangeResultSection(
 
             if (hasApplicable || unapplicableExpanded) {
                 courseChanges.forEach { item ->
-                    AiCourseChangeItemCard(
+                    SharedCourseChangeItemCard(
                         item = item,
                         selected = item.canApply && item.id in selectedIds,
-                        onToggle = { onToggleChange(item.id) }
+                        applied = false,
+                        checkboxEnabled = item.canApply,
+                        editEnabled = true,
+                        onToggle = { onToggleChange(item.id) },
+                        onEdit = { onEditChange(item) }
                     )
                 }
             }
@@ -2676,153 +2726,20 @@ private fun AiCourseChangeResultSection(
 }
 
 @Composable
-private fun AiCourseChangeItemCard(
-    item: CourseChangePreviewItem,
-    selected: Boolean,
-    onToggle: () -> Unit
-) {
-    val (actionLabel, accentColor) = when (item.change.action) {
-        CourseChangeAction.RESCHEDULE -> "调课" to Color(0xFF3B78E7)
-        CourseChangeAction.CANCEL -> "停课" to Color(0xFFE0523F)
-        CourseChangeAction.ADD -> "补课" to Color(0xFF2E9E6B)
-        CourseChangeAction.CHANGE_LOCATION -> "改教室" to Color(0xFFE68A00)
-        CourseChangeAction.ADD_COURSE -> "新增课程" to Color(0xFF00897B)
-        CourseChangeAction.DELETE_COURSE -> "删除课程" to Color(0xFFD32F2F)
-        CourseChangeAction.EXAM_CHANGE -> if (item.change.examCancel) {
-            "取消考试" to Color(0xFFD32F2F)
-        } else {
-            "改考试" to Color(0xFF7B5EA7)
-        }
-    }
-
-    val containerColor = when {
-        !item.canApply -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
-        selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-        else -> MaterialTheme.colorScheme.surface
-    }
-
-    OutlinedCard(
-        onClick = onToggle,
-        enabled = item.canApply,
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.outlinedCardColors(
-            containerColor = containerColor,
-            disabledContainerColor = containerColor
-        ),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 6.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Checkbox(
-                checked = selected,
-                enabled = item.canApply,
-                onCheckedChange = { if (item.canApply) onToggle() }
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    CountdownChip(text = actionLabel, accent = accentColor)
-                    if (!item.canApply) {
-                        CountdownChip(
-                            text = when (item.change.action) {
-                                CourseChangeAction.ADD_COURSE -> "未解析"
-                                CourseChangeAction.EXAM_CHANGE -> "未匹配到已导入考试"
-                                else -> "未匹配到本地课程"
-                            },
-                            accent = MaterialTheme.colorScheme.error
-                        )
-                    } else if (!item.warningMessage.isNullOrBlank()) {
-                        CountdownChip(
-                            text = "冲突提醒",
-                            accent = Color(0xFFE68A00)
-                        )
-                    }
-                }
-                Text(
-                    text = item.change.courseName,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                val arrangementText = when {
-                    item.originalSummary != null && item.targetSummary != null ->
-                        "${item.originalSummary} → ${item.targetSummary}"
-                    item.targetSummary != null ->
-                        if (item.change.action == CourseChangeAction.ADD_COURSE) {
-                            "新增课程：${item.targetSummary}"
-                        } else {
-                            "新安排：${item.targetSummary}"
-                        }
-                    item.originalSummary != null -> "原安排：${item.originalSummary}"
-                    else -> null
-                }
-                arrangementText?.let { summary ->
-                    Text(
-                        text = summary,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = if (item.canApply) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                }
-                item.warningMessage?.takeIf { it.isNotBlank() && item.canApply }?.let { warning ->
-                    Text(
-                        text = warning,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFE68A00)
-                    )
-                }
-                item.change.reason?.takeIf { it.isNotBlank() }?.let { reason ->
-                    Text(
-                        text = "说明：$reason",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (!item.canApply) {
-                    Text(
-                        text = item.mismatchReason ?: if (item.change.action == CourseChangeAction.EXAM_CHANGE) {
-                            "未匹配到已导入考试，无法应用变更"
-                        } else {
-                            "未匹配到本地课程，请先去课表确认课程"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun AiRecognitionResultSection(
     candidates: List<AiScheduleCandidate>,
     selectedIds: Set<String>,
     allowBatchSave: Boolean,
     onToggleCandidate: (String) -> Unit,
+    onEditCandidate: (AiScheduleCandidate) -> Unit,
     onToggleSelectAll: () -> Unit,
     onFillToForm: (AiScheduleCandidate) -> Unit,
     onApplySelected: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val selectedCount = candidates.count { it.id in selectedIds }
-    val allSelected = candidates.isNotEmpty() && selectedCount == candidates.size
+    val applicableCandidates = candidates.filter { it.canApply }
+    val selectedCount = applicableCandidates.count { it.id in selectedIds }
+    val allSelected = applicableCandidates.isNotEmpty() && selectedCount == applicableCandidates.size
 
     Card(
         colors = CardDefaults.cardColors(
@@ -2849,19 +2766,19 @@ private fun AiRecognitionResultSection(
                     )
                     if (allowBatchSave) {
                         Text(
-                            text = "已勾选 $selectedCount / ${candidates.size} 条，可直接批量填入或单条回填微调",
+                            text = "已勾选 $selectedCount / ${applicableCandidates.size} 条，可点编辑微调或直接批量填入",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
                         Text(
-                            text = "点击“填入表单”可回填到当前编辑表单",
+                            text = "可点编辑调整预览项，或点击“填入表单”回填到当前编辑表单",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-                if (allowBatchSave && candidates.size > 1) {
+                if (allowBatchSave && applicableCandidates.size > 1) {
                     TextButton(onClick = onToggleSelectAll) {
                         Text(if (allSelected) "取消全选" else "全选")
                     }
@@ -2879,11 +2796,15 @@ private fun AiRecognitionResultSection(
             }
 
             candidates.forEach { candidate ->
-                AiCandidateItemCard(
+                SharedEventCandidateItemCard(
                     candidate = candidate,
-                    selected = candidate.id in selectedIds,
+                    selected = candidate.canApply && candidate.id in selectedIds,
+                    applied = false,
                     showCheckbox = allowBatchSave,
+                    checkboxEnabled = candidate.canApply,
+                    editEnabled = true,
                     onToggle = { onToggleCandidate(candidate.id) },
+                    onEdit = { onEditCandidate(candidate) },
                     onFillToForm = { onFillToForm(candidate) }
                 )
             }
@@ -2903,125 +2824,6 @@ private fun AiRecognitionResultSection(
                         fontWeight = FontWeight.Bold
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AiCandidateItemCard(
-    candidate: AiScheduleCandidate,
-    selected: Boolean,
-    showCheckbox: Boolean,
-    onToggle: () -> Unit,
-    onFillToForm: () -> Unit
-) {
-    val typeLabel = when (candidate.type) {
-        "EXAM" -> "考试"
-        "MAKEUP" -> "补课"
-        else -> "日程"
-    }
-    val accentColor = eventAccentColor(candidate.type)
-    val timeLabel = when {
-        candidate.isAllDay || candidate.startTime.isNullOrBlank() -> "全天"
-        candidate.endTime.isNullOrBlank() -> candidate.startTime
-        else -> "${candidate.startTime} - ${candidate.endTime}"
-    }
-    val dateTimeText = "${candidate.date} · $timeLabel"
-    val containerColor = if (showCheckbox && selected) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-    } else {
-        MaterialTheme.colorScheme.surface
-    }
-
-    OutlinedCard(
-        onClick = { if (showCheckbox) onToggle() else onFillToForm() },
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.outlinedCardColors(containerColor = containerColor),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = if (showCheckbox) 6.dp else 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (showCheckbox) {
-                Checkbox(
-                    checked = selected,
-                    onCheckedChange = { onToggle() }
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    CountdownChip(text = typeLabel, accent = accentColor)
-                    candidate.weekLabel?.takeIf { it.isNotBlank() }?.let { weekBadge ->
-                        CountdownChip(
-                            text = weekBadge,
-                            accent = MaterialTheme.colorScheme.secondary
-                        )
-                    }
-                }
-                Text(
-                    text = candidate.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = dateTimeText,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                candidate.location?.takeIf { it.isNotBlank() }?.let { location ->
-                    Text(
-                        text = "地点：$location",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                candidate.teacher?.takeIf { it.isNotBlank() }?.let { teacher ->
-                    Text(
-                        text = "教师：$teacher",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                candidate.detail?.takeIf { it.isNotBlank() }?.let { detail ->
-                    Text(
-                        text = "备注：$detail",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(6.dp))
-            OutlinedButton(
-                onClick = onFillToForm,
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                modifier = Modifier.height(36.dp)
-            ) {
-                Text(
-                    text = "填入表单",
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                    softWrap = false
-                )
             }
         }
     }

@@ -9,6 +9,9 @@ import top.zzemy.youke.data.db.main.CourseWithWeeks
 import top.zzemy.youke.data.db.main.ScheduleEvent
 import top.zzemy.youke.data.db.main.TimeSlot
 import top.zzemy.youke.data.model.ScheduleGridStyle
+import top.zzemy.youke.data.nlp.AiEventEditDraft
+import top.zzemy.youke.data.nlp.AiParsedCourseChange
+import top.zzemy.youke.data.nlp.AiPreviewEditor
 import top.zzemy.youke.data.nlp.AiScheduleApplier
 import top.zzemy.youke.data.nlp.AiScheduleCandidate
 import top.zzemy.youke.data.nlp.AiScheduleEventConverter
@@ -330,11 +333,13 @@ class TodayScheduleViewModel(
     }
 
     /**
-     * 切换单条 AI 识别候选项的勾选状态。
+     * 切换单条 AI 识别候选项的勾选状态（不可应用项禁止勾选）。
      */
     fun toggleAiCandidateSelected(candidateId: String) {
         _aiRecognitionState.update { state ->
             if (state !is AiRecognitionState.Success) return@update state
+            val target = state.candidates.firstOrNull { it.id == candidateId } ?: return@update state
+            if (!target.canApply) return@update state
             val nextSelected = if (candidateId in state.selectedIds) {
                 state.selectedIds - candidateId
             } else {
@@ -345,14 +350,72 @@ class TodayScheduleViewModel(
     }
 
     /**
-     * 全选或取消全选所有 AI 识别候选项。
+     * 全选或取消全选所有可应用的 AI 识别候选项。
      */
     fun toggleSelectAllAiCandidates() {
         _aiRecognitionState.update { state ->
             if (state !is AiRecognitionState.Success) return@update state
-            val allIds = state.candidates.map { it.id }.toSet()
-            val allSelected = allIds.isNotEmpty() && state.selectedIds.containsAll(allIds)
-            state.copy(selectedIds = if (allSelected) emptySet() else allIds)
+            val applicableIds = state.candidates.filter { it.canApply }.map { it.id }.toSet()
+            val allSelected = applicableIds.isNotEmpty() && state.selectedIds.containsAll(applicableIds)
+            state.copy(selectedIds = if (allSelected) emptySet() else applicableIds)
+        }
+    }
+
+    /**
+     * 编辑单条 AI 日程候选项并重新校验（重复/有效性），保留有效条目的原勾选状态。
+     */
+    fun updateAiCandidate(
+        candidateId: String,
+        draft: AiEventEditDraft,
+        onFeedback: (String) -> Unit = {}
+    ) {
+        val current = _aiRecognitionState.value as? AiRecognitionState.Success ?: return
+        val target = current.candidates.firstOrNull { it.id == candidateId } ?: return
+        val currentSnapshot = uiState.value as? TodayUiState.Success
+        val today = currentSnapshot?.today
+            ?: Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+        val semesterStartDate = currentSnapshot?.startDate
+        val currentWeek = currentSnapshot?.weekIndex?.takeIf { it > 0 }
+
+        val edited = AiPreviewEditor.applyEditToCandidate(
+            original = target,
+            draft = draft,
+            semesterStartDate = semesterStartDate,
+            currentWeek = currentWeek,
+            today = today
+        ) ?: return
+
+        viewModelScope.launch {
+            val tableId = appSettingsRepository.getAppSettings().first().currentCourseTableId
+            val replaced = current.candidates.map { if (it.id == candidateId) edited else it }
+            val existingEvents = if (tableId.isNotBlank()) {
+                replaced.map { it.date.toString() }.distinct().flatMap { dateStr ->
+                    scheduleEventRepository.getEventsForDateFlow(tableId, dateStr).first()
+                }
+            } else {
+                emptyList()
+            }
+
+            var feedbackMsg: String? = null
+            _aiRecognitionState.update { state ->
+                if (state !is AiRecognitionState.Success) return@update state
+                val latestReplaced = state.candidates.map { if (it.id == candidateId) edited else it }
+                val revalidated = AiPreviewEditor.revalidateEventCandidates(
+                    candidates = latestReplaced,
+                    selectedIds = state.selectedIds,
+                    existingEvents = existingEvents,
+                    editedId = candidateId
+                )
+                if (revalidated.becameUnapplicable) {
+                    val reason = revalidated.editedCandidate?.invalidReason ?: "请检查日程字段"
+                    feedbackMsg = "已更新，但该日程暂不可应用：$reason"
+                }
+                state.copy(
+                    candidates = revalidated.candidates,
+                    selectedIds = revalidated.selectedIds
+                )
+            }
+            feedbackMsg?.let(onFeedback)
         }
     }
 
@@ -368,7 +431,7 @@ class TodayScheduleViewModel(
      */
     fun applySelectedAiCandidates(onApplied: (appliedCount: Int, hasRemainingCourseChanges: Boolean) -> Unit = { _, _ -> }) {
         val current = _aiRecognitionState.value as? AiRecognitionState.Success ?: return
-        val selectedCandidates = current.candidates.filter { it.id in current.selectedIds }
+        val selectedCandidates = current.candidates.filter { it.canApply && it.id in current.selectedIds }
         if (selectedCandidates.isEmpty()) return
 
         viewModelScope.launch {
@@ -384,6 +447,64 @@ class TodayScheduleViewModel(
                 _addDraft.value = null
             }
             onApplied(appliedCount, hasRemainingChanges)
+        }
+    }
+
+    /**
+     * 编辑单条课程变更提案并重新运行 [CourseChangePlanner] 匹配/冲突预览，同步更新可应用与勾选状态。
+     */
+    fun updateCourseChange(
+        previewId: String,
+        editedChange: AiParsedCourseChange,
+        onFeedback: (String) -> Unit = {}
+    ) {
+        val current = _aiRecognitionState.value as? AiRecognitionState.Success ?: return
+        if (current.courseChanges.none { it.id == previewId }) return
+
+        val currentSnapshot = uiState.value as? TodayUiState.Success
+        val today = currentSnapshot?.today
+            ?: Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+        val semesterStartDate = currentSnapshot?.startDate
+        val currentWeek = currentSnapshot?.weekIndex?.takeIf { it > 0 }
+
+        viewModelScope.launch {
+            val tableId = appSettingsRepository.getAppSettings().first().currentCourseTableId
+            val coursesWithWeeks = if (tableId.isNotBlank()) {
+                courseTableRepository.getCoursesWithWeeksByTableId(tableId).first()
+            } else {
+                emptyList()
+            }
+            val allExams = if (tableId.isNotBlank()) {
+                scheduleEventRepository.getAllExams(tableId)
+            } else {
+                emptyList()
+            }
+
+            var feedbackMsg: String? = null
+            _aiRecognitionState.update { state ->
+                if (state !is AiRecognitionState.Success) return@update state
+                val updated = AiPreviewEditor.repreviewCourseChanges(
+                    existingPreviews = state.courseChanges,
+                    selectedIds = state.selectedCourseChangeIds,
+                    previewId = previewId,
+                    editedChange = editedChange,
+                    coursesWithWeeks = coursesWithWeeks,
+                    courseTableId = tableId,
+                    existingExams = allExams,
+                    today = today,
+                    currentWeek = currentWeek,
+                    semesterStartDate = semesterStartDate
+                )
+                if (updated.becameUnapplicable) {
+                    val reason = updated.editedItem?.mismatchReason ?: "未匹配到本地课程"
+                    feedbackMsg = "已更新，但变更暂不可应用：$reason"
+                }
+                state.copy(
+                    courseChanges = updated.courseChanges,
+                    selectedCourseChangeIds = updated.selectedIds
+                )
+            }
+            feedbackMsg?.let(onFeedback)
         }
     }
 
