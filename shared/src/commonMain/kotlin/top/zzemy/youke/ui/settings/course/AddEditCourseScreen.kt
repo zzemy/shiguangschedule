@@ -1,26 +1,34 @@
 package top.zzemy.youke.ui.settings.course
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -31,12 +39,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
+import top.zzemy.youke.ui.components.InfoCard
+import top.zzemy.youke.ui.components.LoadingPlaceholder
+import top.zzemy.youke.ui.components.SectionHeader
 import top.zzemy.youke.ui.components.ToastManager
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
 import org.koin.compose.viewmodel.koinViewModel
@@ -45,15 +59,21 @@ import youke.shared.generated.resources.a11y_back
 import youke.shared.generated.resources.a11y_delete
 import youke.shared.generated.resources.a11y_save
 import youke.shared.generated.resources.action_add
+import youke.shared.generated.resources.action_cancel
 import youke.shared.generated.resources.add_24px
 import youke.shared.generated.resources.arrow_back_24px
-import youke.shared.generated.resources.check_24px
 import youke.shared.generated.resources.common_action_continue_editing
 import youke.shared.generated.resources.common_action_exit_without_save
 import youke.shared.generated.resources.common_dialog_msg_unsaved_changes
 import youke.shared.generated.resources.common_dialog_title_abandon_changes
+import youke.shared.generated.resources.confirm_delete
 import youke.shared.generated.resources.delete_24px
+import youke.shared.generated.resources.dialog_msg_confirm_delete_course
+import youke.shared.generated.resources.error_course_name_empty
+import youke.shared.generated.resources.label_basic_info
 import youke.shared.generated.resources.label_course_name
+import youke.shared.generated.resources.label_course_schedule_schemes
+import youke.shared.generated.resources.label_loading
 import youke.shared.generated.resources.title_add_course
 import youke.shared.generated.resources.title_edit_course
 import youke.shared.generated.resources.toast_delete_success
@@ -74,30 +94,46 @@ fun AddEditCourseScreen(
         viewModel.initWithId(courseId)
     }
 
-    // 状态追踪：记录当前正在操作哪一个方案
     var activeSchemeId by remember { mutableStateOf<String?>(null) }
 
-    // 弹窗控制状态
     var showWeekSelectorDialog by remember { mutableStateOf(false) }
     var showColorSelectorDialog by remember { mutableStateOf(false) }
     var showTimePickerSelector by remember { mutableStateOf(false) }
     var showDayPickerDialog by remember { mutableStateOf(false) }
 
-    // 拦截退出弹窗状态
     var showExitConfirmDialog by remember { mutableStateOf(false) }
+    var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+    var nameValidationTriggered by remember { mutableStateOf(false) }
 
-    // 提示文本资源
     val saveSuccessText = stringResource(Res.string.toast_save_success)
     val deleteSuccessText = stringResource(Res.string.toast_delete_success)
     val nameEmptyText = stringResource(Res.string.toast_name_empty)
     val toastTimeInvalid = stringResource(Res.string.toast_time_invalid)
 
-    // 统一的退出拦截逻辑
     val handleBackPress = {
         if (viewModel.hasUnsavedChanges()) {
             showExitConfirmDialog = true
         } else {
             onBack()
+        }
+    }
+
+    val handleSaveClick: () -> Unit = {
+        if (uiState.name.isBlank()) {
+            nameValidationTriggered = true
+            ToastManager.show(nameEmptyText)
+        } else {
+            val allValid = uiState.schemes.all { s ->
+                val creditValid = !s.credit.endsWith(".")
+                val timeValid = if (s.isCustomTime) {
+                    s.customStartTime.isNotBlank() && s.customEndTime.isNotBlank() && s.customStartTime < s.customEndTime
+                } else {
+                    s.startSection <= s.endSection
+                }
+                creditValid && timeValid
+            }
+            if (allValid) viewModel.onSave()
+            else ToastManager.show(toastTimeInvalid)
         }
     }
 
@@ -113,7 +149,6 @@ fun AddEditCourseScreen(
         }
     )
 
-    // 处理 ViewModel 事件
     LaunchedEffect(Unit) {
         viewModel.uiEvent.collect { event ->
             when (event) {
@@ -136,7 +171,8 @@ fun AddEditCourseScreen(
                 title = {
                     Text(
                         text = if (uiState.isEditing) stringResource(Res.string.title_edit_course)
-                        else stringResource(Res.string.title_add_course)
+                        else stringResource(Res.string.title_add_course),
+                        fontWeight = FontWeight.Bold
                     )
                 },
                 navigationIcon = {
@@ -149,61 +185,127 @@ fun AddEditCourseScreen(
                 },
                 actions = {
                     if (uiState.isEditing) {
-                        IconButton(onClick = viewModel::onDelete) {
-                            Icon(vectorResource(Res.drawable.delete_24px), contentDescription = stringResource(Res.string.a11y_delete))
+                        IconButton(onClick = { showDeleteConfirmDialog = true }) {
+                            Icon(
+                                vectorResource(Res.drawable.delete_24px),
+                                contentDescription = stringResource(Res.string.a11y_delete),
+                                tint = MaterialTheme.colorScheme.error
+                            )
                         }
-                    }
-                    IconButton(
-                        onClick = {
-                            if (uiState.name.isBlank()) {
-                                ToastManager.show(nameEmptyText)
-                            } else {
-                                val allValid = uiState.schemes.all { s ->
-                                    if (s.isCustomTime) {
-                                        s.customStartTime.isNotBlank() && s.customEndTime.isNotBlank() && s.customStartTime < s.customEndTime
-                                    } else {
-                                        s.startSection <= s.endSection
-                                    }
-                                }
-                                if (allValid) viewModel.onSave()
-                                else ToastManager.show(toastTimeInvalid)
-                            }
-                        }
-                    ) {
-                        Icon(vectorResource(Res.drawable.check_24px), contentDescription = stringResource(Res.string.a11y_save))
                     }
                 }
             )
+        },
+        bottomBar = {
+            if (uiState.isDataLoaded) {
+                Surface(
+                    tonalElevation = 3.dp,
+                    shadowElevation = 6.dp,
+                    color = MaterialTheme.colorScheme.surface
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .imePadding()
+                            .navigationBarsPadding()
+                    ) {
+                        HorizontalDivider(
+                            thickness = 0.75.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = YouKeSpacing.pageHorizontal, vertical = YouKeSpacing.md),
+                            horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
+                        ) {
+                            OutlinedButton(
+                                onClick = handleBackPress,
+                                shape = RoundedCornerShape(YouKeRadius.button),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(Res.string.action_cancel),
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            Button(
+                                onClick = handleSaveClick,
+                                shape = RoundedCornerShape(YouKeRadius.button),
+                                modifier = Modifier
+                                    .weight(1.5f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(Res.string.a11y_save),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     ) { innerPadding ->
+        if (!uiState.isDataLoaded) {
+            LoadingPlaceholder(
+                message = stringResource(Res.string.label_loading),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            )
+            return@Scaffold
+        }
+
+        val showNameError = nameValidationTriggered && uiState.name.isBlank()
+
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(bottom = 24.dp)
+                .padding(horizontal = YouKeSpacing.pageHorizontal),
+            verticalArrangement = Arrangement.spacedBy(YouKeSpacing.md),
+            contentPadding = PaddingValues(top = YouKeSpacing.md, bottom = YouKeSpacing.xl)
         ) {
-            // 课程名称输入
-            item {
-                Spacer(modifier = Modifier.height(16.dp))
-                OutlinedTextField(
-                    value = uiState.name,
-                    onValueChange = viewModel::onNameChange,
-                    label = { Text(stringResource(Res.string.label_course_name)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp)
-                )
-                Spacer(modifier = Modifier.height(16.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.5.dp)
-                Spacer(modifier = Modifier.height(8.dp))
+            item(key = "basic_info_header") {
+                SectionHeader(title = stringResource(Res.string.label_basic_info))
             }
 
-            // 方案卡片列表
-            items(uiState.schemes, key = { it.id }) { scheme ->
+            item(key = "course_name_card") {
+                InfoCard {
+                    OutlinedTextField(
+                        value = uiState.name,
+                        onValueChange = {
+                            if (nameValidationTriggered && it.isNotBlank()) {
+                                nameValidationTriggered = false
+                            }
+                            viewModel.onNameChange(it)
+                        },
+                        label = { Text(stringResource(Res.string.label_course_name)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        isError = showNameError,
+                        supportingText = if (showNameError) {
+                            { Text(stringResource(Res.string.error_course_name_empty)) }
+                        } else {
+                            null
+                        },
+                        shape = RoundedCornerShape(YouKeRadius.control)
+                    )
+                }
+            }
+
+            item(key = "schemes_header") {
+                Spacer(modifier = Modifier.height(YouKeSpacing.xs))
+                SectionHeader(title = stringResource(Res.string.label_course_schedule_schemes))
+            }
+
+            itemsIndexed(uiState.schemes, key = { _, scheme -> scheme.id }) { index, scheme ->
                 CourseSchemeCard(
                     scheme = scheme,
+                    schemeNumber = index + 1,
                     courseColorMaps = uiState.courseColorMaps,
                     timeSlots = uiState.timeSlots,
                     onTeacherChange = { newTeacher ->
@@ -242,35 +344,30 @@ fun AddEditCourseScreen(
                 )
             }
 
-            // 添加方案按钮
-            item {
-                Button(
+            item(key = "add_scheme_btn") {
+                FilledTonalButton(
                     onClick = viewModel::addScheme,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 16.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
+                        .defaultMinSize(minHeight = 48.dp)
+                        .padding(vertical = YouKeSpacing.xs),
+                    shape = RoundedCornerShape(YouKeRadius.button)
                 ) {
                     Icon(vectorResource(Res.drawable.add_24px), contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = stringResource(Res.string.action_add),
-                        style = MaterialTheme.typography.labelLarge
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
         }
     }
 
-    // --- 弹窗逻辑区块 ---
     val activeScheme = uiState.schemes.find { it.id == activeSchemeId }
 
     if (activeScheme != null) {
-        // 周次选择器
         if (showWeekSelectorDialog) {
             WeekSelectorBottomSheet(
                 totalWeeks = uiState.semesterTotalWeeks,
@@ -283,7 +380,6 @@ fun AddEditCourseScreen(
             )
         }
 
-        // 颜色选择器
         if (showColorSelectorDialog) {
             ColorPickerBottomSheet(
                 colorMaps = uiState.courseColorMaps,
@@ -301,7 +397,6 @@ fun AddEditCourseScreen(
             )
         }
 
-        // 时间/节次选择器
         if (showTimePickerSelector) {
             if (activeScheme.isCustomTime) {
                 CustomTimeRangePickerBottomSheet(
@@ -327,7 +422,6 @@ fun AddEditCourseScreen(
             }
         }
 
-        // 星期选择器 (用于自定义模式下的简单星期切换)
         if (showDayPickerDialog) {
             DayPickerDialog(
                 selectedDay = activeScheme.day,
@@ -340,15 +434,62 @@ fun AddEditCourseScreen(
         }
     }
 
-    // 退出确认弹窗
+    if (showDeleteConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirmDialog = false },
+            shape = RoundedCornerShape(YouKeRadius.dialog),
+            title = {
+                Text(
+                    text = stringResource(Res.string.confirm_delete),
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(
+                        Res.string.dialog_msg_confirm_delete_course,
+                        uiState.name.ifBlank { stringResource(Res.string.label_course_name) }
+                    ),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirmDialog = false
+                        viewModel.onDelete()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text(text = stringResource(Res.string.a11y_delete))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirmDialog = false }) {
+                    Text(text = stringResource(Res.string.action_cancel))
+                }
+            }
+        )
+    }
+
     if (showExitConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showExitConfirmDialog = false },
+            shape = RoundedCornerShape(YouKeRadius.dialog),
             title = {
-                Text(text = stringResource(Res.string.common_dialog_title_abandon_changes))
+                Text(
+                    text = stringResource(Res.string.common_dialog_title_abandon_changes),
+                    fontWeight = FontWeight.Bold
+                )
             },
             text = {
-                Text(text = stringResource(Res.string.common_dialog_msg_unsaved_changes))
+                Text(
+                    text = stringResource(Res.string.common_dialog_msg_unsaved_changes),
+                    style = MaterialTheme.typography.bodyMedium
+                )
             },
             confirmButton = {
                 TextButton(

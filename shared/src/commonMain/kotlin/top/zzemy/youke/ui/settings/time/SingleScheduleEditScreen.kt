@@ -4,14 +4,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -36,12 +40,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import top.zzemy.youke.data.db.main.TimeSlot
+import top.zzemy.youke.ui.components.LoadingPlaceholder
+import top.zzemy.youke.ui.components.StatusPlaceholder
 import top.zzemy.youke.ui.components.ToastManager
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import top.zzemy.youke.ui.settings.time.components.DefaultDurationSettings
 import top.zzemy.youke.ui.settings.time.components.TimeSlotEditContent
 import top.zzemy.youke.ui.settings.time.components.TimeSlotItem
@@ -62,8 +71,10 @@ import youke.shared.generated.resources.common_action_exit_without_save
 import youke.shared.generated.resources.common_dialog_msg_unsaved_changes
 import youke.shared.generated.resources.common_dialog_title_abandon_changes
 import youke.shared.generated.resources.error_name_cannot_be_empty
+import youke.shared.generated.resources.label_loading
 import youke.shared.generated.resources.label_schedule_scheme_name
 import youke.shared.generated.resources.save_24px
+import youke.shared.generated.resources.schedule_24px
 import youke.shared.generated.resources.text_no_time_slots_hint
 import youke.shared.generated.resources.title_edit_exclusive_schedule
 import youke.shared.generated.resources.title_edit_public_schedule
@@ -111,12 +122,10 @@ fun SingleScheduleEditScreen(
     }
 
     if (!uiState.isDataLoaded) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            CircularProgressIndicator()
-        }
+        LoadingPlaceholder(
+            message = stringResource(Res.string.label_loading),
+            modifier = Modifier.fillMaxSize()
+        )
         return
     }
 
@@ -184,13 +193,16 @@ fun SingleScheduleEditScreen(
     val toastSlotModifiedUnsaved = stringResource(Res.string.toast_slot_modified_unsaved)
     val toastSlotAddedUnsaved = stringResource(Res.string.toast_slot_added_unsaved)
 
+    val navBarsBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Text(
-                        if (uiState.isPublic) stringResource(Res.string.title_edit_public_schedule)
-                        else stringResource(Res.string.title_edit_exclusive_schedule)
+                        text = if (uiState.isPublic) stringResource(Res.string.title_edit_public_schedule)
+                        else stringResource(Res.string.title_edit_exclusive_schedule),
+                        fontWeight = FontWeight.Bold
                     )
                 },
                 navigationIcon = {
@@ -244,20 +256,24 @@ fun SingleScheduleEditScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            contentPadding = PaddingValues(
+                start = YouKeSpacing.pageHorizontal,
+                end = YouKeSpacing.pageHorizontal,
+                top = YouKeSpacing.sm,
+                bottom = YouKeSpacing.xl + navBarsBottom
+            ),
+            verticalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
         ) {
             item {
-                HorizontalDivider()
-
                 if (uiState.isPublic) {
                     OutlinedTextField(
                         value = localName,
                         onValueChange = { localName = it },
                         label = { Text(stringResource(Res.string.label_schedule_scheme_name)) },
+                        shape = RoundedCornerShape(YouKeRadius.control),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = YouKeSpacing.xs),
                         singleLine = true,
                         isError = !isNameValid,
                         supportingText = if (!isNameValid) {
@@ -277,19 +293,20 @@ fun SingleScheduleEditScreen(
                     defaultBreakDuration = localDefaultBreakDuration,
                     onBreakDurationChange = { newValue -> localDefaultBreakDuration = newValue }
                 )
-                Spacer(modifier = Modifier.height(8.dp))
-                HorizontalDivider()
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(YouKeSpacing.sm))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                Spacer(modifier = Modifier.height(YouKeSpacing.sm))
 
                 if (localTimeSlots.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(textNoTimeSlotsHint)
-                    }
+                    StatusPlaceholder(
+                        title = textNoTimeSlotsHint,
+                        icon = vectorResource(Res.drawable.schedule_24px),
+                        primaryActionLabel = a11yAddTimeSlot,
+                        onPrimaryAction = {
+                            editingTimeSlot = null
+                            showEditBottomSheet = true
+                        }
+                    )
                 }
             }
 
@@ -337,6 +354,8 @@ fun SingleScheduleEditScreen(
                     showEditBottomSheet = false
                     editingTimeSlot = null
                 },
+                shape = RoundedCornerShape(topStart = YouKeRadius.sheet, topEnd = YouKeRadius.sheet),
+                dragHandle = { BottomSheetDefaults.DragHandle() },
                 sheetState = sheetState
             ) {
                 TimeSlotEditContent(
@@ -389,7 +408,8 @@ fun SingleScheduleEditScreen(
         if (showExitConfirmDialog) {
             AlertDialog(
                 onDismissRequest = { showExitConfirmDialog = false },
-                title = { Text(text = stringResource(Res.string.common_dialog_title_abandon_changes)) },
+                shape = RoundedCornerShape(YouKeRadius.dialog),
+                title = { Text(text = stringResource(Res.string.common_dialog_title_abandon_changes), fontWeight = FontWeight.Bold) },
                 text = { Text(text = stringResource(Res.string.common_dialog_msg_unsaved_changes)) },
                 confirmButton = {
                     TextButton(onClick = {

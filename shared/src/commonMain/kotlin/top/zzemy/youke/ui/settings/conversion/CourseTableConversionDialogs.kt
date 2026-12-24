@@ -1,15 +1,18 @@
 package top.zzemy.youke.ui.settings.conversion
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import top.zzemy.youke.ui.components.CourseTablePickerDialog
 import top.zzemy.youke.ui.components.NativeNumberPicker
+import top.zzemy.youke.ui.theme.YouKeRadius
 import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.action_cancel
 import youke.shared.generated.resources.action_next_step
@@ -82,13 +85,18 @@ fun IcsExportDialog(
     if (!showTablePicker) {
         AlertDialog(
             onDismissRequest = onDismissRequest,
-            title = { Text(stringResource(Res.string.dialog_title_ics_export_settings)) },
+            shape = RoundedCornerShape(YouKeRadius.dialog),
+            title = { Text(stringResource(Res.string.dialog_title_ics_export_settings), fontWeight = FontWeight.Bold) },
             text = {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(stringResource(Res.string.label_select_alarm_time))
+                    Text(
+                        text = stringResource(Res.string.label_select_alarm_time),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Spacer(modifier = Modifier.height(16.dp))
                     AlarmMinutesPicker(
                         modifier = Modifier.width(150.dp),
@@ -98,12 +106,19 @@ fun IcsExportDialog(
                 }
             },
             confirmButton = {
-                Button(onClick = { showTablePicker = true }) {
+                Button(
+                    onClick = { showTablePicker = true },
+                    shape = RoundedCornerShape(YouKeRadius.button),
+                    modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                ) {
                     Text(stringResource(Res.string.action_next_step))
                 }
             },
             dismissButton = {
-                TextButton(onClick = onDismissRequest) {
+                TextButton(
+                    onClick = onDismissRequest,
+                    modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                ) {
                     Text(stringResource(Res.string.action_cancel))
                 }
             }

@@ -1,14 +1,19 @@
 package top.zzemy.youke.ui.settings.time.components
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -17,12 +22,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import top.zzemy.youke.data.db.main.TimeSlot
+import top.zzemy.youke.ui.components.SectionHeader
+import top.zzemy.youke.ui.components.StatusBadge
 import top.zzemy.youke.ui.components.ToastManager
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
 import youke.shared.generated.resources.Res
@@ -48,10 +58,13 @@ fun DefaultDurationSettings(
     val labelBreakDuration = stringResource(Res.string.label_break_duration_minutes)
     val toastBreakDurationNonNegative = stringResource(Res.string.toast_break_duration_non_negative)
 
-    Column(modifier = Modifier.padding(vertical = 8.dp)) {
-        Text(titleDefaultDurationSettings, style = MaterialTheme.typography.titleMedium)
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    Column(modifier = Modifier.padding(vertical = YouKeSpacing.sm)) {
+        SectionHeader(title = titleDefaultDurationSettings)
+        Spacer(modifier = Modifier.height(YouKeSpacing.md))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
+        ) {
             OutlinedTextField(
                 value = if (defaultClassDuration == 0) "" else defaultClassDuration.toString(),
                 onValueChange = { newValueStr ->
@@ -65,10 +78,11 @@ fun DefaultDurationSettings(
                     }
                 },
                 label = { Text(labelClassDuration) },
+                singleLine = true,
+                shape = RoundedCornerShape(YouKeRadius.control),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.weight(1f)
             )
-            Spacer(modifier = Modifier.width(16.dp))
             OutlinedTextField(
                 value = if (defaultBreakDuration == -1) "" else defaultBreakDuration.toString(),
                 onValueChange = { newValueStr ->
@@ -82,6 +96,8 @@ fun DefaultDurationSettings(
                     }
                 },
                 label = { Text(labelBreakDuration) },
+                singleLine = true,
+                shape = RoundedCornerShape(YouKeRadius.control),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.weight(1f)
             )
@@ -99,24 +115,33 @@ fun TimeSlotItem(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        onClick = onEditClick
+        onClick = onEditClick,
+        shape = RoundedCornerShape(YouKeRadius.card),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = YouKeSpacing.cardPadding, vertical = YouKeSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)
         ) {
-            Text(
+            StatusBadge(
                 text = stringResource(Res.string.time_slot_section_number, timeSlot.number.toString()),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.width(72.dp),
-                maxLines = 1
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
             )
             Text(
                 text = timeSlot.alias ?: "",
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
                     .weight(1f)
                     .padding(horizontal = 4.dp),
@@ -125,15 +150,21 @@ fun TimeSlotItem(
             )
             Text(
                 text = "${timeSlot.startTime} - ${timeSlot.endTime}",
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.End,
                 maxLines = 1,
                 softWrap = false
             )
-            IconButton(onClick = onDeleteClick) {
+            IconButton(
+                onClick = onDeleteClick,
+                modifier = Modifier.size(44.dp)
+            ) {
                 Icon(
                     imageVector = vectorResource(Res.drawable.delete_24px),
-                    contentDescription = a11yDeleteTimeSlot
+                    contentDescription = a11yDeleteTimeSlot,
+                    tint = MaterialTheme.colorScheme.error
                 )
             }
         }

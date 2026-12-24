@@ -1,21 +1,25 @@
 package top.zzemy.youke.ui.settings.time
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.DropdownMenuItem
@@ -43,10 +47,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import top.zzemy.youke.data.db.main.TimeTable
 import top.zzemy.youke.data.db.main.TimeTableComboRule
+import top.zzemy.youke.ui.components.LoadingPlaceholder
+import top.zzemy.youke.ui.components.SectionHeader
 import top.zzemy.youke.ui.components.ToastManager
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
@@ -71,6 +80,7 @@ import youke.shared.generated.resources.label_applied_schedule
 import youke.shared.generated.resources.label_base_schedule
 import youke.shared.generated.resources.label_combo_schedule_name
 import youke.shared.generated.resources.label_effective_date_range
+import youke.shared.generated.resources.label_loading
 import youke.shared.generated.resources.msg_please_create_public_schedule_first
 import youke.shared.generated.resources.option_exclusive_schedule
 import youke.shared.generated.resources.option_select_base_schedule
@@ -128,13 +138,16 @@ fun ComboScheduleEditScreen(
         }
     }
 
+    val navBarsBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Text(
-                        if (comboId == null) stringResource(Res.string.title_add_combo_schedule)
-                        else stringResource(Res.string.title_edit_combo_schedule)
+                        text = if (comboId == null) stringResource(Res.string.title_add_combo_schedule)
+                        else stringResource(Res.string.title_edit_combo_schedule),
+                        fontWeight = FontWeight.Bold
                     )
                 },
                 navigationIcon = {
@@ -160,14 +173,12 @@ fun ComboScheduleEditScreen(
         }
     ) { paddingValues ->
         if (!uiState.isDataLoaded) {
-            Box(
+            LoadingPlaceholder(
+                message = stringResource(Res.string.label_loading),
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(paddingValues),
-                contentAlignment = Alignment.Center
-            ) {
-                CircularProgressIndicator()
-            }
+                    .padding(paddingValues)
+            )
             return@Scaffold
         }
 
@@ -175,17 +186,23 @@ fun ComboScheduleEditScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(
+                start = YouKeSpacing.pageHorizontal,
+                end = YouKeSpacing.pageHorizontal,
+                top = YouKeSpacing.md,
+                bottom = YouKeSpacing.xl + navBarsBottom
+            ),
+            verticalArrangement = Arrangement.spacedBy(YouKeSpacing.sectionGap)
         ) {
             // 基本信息设置
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(YouKeSpacing.md)) {
                     OutlinedTextField(
                         value = uiState.name,
                         onValueChange = viewModel::onNameChange,
                         label = { Text(stringResource(Res.string.label_combo_schedule_name)) },
                         placeholder = { Text(stringResource(Res.string.option_unnamed_schedule)) },
+                        shape = RoundedCornerShape(YouKeRadius.control),
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         isError = !isNameValid,
@@ -208,10 +225,7 @@ fun ComboScheduleEditScreen(
             }
 
             item {
-                Text(
-                    text = stringResource(Res.string.title_rule_list_by_date),
-                    style = MaterialTheme.typography.titleMedium
-                )
+                SectionHeader(title = stringResource(Res.string.title_rule_list_by_date))
             }
 
             // 无公共作息时，在规则列表上方追加提示卡片
@@ -258,7 +272,10 @@ fun ComboScheduleEditScreen(
                             ToastManager.show(noPublicTablesMsg)
                         }
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    shape = RoundedCornerShape(YouKeRadius.button),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
                 ) {
                     Icon(
                         imageVector = vectorResource(Res.drawable.add_24px),
@@ -301,6 +318,7 @@ private fun BaseTableDropdown(
             readOnly = true,
             label = { Text(stringResource(Res.string.label_base_schedule)) },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            shape = RoundedCornerShape(YouKeRadius.control),
             modifier = Modifier
                 .menuAnchor(
                     type = ExposedDropdownMenuAnchorType.PrimaryNotEditable,
@@ -356,17 +374,28 @@ private fun RuleEditCard(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(YouKeRadius.card),
         colors = if (isOverlapError) {
             CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.2f)
+                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
             )
         } else {
-            CardDefaults.cardColors()
-        }
+            CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            )
+        },
+        border = BorderStroke(
+            width = if (isOverlapError) 1.dp else 0.75.dp,
+            color = if (isOverlapError) {
+                MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            }
+        )
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(YouKeSpacing.cardPadding),
+            verticalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)
         ) {
             ExposedDropdownMenuBox(
                 expanded = dropdownExpanded,
@@ -378,6 +407,7 @@ private fun RuleEditCard(
                     readOnly = true,
                     label = { Text(stringResource(Res.string.label_applied_schedule)) },
                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = dropdownExpanded) },
+                    shape = RoundedCornerShape(YouKeRadius.control),
                     isError = isPublicTablesEmpty,
                     supportingText = if (isPublicTablesEmpty) {
                         {
@@ -417,29 +447,26 @@ private fun RuleEditCard(
             val startDateDisplay = rule.startDate.ifBlank { currentDateStr }
             val endDateDisplay = rule.endDate.ifBlank { currentDateStr }
 
-            Box(
+            OutlinedTextField(
+                value = "$startDateDisplay - $endDateDisplay",
+                onValueChange = {},
+                readOnly = true,
+                enabled = false,
+                isError = isOverlapError,
+                shape = RoundedCornerShape(YouKeRadius.control),
+                label = { Text(stringResource(Res.string.label_effective_date_range)) },
+                supportingText = if (isOverlapError) {
+                    { Text(stringResource(Res.string.error_rule_date_overlap), color = MaterialTheme.colorScheme.error) }
+                } else null,
+                colors = OutlinedTextFieldDefaults.colors(
+                    disabledTextColor = if (isOverlapError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                    disabledBorderColor = if (isOverlapError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
+                    disabledLabelColor = if (isOverlapError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { showDatePicker = true }
-            ) {
-                OutlinedTextField(
-                    value = "$startDateDisplay - $endDateDisplay",
-                    onValueChange = {},
-                    readOnly = true,
-                    enabled = false,
-                    isError = isOverlapError,
-                    label = { Text(stringResource(Res.string.label_effective_date_range)) },
-                    supportingText = if (isOverlapError) {
-                        { Text(stringResource(Res.string.error_rule_date_overlap), color = MaterialTheme.colorScheme.error) }
-                    } else null,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        disabledTextColor = if (isOverlapError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                        disabledBorderColor = if (isOverlapError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
-                        disabledLabelColor = if (isOverlapError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

@@ -1,22 +1,28 @@
 package top.zzemy.youke.ui.settings.contribution
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Button
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,9 +41,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import top.zzemy.youke.data.model.ContributionList
+import top.zzemy.youke.ui.components.LoadingPlaceholder
+import top.zzemy.youke.ui.components.StatusBadge
+import top.zzemy.youke.ui.components.StatusPlaceholder
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import org.jetbrains.compose.resources.ExperimentalResourceApi
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
@@ -48,6 +60,8 @@ import youke.shared.generated.resources.a11y_contributor_avatar
 import youke.shared.generated.resources.action_retry
 import youke.shared.generated.resources.arrow_back_24px
 import youke.shared.generated.resources.label_github
+import youke.shared.generated.resources.label_loading
+import youke.shared.generated.resources.people_alt_24px
 import youke.shared.generated.resources.tab_adapter_development
 import youke.shared.generated.resources.tab_app_development
 import youke.shared.generated.resources.text_loading_failed
@@ -73,7 +87,12 @@ fun ContributionScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(Res.string.title_contribution_list)) },
+                title = {
+                    Text(
+                        text = stringResource(Res.string.title_contribution_list),
+                        fontWeight = FontWeight.Bold
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -98,24 +117,22 @@ fun ContributionScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 16.dp),
-                contentAlignment = Alignment.TopStart
+                    .padding(horizontal = YouKeSpacing.pageHorizontal),
+                contentAlignment = Alignment.Center
             ) {
                 when (val state = uiState) {
                     ContributionUiState.Loading -> {
-                        CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                        LoadingPlaceholder(
+                            message = stringResource(Res.string.label_loading),
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
 
                     is ContributionUiState.Error -> {
-                        Column(
-                            modifier = Modifier.align(Alignment.Center),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            ErrorMessage(
-                                message = state.message,
-                                onRetry = viewModel::loadContributions
-                            )
-                        }
+                        ErrorMessage(
+                            message = state.message,
+                            onRetry = viewModel::loadContributions
+                        )
                     }
 
                     is ContributionUiState.Success -> {
@@ -159,6 +176,7 @@ fun ContributionTabs(
                 text = {
                     Text(
                         text = title,
+                        fontWeight = if (selectedTabIndex == index) FontWeight.Bold else FontWeight.Medium,
                         style = if (selectedTabIndex == index) {
                             MaterialTheme.typography.titleSmall
                         } else {
@@ -179,15 +197,21 @@ fun ContributorListContent(
     list: List<ContributionList.Contributor>,
     onContributorClick: (String) -> Unit
 ) {
+    val navBarsBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     if (list.isEmpty()) {
-        Text(
-            text = stringResource(Res.string.text_no_contributors),
-            modifier = Modifier.padding(top = 16.dp)
+        StatusPlaceholder(
+            title = stringResource(Res.string.text_no_contributors),
+            icon = vectorResource(Res.drawable.people_alt_24px)
         )
         return
     }
 
-    LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = YouKeSpacing.md, bottom = YouKeSpacing.xl + navBarsBottom),
+        verticalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)
+    ) {
         items(list, key = { it.url }) { contributor ->
             ContributorCard(
                 contributor = contributor,
@@ -218,13 +242,24 @@ fun ContributorCard(
     }
 
     Card(
+        shape = RoundedCornerShape(YouKeRadius.card),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .clip(RoundedCornerShape(YouKeRadius.card))
             .clickable { onContributorClick(contributor.url) }
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 60.dp)
+                .padding(horizontal = YouKeSpacing.cardPadding, vertical = YouKeSpacing.md),
             verticalAlignment = Alignment.CenterVertically
         ) {
             AsyncImage(
@@ -235,16 +270,17 @@ fun ContributorCard(
                     .size(40.dp)
                     .clip(CircleShape)
             )
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(YouKeSpacing.md))
             Text(
                 text = contributor.name,
-                style = MaterialTheme.typography.titleMedium
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
             )
-            Spacer(modifier = Modifier.weight(1f))
-            Text(
+            StatusBadge(
                 text = labelGithub,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.outline
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -258,17 +294,12 @@ fun ErrorMessage(
     message: String,
     onRetry: () -> Unit
 ) {
-    val textLoadingFailed = stringResource(Res.string.text_loading_failed, message)
-    val actionRetry = stringResource(Res.string.action_retry)
-
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = textLoadingFailed,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
-        Button(onClick = onRetry) {
-            Text(actionRetry)
-        }
-    }
+    StatusPlaceholder(
+        title = stringResource(Res.string.title_contribution_list),
+        message = stringResource(Res.string.text_loading_failed, message),
+        icon = vectorResource(Res.drawable.people_alt_24px),
+        isError = true,
+        primaryActionLabel = stringResource(Res.string.action_retry),
+        onPrimaryAction = onRetry
+    )
 }

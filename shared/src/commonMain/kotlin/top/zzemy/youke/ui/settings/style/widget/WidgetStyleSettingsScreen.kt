@@ -7,12 +7,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -52,8 +55,12 @@ import androidx.compose.ui.unit.dp
 import top.zzemy.youke.data.model.schedule_style.WidgetThemeModeProto
 import top.zzemy.youke.ui.components.AdvancedColorPicker
 import top.zzemy.youke.ui.components.ColorPickerConfig
+import top.zzemy.youke.ui.components.InfoCard
+import top.zzemy.youke.ui.components.SectionHeader
 import top.zzemy.youke.ui.components.SliderWithInputField
 import top.zzemy.youke.ui.settings.style.StyleSwitchItem
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
 import org.koin.compose.viewmodel.koinViewModel
@@ -82,6 +89,7 @@ import youke.shared.generated.resources.theme_settings_title
 import youke.shared.generated.resources.title_theme_seed_color
 import youke.shared.generated.resources.title_widget_style
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WidgetStyleSettingsScreen(
     onBack: () -> Unit = {},
@@ -93,7 +101,8 @@ fun WidgetStyleSettingsScreen(
     if (showResetDialog) {
         AlertDialog(
             onDismissRequest = { showResetDialog = false },
-            title = { Text(stringResource(Res.string.dialog_reset_title)) },
+            shape = RoundedCornerShape(YouKeRadius.dialog),
+            title = { Text(stringResource(Res.string.dialog_reset_title), fontWeight = FontWeight.Bold) },
             text = { Text(stringResource(Res.string.dialog_reset_message)) },
             confirmButton = {
                 Button(
@@ -123,7 +132,8 @@ fun WidgetStyleSettingsScreen(
                 title = {
                     Text(
                         text = stringResource(Res.string.title_widget_style),
-                        style = MaterialTheme.typography.titleLarge
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
                     )
                 },
                 navigationIcon = {
@@ -142,91 +152,88 @@ fun WidgetStyleSettingsScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+                .navigationBarsPadding()
+                .padding(horizontal = YouKeSpacing.pageHorizontal, vertical = YouKeSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(YouKeSpacing.sectionGap)
         ) {
-            // 1. 重置按钮
+            SectionHeader(title = stringResource(Res.string.theme_settings_title))
+            InfoCard(
+                contentPadding = PaddingValues(horizontal = YouKeSpacing.cardPadding, vertical = YouKeSpacing.md)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(YouKeSpacing.md)) {
+                    WidgetThemeModeSelector(
+                        currentMode = widgetStyle.themeMode,
+                        onModeChange = { viewModel.updateThemeMode(it) }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    WidgetSeedColorPickerItem(
+                        label = stringResource(Res.string.title_theme_seed_color),
+                        currentColor = widgetStyle.seedColor?.let { Color(it) },
+                        onColorChanged = { viewModel.updateSeedColor(it) },
+                        onReset = { viewModel.updateSeedColor(null) }
+                    )
+                }
+            }
+
+            SectionHeader(title = stringResource(Res.string.style_category_grid_size))
+            InfoCard(
+                contentPadding = PaddingValues(horizontal = YouKeSpacing.cardPadding, vertical = YouKeSpacing.md)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(YouKeSpacing.md)) {
+                    SliderWithInputField(
+                        label = stringResource(Res.string.label_font_scale),
+                        value = widgetStyle.fontScale,
+                        range = 0.5f..2.0f,
+                        stepValue = 0.1f,
+                        onValueChange = { viewModel.updateFontScale(it) }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    SliderWithInputField(
+                        label = stringResource(Res.string.label_opacity),
+                        value = widgetStyle.backgroundAlpha,
+                        range = 0.0f..1.0f,
+                        stepValue = 0.05f,
+                        onValueChange = { viewModel.updateBackgroundAlpha(it) }
+                    )
+                }
+            }
+
+            SectionHeader(title = stringResource(Res.string.style_category_course_block))
+            InfoCard(
+                contentPadding = PaddingValues(horizontal = YouKeSpacing.cardPadding, vertical = YouKeSpacing.sm)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    StyleSwitchItem(
+                        label = stringResource(Res.string.label_hide_teacher),
+                        checked = widgetStyle.hideTeacher,
+                        onCheckedChange = { viewModel.updateHideTeacher(it) }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    StyleSwitchItem(
+                        label = stringResource(Res.string.label_hide_location),
+                        checked = widgetStyle.hideLocation,
+                        onCheckedChange = { viewModel.updateHideLocation(it) }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    StyleSwitchItem(
+                        label = stringResource(Res.string.label_hide_date),
+                        checked = widgetStyle.hideDate,
+                        onCheckedChange = { viewModel.updateHideDate(it) }
+                    )
+                }
+            }
+
             OutlinedButton(
                 onClick = { showResetDialog = true },
-                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(YouKeRadius.button),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))
             ) {
-                Text(stringResource(Res.string.action_reset_style))
+                Text(stringResource(Res.string.action_reset_style), fontWeight = FontWeight.Medium)
             }
-
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-            // 2. 主题与外观分类
-            Text(
-                text = stringResource(Res.string.theme_settings_title),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary
-            )
-
-            WidgetThemeModeSelector(
-                currentMode = widgetStyle.themeMode,
-                onModeChange = { viewModel.updateThemeMode(it) }
-            )
-
-            WidgetSeedColorPickerItem(
-                label = stringResource(Res.string.title_theme_seed_color),
-                currentColor = widgetStyle.seedColor?.let { Color(it) },
-                onColorChanged = { viewModel.updateSeedColor(it) },
-                onReset = { viewModel.updateSeedColor(null) }
-            )
-
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-            // 3. 尺寸与排版分类
-            Text(
-                text = stringResource(Res.string.style_category_grid_size),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary
-            )
-
-            SliderWithInputField(
-                label = stringResource(Res.string.label_font_scale),
-                value = widgetStyle.fontScale,
-                range = 0.5f..2.0f,
-                stepValue = 0.1f,
-                onValueChange = { viewModel.updateFontScale(it) }
-            )
-
-            SliderWithInputField(
-                label = stringResource(Res.string.label_opacity),
-                value = widgetStyle.backgroundAlpha,
-                range = 0.0f..1.0f,
-                stepValue = 0.05f,
-                onValueChange = { viewModel.updateBackgroundAlpha(it) }
-            )
-
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-            // 4. 显示控制分类
-            Text(
-                text = stringResource(Res.string.style_category_course_block),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary
-            )
-
-            StyleSwitchItem(
-                label = stringResource(Res.string.label_hide_teacher),
-                checked = widgetStyle.hideTeacher,
-                onCheckedChange = { viewModel.updateHideTeacher(it) }
-            )
-
-            StyleSwitchItem(
-                label = stringResource(Res.string.label_hide_location),
-                checked = widgetStyle.hideLocation,
-                onCheckedChange = { viewModel.updateHideLocation(it) }
-            )
-
-            StyleSwitchItem(
-                label = stringResource(Res.string.label_hide_date),
-                checked = widgetStyle.hideDate,
-                onCheckedChange = { viewModel.updateHideDate(it) }
-            )
         }
     }
 }
@@ -245,9 +252,9 @@ private fun WidgetThemeModeSelector(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(36.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+            .height(42.dp)
+            .clip(RoundedCornerShape(YouKeRadius.control))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
         verticalAlignment = Alignment.CenterVertically
     ) {
         modes.forEach { (mode, label) ->
@@ -256,7 +263,8 @@ private fun WidgetThemeModeSelector(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(8.dp))
+                    .padding(3.dp)
+                    .clip(RoundedCornerShape(YouKeRadius.chip))
                     .background(if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent)
                     .clickable { onModeChange(mode) },
                 contentAlignment = Alignment.Center
@@ -264,8 +272,10 @@ private fun WidgetThemeModeSelector(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                    color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }
@@ -289,15 +299,17 @@ private fun WidgetSeedColorPickerItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(YouKeRadius.control))
             .clickable { showSheet = true }
-            .padding(vertical = 12.dp),
+            .padding(vertical = YouKeSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyMedium
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium
         )
 
         if (currentColor != null) {
@@ -306,13 +318,13 @@ private fun WidgetSeedColorPickerItem(
                     .size(28.dp)
                     .clip(CircleShape)
                     .background(currentColor)
-                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f), CircleShape)
+                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), CircleShape)
             )
         } else {
             Text(
                 text = stringResource(Res.string.status_not_set),
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
             )
         }
     }
@@ -320,14 +332,16 @@ private fun WidgetSeedColorPickerItem(
     if (showSheet) {
         ModalBottomSheet(
             onDismissRequest = { showSheet = false },
+            shape = RoundedCornerShape(topStart = YouKeRadius.sheet, topEnd = YouKeRadius.sheet),
             sheetState = sheetState,
-            dragHandle = { BottomSheetDefaults.DragHandle() },
+            dragHandle = { BottomSheetDefaults.DragHandle() }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 24.dp, end = 24.dp, bottom = 40.dp, top = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                    .navigationBarsPadding()
+                    .padding(start = YouKeSpacing.xl, end = YouKeSpacing.xl, bottom = YouKeSpacing.xl, top = YouKeSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(YouKeSpacing.lg)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

@@ -1,23 +1,29 @@
 package top.zzemy.youke.ui.settings.backup
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -30,7 +36,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,19 +47,32 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import top.zzemy.youke.tool.FileManagerCallbacks
 import top.zzemy.youke.tool.rememberFileManager
+import top.zzemy.youke.ui.components.InfoCard
+import top.zzemy.youke.ui.components.SectionHeader
+import top.zzemy.youke.ui.components.YouKeSnackbarHost
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
 import okio.Buffer
 import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
 import org.koin.compose.viewmodel.koinViewModel
@@ -66,6 +84,7 @@ import youke.shared.generated.resources.action_reset
 import youke.shared.generated.resources.arrow_back_24px
 import youke.shared.generated.resources.backup_target_local_zip
 import youke.shared.generated.resources.backup_target_webdav
+import youke.shared.generated.resources.chevron_right_24px
 import youke.shared.generated.resources.cloud_24px
 import youke.shared.generated.resources.desc_backup_data
 import youke.shared.generated.resources.desc_restore_data
@@ -93,6 +112,8 @@ import youke.shared.generated.resources.title_loading
 import youke.shared.generated.resources.toast_operation_failed
 import youke.shared.generated.resources.toast_operation_success
 import youke.shared.generated.resources.upload_24px
+import youke.shared.generated.resources.visibility_24px
+import youke.shared.generated.resources.visibility_off_24px
 import kotlin.time.Clock
 
 /**
@@ -122,14 +143,12 @@ fun BackupScreen(
     val opSuccessMsg = stringResource(Res.string.toast_operation_success)
     val opFailedPrefix = stringResource(Res.string.toast_operation_failed, "")
 
-    // 初始化 KMP 平台的 FileManager 回调
     val fileManager = rememberFileManager(
         FileManagerCallbacks(
             onFileImported = { bytes, _ ->
                 if (bytes != null) {
                     scope.launch {
                         try {
-                            // 将 ByteArray 转化为 Okio 的 Buffer/BufferedSource
                             val buffer = Buffer().write(bytes)
                             viewModel.importFromLocalZip(buffer)
                         } catch (_: Exception) {
@@ -166,32 +185,39 @@ fun BackupScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(Res.string.item_backup_restore)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = vectorResource(Res.drawable.arrow_back_24px),
-                            contentDescription = stringResource(Res.string.a11y_back)
+            Column {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = stringResource(Res.string.item_backup_restore),
+                            fontWeight = FontWeight.Bold
                         )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                imageVector = vectorResource(Res.drawable.arrow_back_24px),
+                                contentDescription = stringResource(Res.string.a11y_back)
+                            )
+                        }
                     }
+                )
+                AnimatedVisibility(visible = state.isBusy || state.isTesting) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
-            )
+            }
         },
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+        snackbarHost = { YouKeSnackbarHost(hostState = snackbarHostState) }
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = YouKeSpacing.pageHorizontal, vertical = YouKeSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(YouKeSpacing.sectionGap)
         ) {
-            if (state.isBusy || state.isTesting) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-
             CardGroup(title = stringResource(Res.string.section_data_maintenance)) {
                 MenuActionItem(
                     title = stringResource(Res.string.item_backup_data),
@@ -201,7 +227,8 @@ fun BackupScreen(
                     onClick = { showBackupTargetDialog = true }
                 )
                 HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 16.dp),
+                    modifier = Modifier.padding(start = 64.dp, end = 16.dp),
+                    thickness = 0.5.dp,
                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                 )
                 MenuActionItem(
@@ -311,26 +338,12 @@ fun CardGroup(
     title: String,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(PaddingValues(start = 4.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)) {
+        SectionHeader(title = title)
+        InfoCard(
+            contentPadding = PaddingValues(vertical = YouKeSpacing.xs),
+            content = content
         )
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.large,
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-            )
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                content = content
-            )
-        }
     }
 }
 
@@ -338,26 +351,55 @@ fun CardGroup(
 fun MenuActionItem(
     title: String,
     subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     ListItem(
-        headlineContent = { Text(title, style = MaterialTheme.typography.titleMedium) },
-        supportingContent = { Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) },
-        leadingContent = {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp)
+        headlineContent = {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium
             )
         },
-        colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+        supportingContent = {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        },
+        leadingContent = {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(YouKeRadius.chip))
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        },
+        trailingContent = {
+            Icon(
+                imageVector = vectorResource(Res.drawable.chevron_right_24px),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.size(20.dp)
+            )
+        },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = 60.dp)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(vertical = 4.dp)
+            .padding(vertical = 2.dp)
     )
 }
 
@@ -371,11 +413,12 @@ fun TargetSelectionDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+        shape = RoundedCornerShape(YouKeRadius.dialog),
+        title = { Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(0.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 BackupTarget.entries.forEach { target ->
                     val isSelected = target == selectedTarget
@@ -383,8 +426,10 @@ fun TargetSelectionDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clip(RoundedCornerShape(YouKeRadius.control))
                             .clickable { selectedTarget = target }
-                            .padding(vertical = 12.dp, horizontal = 4.dp),
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         RadioButton(
@@ -401,13 +446,18 @@ fun TargetSelectionDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+            ) {
                 Text(stringResource(Res.string.action_cancel))
             }
         },
         confirmButton = {
             Button(
-                onClick = { onTargetSelected(selectedTarget) }
+                onClick = { onTargetSelected(selectedTarget) },
+                shape = RoundedCornerShape(YouKeRadius.button),
+                modifier = Modifier.defaultMinSize(minHeight = 44.dp)
             ) {
                 Text(stringResource(Res.string.action_confirm))
             }
@@ -426,17 +476,32 @@ fun WebDavConfigDialog(
     var inputUsername by remember { mutableStateOf(state.username) }
     var inputPassword by remember { mutableStateOf("") }
     var inputRootPath by remember { mutableStateOf(state.rootPath) }
+    var passwordVisible by rememberSaveable { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(Res.string.dialog_title_config_webdav)) },
+        shape = RoundedCornerShape(YouKeRadius.dialog),
+        title = {
+            Text(
+                text = stringResource(Res.string.dialog_title_config_webdav),
+                fontWeight = FontWeight.Bold
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 OutlinedTextField(
                     value = inputUrl,
                     onValueChange = { inputUrl = it },
                     label = { Text(stringResource(Res.string.label_webdav_url)) },
                     singleLine = true,
+                    shape = RoundedCornerShape(YouKeRadius.control),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -444,6 +509,7 @@ fun WebDavConfigDialog(
                     onValueChange = { inputUsername = it },
                     label = { Text(stringResource(Res.string.label_webdav_account)) },
                     singleLine = true,
+                    shape = RoundedCornerShape(YouKeRadius.control),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -455,8 +521,21 @@ fun WebDavConfigDialog(
                             else stringResource(Res.string.label_webdav_pwd_empty)
                         )
                     },
-                    visualTransformation = PasswordVisualTransformation(),
+                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                            Icon(
+                                painter = painterResource(
+                                    if (passwordVisible) Res.drawable.visibility_off_24px else Res.drawable.visibility_24px
+                                ),
+                                contentDescription = if (passwordVisible) "隐藏密码" else "显示密码",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    },
                     singleLine = true,
+                    shape = RoundedCornerShape(YouKeRadius.control),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -465,14 +544,16 @@ fun WebDavConfigDialog(
                     label = { Text(stringResource(Res.string.label_webdav_path)) },
                     supportingText = { Text(stringResource(Res.string.desc_webdav_path_hint)) },
                     singleLine = true,
+                    shape = RoundedCornerShape(YouKeRadius.control),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
         },
         confirmButton = {
-            TextButton(
+            Button(
                 onClick = { onSave(inputUrl, inputUsername, inputPassword, inputRootPath) },
-                enabled = !state.isTesting
+                enabled = !state.isTesting,
+                shape = RoundedCornerShape(YouKeRadius.button)
             ) {
                 Text(
                     if (state.isTesting) stringResource(Res.string.title_loading)

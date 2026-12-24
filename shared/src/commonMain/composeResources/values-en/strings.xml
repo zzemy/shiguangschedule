@@ -667,4 +667,17 @@
     <string name="empty_weekly_schedule_desc">Tap an empty cell to add a course, or import a schedule</string>
     <string name="status_semester_not_set_desc">Set your semester start date to track weeks and daily classes</string>
     <string name="action_import_schedule">Import schedule</string>
+    <string name="action_edit">Edit</string>
+    <string name="dialog_msg_confirm_delete_course">Delete "%1$s"? All class sessions for this course will be removed and cannot be undone.</string>
+    <string name="label_basic_info">Basic Info</string>
+    <string name="label_course_schedule_schemes">Schedule &amp; Sessions</string>
+    <string name="label_course_time_section">Class Time</string>
+    <string name="label_advanced_options">Credits &amp; Notes</string>
+    <string name="label_weeks_selected_count">%1$d weeks selected</string>
+    <string name="label_loading">Loading…</string>
+    <string name="label_current_table">Active</string>
+    <string name="label_schedule_instances_empty">No sessions for this course</string>
+    <string name="label_swipe_courses_hint">Conflict %1$d / %2$d</string>
+    <string name="label_scheme_title">Session %1$d</string>
+    <string name="error_course_name_empty">Please enter a course name</string>
 </resources>

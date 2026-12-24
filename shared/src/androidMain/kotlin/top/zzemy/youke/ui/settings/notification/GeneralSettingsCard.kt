@@ -3,14 +3,14 @@ package top.zzemy.youke.ui.settings.notification
 import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -25,9 +25,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import top.zzemy.youke.data.model.AutoControlMode
+import top.zzemy.youke.ui.components.InfoCard
+import top.zzemy.youke.ui.components.SectionHeader
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
 import youke.shared.generated.resources.Res
@@ -81,42 +85,48 @@ fun GeneralSettingsCard(
     // 仅在开启提醒开关但无权限时弹窗引导
     var showExactAlarmDialog by remember { mutableStateOf(false) }
 
-    Column(modifier = modifier) {
-        Text(
-            text = stringResource(Res.string.section_title_general),
-            style = MaterialTheme.typography.titleLarge
-        )
-        Spacer(Modifier.height(8.dp))
-        Card(
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-            ),
-            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-            modifier = Modifier.fillMaxWidth()
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
+    ) {
+        SectionHeader(title = stringResource(Res.string.section_title_general))
+        InfoCard(
+            contentPadding = PaddingValues(vertical = YouKeSpacing.cardPadding)
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 // 权限说明头部
-                Text(
-                    text = stringResource(Res.string.text_permission_importance_title),
-                    style = MaterialTheme.typography.titleMedium
+                Column(modifier = Modifier.padding(horizontal = YouKeSpacing.cardPadding)) {
+                    Text(
+                        text = stringResource(Res.string.text_permission_importance_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = stringResource(Res.string.text_permission_importance_detail),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = YouKeSpacing.md, horizontal = YouKeSpacing.cardPadding),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                 )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = stringResource(Res.string.text_permission_importance_detail),
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
 
                 // 1. 上课提醒主开关
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 52.dp)
+                        .padding(horizontal = YouKeSpacing.cardPadding),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
                         text = stringResource(Res.string.item_course_reminder),
-                        style = MaterialTheme.typography.titleMedium
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f).padding(end = YouKeSpacing.md)
                     )
                     Switch(
                         checked = uiState.reminderEnabled,
@@ -134,18 +144,29 @@ fun GeneralSettingsCard(
                     )
                 }
 
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = YouKeSpacing.sm, horizontal = YouKeSpacing.cardPadding),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                )
 
                 // 2. 兼容穿戴设备同步通知开关
-                Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = YouKeSpacing.cardPadding)
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
                             text = stringResource(Res.string.item_compat_wearable_sync),
-                            style = MaterialTheme.typography.titleMedium
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f).padding(end = YouKeSpacing.md)
                         )
                         Switch(
                             checked = uiState.compatWearableSync,
@@ -155,12 +176,12 @@ fun GeneralSettingsCard(
                     Text(
                         text = stringResource(Res.string.desc_compat_wearable_sync),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
                     )
                 }
 
-                HorizontalDivider()
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
                 // 3. 上课自动模式
                 SettingItemRow(
@@ -179,19 +200,27 @@ fun GeneralSettingsCard(
 
                 // 3.1 自动模式时间偏移（仅在开启且模式为勿扰时可用）
                 if (uiState.autoModeEnabled && uiState.autoControlMode == AutoControlMode.DND) {
-                    HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = YouKeSpacing.cardPadding),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    )
                     AutoModeOffsetStepper(
                         title = stringResource(Res.string.item_auto_mode_start_offset),
                         subtitle = stringResource(Res.string.desc_auto_mode_start_offset),
                         value = uiState.autoModeStartOffsetMinutes,
-                        onValueChange = onAutoModeStartOffsetChange
+                        onValueChange = onAutoModeStartOffsetChange,
+                        modifier = Modifier.padding(horizontal = YouKeSpacing.cardPadding)
                     )
-                    HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = YouKeSpacing.cardPadding),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    )
                     AutoModeOffsetStepper(
                         title = stringResource(Res.string.item_auto_mode_end_offset),
                         subtitle = stringResource(Res.string.desc_auto_mode_end_offset),
                         value = uiState.autoModeEndOffsetMinutes,
-                        onValueChange = onAutoModeEndOffsetChange
+                        onValueChange = onAutoModeEndOffsetChange,
+                        modifier = Modifier.padding(horizontal = YouKeSpacing.cardPadding)
                     )
                 }
 

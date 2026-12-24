@@ -1,7 +1,7 @@
 package top.zzemy.youke.ui.settings.holiday
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,21 +11,27 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,7 +43,6 @@ import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -55,10 +60,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import top.zzemy.youke.data.model.Holiday
+import top.zzemy.youke.ui.components.LoadingPlaceholder
+import top.zzemy.youke.ui.components.StatusBadge
+import top.zzemy.youke.ui.components.StatusPlaceholder
+import top.zzemy.youke.ui.components.YouKeSnackbarHost
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -77,6 +89,7 @@ import youke.shared.generated.resources.action_select_all
 import youke.shared.generated.resources.action_select_date_range
 import youke.shared.generated.resources.add_24px
 import youke.shared.generated.resources.arrow_back_24px
+import youke.shared.generated.resources.calendar_today_24px
 import youke.shared.generated.resources.close_24px
 import youke.shared.generated.resources.delete_24px
 import youke.shared.generated.resources.done_all_24px
@@ -94,6 +107,7 @@ import youke.shared.generated.resources.holiday_picker_title
 import youke.shared.generated.resources.holiday_sync_online
 import youke.shared.generated.resources.holiday_type_off
 import youke.shared.generated.resources.holiday_type_work
+import youke.shared.generated.resources.label_loading
 import youke.shared.generated.resources.menu_open_24px
 import youke.shared.generated.resources.refresh_24px
 import youke.shared.generated.resources.title_selected_items_count
@@ -125,16 +139,19 @@ fun HolidayManagementScreen(
         uiState.message?.let { snackbarHostState.showSnackbar(it); viewModel.clearMessage() }
     }
 
+    val navBarsBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Text(
-                        if (isSelectionMode) {
+                        text = if (isSelectionMode) {
                             stringResource(Res.string.title_selected_items_count, selectedHolidays.size)
                         } else {
                             stringResource(Res.string.holiday_management_title)
-                        }
+                        },
+                        fontWeight = FontWeight.Bold
                     )
                 },
                 navigationIcon = {
@@ -204,25 +221,42 @@ fun HolidayManagementScreen(
                 }
             }
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        snackbarHost = { YouKeSnackbarHost(snackbarHostState) }
     ) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            if (uiState.holidays.isEmpty() && !uiState.isLoading) {
-                // 空数据提示
-                Text(
-                    text = stringResource(Res.string.holiday_empty_hint),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.outline,
-                    modifier = Modifier.align(Alignment.Center)
+            if (uiState.isLoading && uiState.holidays.isEmpty()) {
+                LoadingPlaceholder(
+                    message = stringResource(Res.string.label_loading),
+                    modifier = Modifier.fillMaxSize()
                 )
+            } else if (uiState.holidays.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = YouKeSpacing.pageHorizontal),
+                    contentAlignment = Alignment.Center
+                ) {
+                    StatusPlaceholder(
+                        title = stringResource(Res.string.holiday_empty_hint),
+                        icon = vectorResource(Res.drawable.calendar_today_24px),
+                        primaryActionLabel = stringResource(Res.string.holiday_sync_online),
+                        onPrimaryAction = { viewModel.syncFromApi() },
+                        secondaryActionLabel = stringResource(Res.string.holiday_dialog_title_add),
+                        onSecondaryAction = { editingHoliday = null; showEditDialog = true }
+                    )
+                }
             } else {
-                // 节假日双列网格列表
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    contentPadding = PaddingValues(
+                        start = YouKeSpacing.pageHorizontal,
+                        end = YouKeSpacing.pageHorizontal,
+                        top = YouKeSpacing.md,
+                        bottom = 88.dp + navBarsBottom
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
                 ) {
                     items(uiState.holidays, key = { "${it.name}_${it.isHoliday}_${it.dates.hashCode()}" }) { holiday ->
                         HolidayGridCard(
@@ -241,8 +275,12 @@ fun HolidayManagementScreen(
                     }
                 }
             }
-            // 加载指示器
-            if (uiState.isLoading) CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            if (uiState.isLoading && uiState.holidays.isNotEmpty()) {
+                LoadingPlaceholder(
+                    message = stringResource(Res.string.label_loading),
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            }
         }
     }
 
@@ -270,30 +308,32 @@ private fun HolidayGridCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    val cardShape = MaterialTheme.shapes.medium
+    val cardShape = RoundedCornerShape(YouKeRadius.card)
     Card(
         shape = cardShape,
         colors = CardDefaults.cardColors(
             containerColor = when {
-                isSelected -> MaterialTheme.colorScheme.primaryContainer
-                holiday.isHoliday -> MaterialTheme.colorScheme.surfaceContainerHigh
-                else -> MaterialTheme.colorScheme.surfaceVariant
+                isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                else -> MaterialTheme.colorScheme.surfaceContainerLow
             }
         ),
+        border = if (isSelected) {
+            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        },
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 110.dp)
+            .heightIn(min = 112.dp)
             .clip(cardShape)
-            .then(if (isSelected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, cardShape) else Modifier)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(12.dp),
+                .padding(YouKeSpacing.cardCompactPadding),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // 节假日名称及类型标识
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -302,15 +342,24 @@ private fun HolidayGridCard(
                 Text(
                     text = holiday.name,
                     style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Spacer(Modifier.width(4.dp))
-                Text(
+                Spacer(Modifier.width(6.dp))
+                StatusBadge(
                     text = stringResource(if (holiday.isHoliday) Res.string.holiday_type_off else Res.string.holiday_type_work),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (holiday.isHoliday) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                    containerColor = if (holiday.isHoliday) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer
+                    },
+                    contentColor = if (holiday.isHoliday) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    }
                 )
             }
             Spacer(Modifier.height(8.dp))
@@ -343,42 +392,55 @@ private fun HolidayEditDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(YouKeRadius.dialog),
         title = {
             Text(
-                stringResource(if (initialHoliday == null) Res.string.holiday_dialog_title_add else Res.string.holiday_dialog_title_edit)
+                text = stringResource(if (initialHoliday == null) Res.string.holiday_dialog_title_add else Res.string.holiday_dialog_title_edit),
+                fontWeight = FontWeight.Bold
             )
         },
         text = {
-            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                // 名称输入框
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
+            ) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text(stringResource(Res.string.holiday_field_name)) },
                     singleLine = true,
+                    shape = RoundedCornerShape(YouKeRadius.control),
                     modifier = Modifier.fillMaxWidth()
                 )
-                // 类型切换 (休/班)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)) {
                     FilterChip(
                         selected = isHoliday,
                         onClick = { isHoliday = true },
-                        label = { Text(stringResource(Res.string.holiday_type_off)) }
+                        label = { Text(stringResource(Res.string.holiday_type_off), maxLines = 1, softWrap = false) }
                     )
                     FilterChip(
                         selected = !isHoliday,
                         onClick = { isHoliday = false },
-                        label = { Text(stringResource(Res.string.holiday_type_work)) }
+                        label = { Text(stringResource(Res.string.holiday_type_work), maxLines = 1, softWrap = false) }
                     )
                 }
-                // 日期管理展示区域
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
                             text = stringResource(Res.string.holiday_included_dates_count_format, selectedDates.size),
                             style = MaterialTheme.typography.labelLarge
                         )
-                        TextButton(onClick = { showDateRangePicker = true }) {
+                        TextButton(
+                            onClick = { showDateRangePicker = true },
+                            modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                        ) {
                             Text(stringResource(Res.string.action_select_date_range))
                         }
                     }
@@ -387,7 +449,7 @@ private fun HolidayEditDialog(
             }
         },
         confirmButton = {
-            TextButton(
+            Button(
                 onClick = { if (name.isNotBlank()) onConfirm(name.trim(), isHoliday, selectedDates.toSet()) },
                 enabled = name.isNotBlank() && selectedDates.isNotEmpty()
             ) { Text(stringResource(Res.string.action_confirm)) }

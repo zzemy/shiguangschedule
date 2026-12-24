@@ -4,18 +4,26 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
@@ -36,7 +44,6 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.SheetValue
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -57,6 +64,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import top.zzemy.youke.data.db.main.CourseWithWeeks
+import top.zzemy.youke.ui.components.SectionHeader
+import top.zzemy.youke.ui.components.YouKeSnackbarHost
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -143,11 +154,13 @@ fun QuickDeleteScreen(
         }
     }
 
+    val navBarsBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { YouKeSnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(Res.string.item_quick_delete)) },
+                title = { Text(stringResource(Res.string.item_quick_delete), fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(vectorResource(Res.drawable.arrow_back_24px), stringResource(Res.string.a11y_back))
@@ -158,17 +171,20 @@ fun QuickDeleteScreen(
         bottomBar = {
             // 仅当有选中的课程受到影响时显示删除按钮
             if (uiState.affectedCourses.isNotEmpty()) {
-                Surface(tonalElevation = 8.dp, shadowElevation = 8.dp) {
+                Surface(tonalElevation = 6.dp, shadowElevation = 6.dp) {
                     Button(
-                        onClick = { showConfirmDialog = true }, // 点击后弹出确认弹窗
+                        onClick = { showConfirmDialog = true },
+                        shape = RoundedCornerShape(YouKeRadius.button),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
+                            .navigationBarsPadding()
+                            .padding(YouKeSpacing.pageHorizontal)
+                            .defaultMinSize(minHeight = 48.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                     ) {
                         Icon(vectorResource(Res.drawable.delete_24px), null)
                         Spacer(Modifier.size(8.dp))
-                        Text(stringResource(Res.string.confirm_delete))
+                        Text(stringResource(Res.string.confirm_delete), fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -177,21 +193,22 @@ fun QuickDeleteScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(padding),
+            contentPadding = PaddingValues(
+                start = YouKeSpacing.pageHorizontal,
+                end = YouKeSpacing.pageHorizontal,
+                top = YouKeSpacing.md,
+                bottom = YouKeSpacing.xl + navBarsBottom
+            ),
+            verticalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
         ) {
             // 维度一：周次和星期筛选卡片
             item {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = stringResource(Res.string.label_dimension_weeks_days),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                SectionHeader(title = stringResource(Res.string.label_dimension_weeks_days))
+                Spacer(Modifier.height(YouKeSpacing.sm))
                 OutlinedCard(
                     onClick = { showFilterSheet = true },
-                    modifier = Modifier.padding(vertical = 8.dp)
+                    shape = RoundedCornerShape(YouKeRadius.card)
                 ) {
                     Row(
                         modifier = Modifier.padding(16.dp).fillMaxWidth(),
@@ -231,14 +248,11 @@ fun QuickDeleteScreen(
 
             // 维度二：具体日期范围筛选卡片
             item {
-                Text(
-                    text = stringResource(Res.string.label_dimension_dates),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                SectionHeader(title = stringResource(Res.string.label_dimension_dates))
+                Spacer(Modifier.height(YouKeSpacing.sm))
                 OutlinedCard(
                     onClick = { showDateRangePicker = true },
-                    modifier = Modifier.padding(vertical = 8.dp)
+                    shape = RoundedCornerShape(YouKeRadius.card)
                 ) {
                     Row(
                         modifier = Modifier.padding(16.dp).fillMaxWidth(),
@@ -292,15 +306,19 @@ fun QuickDeleteScreen(
     if (showConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showConfirmDialog = false },
-            title = { Text(stringResource(Res.string.confirm_delete)) },
+            shape = RoundedCornerShape(YouKeRadius.dialog),
+            title = { Text(stringResource(Res.string.confirm_delete), fontWeight = FontWeight.Bold) },
             text = { Text(stringResource(Res.string.dialog_delete_confirm_msg)) },
             confirmButton = {
-                TextButton(
+                Button(
                     onClick = {
                         showConfirmDialog = false
-                        viewModel.executeDelete() // 真正执行删除
+                        viewModel.executeDelete()
                     },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
                 ) {
                     Text(stringResource(Res.string.action_confirm))
                 }
@@ -338,7 +356,7 @@ fun QuickDeleteScreen(
 /**
  * 底部筛选抽屉，包含周次多选和星期多选。
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FilterBottomSheet(
     sheetState: SheetState,
@@ -350,23 +368,28 @@ fun FilterBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(topStart = YouKeRadius.sheet, topEnd = YouKeRadius.sheet),
         sheetState = sheetState,
         dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 32.dp)
+                .navigationBarsPadding()
+                .padding(horizontal = YouKeSpacing.xl)
+                .padding(bottom = YouKeSpacing.xl)
                 .verticalScroll(rememberScrollState())
         ) {
-            Text(stringResource(Res.string.title_select_weeks), style = MaterialTheme.typography.titleMedium)
+            Text(
+                stringResource(Res.string.title_select_weeks),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
 
-            // 周次流式布局列表
             FlowRow(
-                modifier = Modifier.padding(vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.padding(vertical = YouKeSpacing.md),
+                horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)
             ) {
                 (1..20).forEach { week ->
                     FilterChip(
@@ -381,15 +404,18 @@ fun FilterBottomSheet(
                 }
             }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp), thickness = 0.5.dp)
+            HorizontalDivider(modifier = Modifier.padding(vertical = YouKeSpacing.md), thickness = 0.5.dp)
 
-            // 星期选择栏，带全选/取消全选
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(stringResource(Res.string.label_day_of_week), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    stringResource(Res.string.label_day_of_week),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
                 TextButton(onClick = {
                     if (uiState.selectedDays.size == 7) viewModel.clearAllDays() else viewModel.selectAllDays()
                 }) {
@@ -398,8 +424,8 @@ fun FilterBottomSheet(
             }
 
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)
             ) {
                 (1..7).forEach { day ->
                     FilterChip(
@@ -407,16 +433,22 @@ fun FilterBottomSheet(
                         onClick = { viewModel.toggleDay(day) },
                         label = {
                             Box(modifier = Modifier.width(48.dp), contentAlignment = Alignment.Center) {
-                                Text(weekDays[day - 1])
+                                Text(weekDays[day - 1], maxLines = 1, softWrap = false)
                             }
                         }
                     )
                 }
             }
 
-            Spacer(Modifier.height(24.dp))
-            Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(Res.string.action_confirm))
+            Spacer(Modifier.height(YouKeSpacing.lg))
+            Button(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(YouKeRadius.button),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+            ) {
+                Text(stringResource(Res.string.action_confirm), fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -476,9 +508,10 @@ fun DeletePreviewCard(
     val course = courseWithWeeks.course
 
     Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.15f)),
+        shape = RoundedCornerShape(YouKeRadius.card),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.2f)),
         modifier = Modifier.fillMaxWidth(),
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f))
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
     ) {
         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {

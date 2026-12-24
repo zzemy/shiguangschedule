@@ -8,14 +8,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -26,7 +33,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,9 +46,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import top.zzemy.youke.data.db.main.CourseTable
+import top.zzemy.youke.ui.components.StatusBadge
+import top.zzemy.youke.ui.components.StatusPlaceholder
 import top.zzemy.youke.ui.components.ToastManager
+import top.zzemy.youke.ui.components.YouKeSnackbarHost
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
@@ -53,7 +66,6 @@ import org.koin.compose.viewmodel.koinViewModel
 import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.a11y_add_new_table
 import youke.shared.generated.resources.a11y_back
-import youke.shared.generated.resources.a11y_current_table
 import youke.shared.generated.resources.a11y_delete
 import youke.shared.generated.resources.a11y_edit
 import youke.shared.generated.resources.a11y_save
@@ -62,7 +74,7 @@ import youke.shared.generated.resources.action_auto_assign_distinct_colors
 import youke.shared.generated.resources.action_cancel
 import youke.shared.generated.resources.add_24px
 import youke.shared.generated.resources.arrow_back_24px
-import youke.shared.generated.resources.check_circle_24px
+import youke.shared.generated.resources.calendar_month_24px
 import youke.shared.generated.resources.confirm_delete
 import youke.shared.generated.resources.course_table_created_at_prefix
 import youke.shared.generated.resources.course_table_id_prefix
@@ -71,6 +83,7 @@ import youke.shared.generated.resources.dialog_text_confirm_delete
 import youke.shared.generated.resources.dialog_title_add_table
 import youke.shared.generated.resources.dialog_title_edit_table
 import youke.shared.generated.resources.edit_24px
+import youke.shared.generated.resources.label_current_table
 import youke.shared.generated.resources.label_table_name
 import youke.shared.generated.resources.palette_24px
 import youke.shared.generated.resources.snackbar_auto_assign_colors_unchanged
@@ -93,7 +106,6 @@ fun ManageCourseTablesScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
 
-    // --- 对话框状态管理 ---
     var showAddTableDialog by remember { mutableStateOf(false) }
     var newTableName by remember { mutableStateOf("") }
 
@@ -104,7 +116,6 @@ fun ManageCourseTablesScreen(
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var tableToDelete by remember { mutableStateOf<CourseTable?>(null) }
 
-    // --- 资源字符串 ---
     val titleManageTables = stringResource(Res.string.title_manage_course_tables)
     val a11yBack = stringResource(Res.string.a11y_back)
     val a11yAddNewTable = stringResource(Res.string.a11y_add_new_table)
@@ -122,6 +133,7 @@ fun ManageCourseTablesScreen(
     val toastDeleteLastFailed = stringResource(Res.string.toast_delete_last_table_failed)
     val autoAssignButtonText = stringResource(Res.string.action_auto_assign_distinct_colors)
     val snackbarHostState = remember { SnackbarHostState() }
+    val navBarsBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     LaunchedEffect(viewModel) {
         viewModel.autoAssignResultFlow.collect { updatedCount ->
@@ -137,7 +149,12 @@ fun ManageCourseTablesScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(titleManageTables) },
+                title = {
+                    Text(
+                        text = titleManageTables,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(vectorResource(Res.drawable.arrow_back_24px), contentDescription = a11yBack)
@@ -146,7 +163,7 @@ fun ManageCourseTablesScreen(
             )
         },
         snackbarHost = {
-            SnackbarHost(hostState = snackbarHostState)
+            YouKeSnackbarHost(hostState = snackbarHostState)
         },
         floatingActionButton = {
             FloatingActionButton(onClick = { showAddTableDialog = true }) {
@@ -158,21 +175,31 @@ fun ManageCourseTablesScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = YouKeSpacing.pageHorizontal),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (uiState.courseTables.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(text = textNoTablesHint, style = MaterialTheme.typography.bodyLarge)
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    StatusPlaceholder(
+                        title = textNoTablesHint,
+                        icon = vectorResource(Res.drawable.calendar_month_24px),
+                        primaryActionLabel = actionAdd,
+                        onPrimaryAction = { showAddTableDialog = true }
+                    )
                 }
             } else {
                 if (!uiState.currentActiveTableId.isNullOrBlank()) {
                     FilledTonalButton(
                         onClick = { viewModel.autoAssignDistinctColorsForCurrentTable() },
                         enabled = !uiState.isAutoAssigningColors,
+                        shape = RoundedCornerShape(YouKeRadius.button),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 12.dp)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .padding(top = YouKeSpacing.md)
                     ) {
                         Icon(
                             imageVector = vectorResource(Res.drawable.palette_24px),
@@ -180,15 +207,18 @@ fun ManageCourseTablesScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(text = autoAssignButtonText)
+                        Text(text = autoAssignButtonText, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 LazyColumn(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
-                    contentPadding = PaddingValues(vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    contentPadding = PaddingValues(
+                        top = YouKeSpacing.md,
+                        bottom = 88.dp + navBarsBottom
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
                 ) {
                     items(uiState.courseTables, key = { it.id }) { tableInfo ->
                         val isSelected = tableInfo.id == uiState.currentActiveTableId
@@ -216,7 +246,6 @@ fun ManageCourseTablesScreen(
             }
         }
 
-        // --- Add Dialog ---
         if (showAddTableDialog) {
             val addSuccessMsg = stringResource(Res.string.toast_add_table_success, newTableName)
             AlertDialog(
@@ -224,27 +253,31 @@ fun ManageCourseTablesScreen(
                     showAddTableDialog = false
                     newTableName = ""
                 },
-                title = { Text(dialogTitleAddTable) },
+                shape = RoundedCornerShape(YouKeRadius.dialog),
+                title = { Text(dialogTitleAddTable, fontWeight = FontWeight.Bold) },
                 text = {
                     OutlinedTextField(
                         value = newTableName,
                         onValueChange = { newTableName = it },
                         label = { Text(labelTableName) },
                         singleLine = true,
+                        shape = RoundedCornerShape(YouKeRadius.control),
                         modifier = Modifier.fillMaxWidth()
                     )
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        if (newTableName.isNotBlank()) {
-                            viewModel.createNewCourseTable(newTableName)
-                            ToastManager.show(addSuccessMsg)
-                            showAddTableDialog = false
-                            newTableName = ""
-                        } else {
-                            ToastManager.show(toastNameEmpty)
+                    Button(
+                        onClick = {
+                            if (newTableName.isNotBlank()) {
+                                viewModel.createNewCourseTable(newTableName)
+                                ToastManager.show(addSuccessMsg)
+                                showAddTableDialog = false
+                                newTableName = ""
+                            } else {
+                                ToastManager.show(toastNameEmpty)
+                            }
                         }
-                    }) { Text(actionAdd) }
+                    ) { Text(actionAdd) }
                 },
                 dismissButton = {
                     TextButton(onClick = {
@@ -255,7 +288,6 @@ fun ManageCourseTablesScreen(
             )
         }
 
-        // --- Edit Dialog ---
         if (showEditTableDialog && editingTableInfo != null) {
             AlertDialog(
                 onDismissRequest = {
@@ -263,30 +295,34 @@ fun ManageCourseTablesScreen(
                     editingTableInfo = null
                     editedTableName = ""
                 },
-                title = { Text(dialogTitleEditTable) },
+                shape = RoundedCornerShape(YouKeRadius.dialog),
+                title = { Text(dialogTitleEditTable, fontWeight = FontWeight.Bold) },
                 text = {
                     OutlinedTextField(
                         value = editedTableName,
                         onValueChange = { editedTableName = it },
                         label = { Text(labelTableName) },
                         singleLine = true,
+                        shape = RoundedCornerShape(YouKeRadius.control),
                         modifier = Modifier.fillMaxWidth()
                     )
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        if (editedTableName.isNotBlank()) {
-                            editingTableInfo?.let { tableToEdit ->
-                                viewModel.updateCourseTable(tableToEdit.copy(name = editedTableName))
-                                ToastManager.show(toastEditSuccess)
-                                showEditTableDialog = false
-                                editingTableInfo = null
-                                editedTableName = ""
+                    Button(
+                        onClick = {
+                            if (editedTableName.isNotBlank()) {
+                                editingTableInfo?.let { tableToEdit ->
+                                    viewModel.updateCourseTable(tableToEdit.copy(name = editedTableName))
+                                    ToastManager.show(toastEditSuccess)
+                                    showEditTableDialog = false
+                                    editingTableInfo = null
+                                    editedTableName = ""
+                                }
+                            } else {
+                                ToastManager.show(toastNameEmpty)
                             }
-                        } else {
-                            ToastManager.show(toastNameEmpty)
                         }
-                    }) { Text(a11ySave) }
+                    ) { Text(a11ySave) }
                 },
                 dismissButton = {
                     TextButton(onClick = {
@@ -298,7 +334,6 @@ fun ManageCourseTablesScreen(
             )
         }
 
-        // --- Delete Dialog ---
         if (showDeleteConfirmDialog && tableToDelete != null) {
             val confirmDeleteText = stringResource(Res.string.dialog_text_confirm_delete, tableToDelete?.name ?: "")
             val deleteSuccessMsg = stringResource(Res.string.toast_delete_table_success, tableToDelete?.name ?: "")
@@ -308,24 +343,31 @@ fun ManageCourseTablesScreen(
                     showDeleteConfirmDialog = false
                     tableToDelete = null
                 },
-                title = { Text(dialogTitleConfirmDelete) },
+                shape = RoundedCornerShape(YouKeRadius.dialog),
+                title = { Text(dialogTitleConfirmDelete, fontWeight = FontWeight.Bold) },
                 text = { Text(confirmDeleteText) },
                 confirmButton = {
-                    TextButton(onClick = {
-                        if (uiState.courseTables.size > 1) {
-                            tableToDelete?.let {
-                                viewModel.deleteCourseTable(it)
-                                ToastManager.show(deleteSuccessMsg)
+                    Button(
+                        onClick = {
+                            if (uiState.courseTables.size > 1) {
+                                tableToDelete?.let {
+                                    viewModel.deleteCourseTable(it)
+                                    ToastManager.show(deleteSuccessMsg)
+                                }
+                                showDeleteConfirmDialog = false
+                                tableToDelete = null
+                            } else {
+                                ToastManager.show(toastDeleteLastFailed)
+                                showDeleteConfirmDialog = false
+                                tableToDelete = null
                             }
-                            showDeleteConfirmDialog = false
-                            tableToDelete = null
-                        } else {
-                            ToastManager.show(toastDeleteLastFailed)
-                            showDeleteConfirmDialog = false
-                            tableToDelete = null
-                        }
-                    }) {
-                        Text(actionDelete, color = MaterialTheme.colorScheme.error)
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        )
+                    ) {
+                        Text(actionDelete)
                     }
                 },
                 dismissButton = {
@@ -347,9 +389,9 @@ fun CourseTableCard(
     onEditClick: (CourseTable) -> Unit,
     onCardClick: (CourseTable) -> Unit
 ) {
-    val a11yCurrentTable = stringResource(Res.string.a11y_current_table)
     val a11yEdit = stringResource(Res.string.a11y_edit)
     val a11yDelete = stringResource(Res.string.a11y_delete)
+    val currentTableLabel = stringResource(Res.string.label_current_table)
 
     val formattedId = tableInfo.id.take(8) + "..."
     val formattedDate = formatTimestamp(tableInfo.createdAt)
@@ -361,44 +403,85 @@ fun CourseTableCard(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onCardClick(tableInfo) },
+        shape = RoundedCornerShape(YouKeRadius.card),
         colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+            containerColor = if (isSelected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            }
         ),
-        border = if (isSelected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
+        border = if (isSelected) {
+            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        }
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(horizontal = YouKeSpacing.cardPadding, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = tableInfo.name, style = MaterialTheme.typography.titleMedium)
-                Text(text = idText, style = MaterialTheme.typography.bodySmall)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)
+                ) {
+                    Text(
+                        text = tableInfo.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (isSelected) {
+                        StatusBadge(
+                            text = currentTableLabel,
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                }
+                Text(
+                    text = idText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Text(
                     text = createdAtText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                 )
             }
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (isSelected) {
+                IconButton(
+                    onClick = { onEditClick(tableInfo) },
+                    modifier = Modifier.size(48.dp)
+                ) {
                     Icon(
-                        imageVector = vectorResource(Res.drawable.check_circle_24px),
-                        contentDescription = a11yCurrentTable,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(end = 4.dp)
+                        vectorResource(Res.drawable.edit_24px),
+                        contentDescription = a11yEdit,
+                        tint = MaterialTheme.colorScheme.primary
                     )
                 }
-                IconButton(onClick = { onEditClick(tableInfo) }) {
-                    Icon(vectorResource(Res.drawable.edit_24px), contentDescription = a11yEdit)
-                }
-                IconButton(onClick = { onDeleteClick(tableInfo) }) {
-                    Icon(vectorResource(Res.drawable.delete_24px), contentDescription = a11yDelete)
+                IconButton(
+                    onClick = { onDeleteClick(tableInfo) },
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        vectorResource(Res.drawable.delete_24px),
+                        contentDescription = a11yDelete,
+                        tint = MaterialTheme.colorScheme.error
+                    )
                 }
             }
         }

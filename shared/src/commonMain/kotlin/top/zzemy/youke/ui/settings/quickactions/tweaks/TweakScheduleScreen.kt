@@ -1,21 +1,29 @@
 package top.zzemy.youke.ui.settings.quickactions.tweaks
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
@@ -26,7 +34,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,11 +50,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import top.zzemy.youke.data.db.main.CourseWithWeeks
 import top.zzemy.youke.data.model.Holiday
 import top.zzemy.youke.data.repository.CourseTableRepository.TweakMode
 import top.zzemy.youke.ui.components.CourseTablePickerDialog
+import top.zzemy.youke.ui.components.InfoCard
+import top.zzemy.youke.ui.components.YouKeSnackbarHost
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.atStartOfDayIn
@@ -147,11 +159,13 @@ fun TweakScheduleScreen(
         }
     }
 
+    val navBarsBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = { YouKeSnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text(titleTweakSchedule) },
+                title = { Text(titleTweakSchedule, fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -171,28 +185,44 @@ fun TweakScheduleScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(paddingValues)
-                .padding(16.dp),
+                .padding(paddingValues),
+            contentPadding = PaddingValues(
+                start = YouKeSpacing.pageHorizontal,
+                end = YouKeSpacing.pageHorizontal,
+                top = YouKeSpacing.md,
+                bottom = YouKeSpacing.xl + navBarsBottom
+            ),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(YouKeSpacing.sectionGap)
         ) {
             item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                InfoCard(
+                    contentPadding = PaddingValues(horizontal = YouKeSpacing.cardPadding, vertical = YouKeSpacing.sm)
                 ) {
-                    Text(text = labelSelectTweakTable, style = MaterialTheme.typography.titleMedium)
-                    TextButton(onClick = { showCourseTablePicker = true }) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(text = uiState.selectedCourseTable?.name ?: actionSelectTable)
-                            Icon(
-                                imageVector = vectorResource(Res.drawable.arrow_forward_24px),
-                                contentDescription = actionSelectTable,
-                                modifier = Modifier.size(16.dp)
-                            )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = labelSelectTweakTable,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        TextButton(
+                            onClick = { showCourseTablePicker = true },
+                            modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(text = uiState.selectedCourseTable?.name ?: actionSelectTable)
+                                Icon(
+                                    imageVector = vectorResource(Res.drawable.arrow_forward_24px),
+                                    contentDescription = actionSelectTable,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -400,10 +430,12 @@ private fun WorkdayQuickPickerDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismissRequest,
+        shape = RoundedCornerShape(YouKeRadius.dialog),
         title = {
             Text(
                 text = stringResource(Res.string.dialog_title_select_workday),
-                style = MaterialTheme.typography.titleLarge
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
             )
         },
         text = {
@@ -493,9 +525,23 @@ fun CourseDisplayCard(title: String, courses: List<CourseWithWeeks>, modifier: M
     val sectionFormatRes = Res.string.course_time_day_section_details_tweak
     val customTimeFormatRes = Res.string.course_time_day_time_details_tweak
 
-    Card(modifier = modifier) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(text = title, style = MaterialTheme.typography.titleLarge)
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(YouKeRadius.card),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        )
+    ) {
+        Column(modifier = Modifier.padding(YouKeSpacing.cardPadding)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
             LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 250.dp)) {
                 if (courses.isEmpty()) {
                     item { Text(text = textNoCourse, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(8.dp)) }

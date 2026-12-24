@@ -17,9 +17,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import top.zzemy.youke.Destination
@@ -58,7 +59,9 @@ import top.zzemy.youke.tool.rememberFileManager
 import top.zzemy.youke.ui.components.AdvancedColorPicker
 import top.zzemy.youke.ui.components.ColorPickerConfig
 import top.zzemy.youke.ui.components.ImageCropper
+import top.zzemy.youke.ui.components.LoadingPlaceholder
 import top.zzemy.youke.ui.theme.LocalIsDarkTheme
+import top.zzemy.youke.ui.theme.YouKeRadius
 import top.zzemy.youke.ui.theme.rememberColorScheme
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
@@ -68,6 +71,9 @@ import youke.shared.generated.resources.a11y_back
 import youke.shared.generated.resources.arrow_back_24px
 import youke.shared.generated.resources.contrast_24px
 import youke.shared.generated.resources.item_personalization
+import youke.shared.generated.resources.label_loading
+import youke.shared.generated.resources.preview_dark_mode
+import youke.shared.generated.resources.preview_light_mode
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -144,7 +150,13 @@ fun StyleSettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(text = stringResource(Res.string.item_personalization), style = MaterialTheme.typography.titleLarge) },
+                title = {
+                    Text(
+                        text = stringResource(Res.string.item_personalization),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(vectorResource(Res.drawable.arrow_back_24px), contentDescription = stringResource(Res.string.a11y_back))
@@ -200,6 +212,9 @@ fun StyleSettingsScreen(
                             }
 
                             // 切换深浅色预览悬浮按钮
+                            val togglePreviewA11y = stringResource(
+                                if (isPreviewDark) Res.string.preview_light_mode else Res.string.preview_dark_mode
+                            )
                             FloatingActionButton(
                                 onClick = { viewModel.setPreviewDark(!isPreviewDark) },
                                 containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -210,7 +225,7 @@ fun StyleSettingsScreen(
                             ) {
                                 Icon(
                                     imageVector = vectorResource(Res.drawable.contrast_24px),
-                                    contentDescription = null,
+                                    contentDescription = togglePreviewA11y,
                                     modifier = Modifier.graphicsLayer {
                                         if (isPreviewDark) {
                                             scaleX = -1f
@@ -283,7 +298,12 @@ fun StyleSettingsScreen(
 
             // 颜色选择器底部弹窗
             if (showColorPicker) {
-                ModalBottomSheet(onDismissRequest = { showColorPicker = false }, sheetState = sheetState) {
+                ModalBottomSheet(
+                    onDismissRequest = { showColorPicker = false },
+                    shape = RoundedCornerShape(topStart = YouKeRadius.sheet, topEnd = YouKeRadius.sheet),
+                    dragHandle = { BottomSheetDefaults.DragHandle() },
+                    sheetState = sheetState
+                ) {
                     val initialColor = currentStyle.courseColorMaps.getOrNull(selectedColorIndex)?.let { pair ->
                         if (isDarkTarget) pair.dark else pair.light
                     } ?: Color.Gray
@@ -306,9 +326,12 @@ fun StyleSettingsScreen(
             }
         } else {
             // 加载中占位图
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
+            LoadingPlaceholder(
+                message = stringResource(Res.string.label_loading),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues)
+            )
         }
     }
 }

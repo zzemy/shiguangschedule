@@ -14,12 +14,14 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -814,6 +816,7 @@ internal fun ScheduleImportConfirmDialog(
     val targetLabel = semesterLabel.takeIf { it.isNotBlank() } ?: "所选学期"
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(YouKeRadius.dialog),
         title = {
             Text(
                 text = "导入到本地课表",
@@ -1448,6 +1451,8 @@ internal fun JwglxtScheduleDetailBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
+        shape = RoundedCornerShape(topStart = YouKeRadius.sheet, topEnd = YouKeRadius.sheet),
+        dragHandle = { BottomSheetDefaults.DragHandle() },
         sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
@@ -1456,8 +1461,9 @@ internal fun JwglxtScheduleDetailBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 24.dp)
-                .padding(bottom = 32.dp),
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(

@@ -2,7 +2,10 @@ package top.zzemy.youke.ui.settings.notification
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -14,12 +17,14 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
 import org.koin.compose.viewmodel.koinViewModel
 import youke.shared.generated.resources.Res
+import youke.shared.generated.resources.a11y_back
 import youke.shared.generated.resources.arrow_back_24px
 import youke.shared.generated.resources.title_course_notification_settings
 
@@ -30,14 +35,23 @@ fun NotificationSettingsScreen(
     viewModel: NotificationSettingsViewModel = koinViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val navBarsBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(Res.string.title_course_notification_settings)) },
+                title = {
+                    Text(
+                        text = stringResource(Res.string.title_course_notification_settings),
+                        fontWeight = FontWeight.Bold
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(vectorResource(Res.drawable.arrow_back_24px), contentDescription = null)
+                        Icon(
+                            vectorResource(Res.drawable.arrow_back_24px),
+                            contentDescription = stringResource(Res.string.a11y_back)
+                        )
                     }
                 }
             )
@@ -46,12 +60,15 @@ fun NotificationSettingsScreen(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            contentPadding = PaddingValues(bottom = 16.dp)
+                .padding(innerPadding),
+            verticalArrangement = Arrangement.spacedBy(YouKeSpacing.sectionGap),
+            contentPadding = PaddingValues(
+                start = YouKeSpacing.pageHorizontal,
+                end = YouKeSpacing.pageHorizontal,
+                top = YouKeSpacing.md,
+                bottom = YouKeSpacing.xl + navBarsBottom
+            )
         ) {
-            // 常规卡片由于各平台差异巨大，采用 expect 隔离由各平台自行实现
             item {
                 PlatformGeneralSettingsSection(
                     uiState = uiState,
@@ -61,7 +78,6 @@ fun NotificationSettingsScreen(
         }
     }
 
-    // 平台专属的弹窗派发器也通过 expect 隔离
     PlatformNotificationDialogDispatcher(
         uiState = uiState,
         viewModel = viewModel

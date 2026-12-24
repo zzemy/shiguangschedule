@@ -4,11 +4,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -23,9 +25,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import top.zzemy.youke.data.model.StartScreen
 import top.zzemy.youke.tool.UpdateStatus
+import top.zzemy.youke.ui.theme.YouKeRadius
 import org.jetbrains.compose.resources.stringResource
 import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.action_cancel
@@ -54,13 +58,15 @@ fun StartScreenSelectionDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(Res.string.dialog_select_start_screen)) },
+        shape = RoundedCornerShape(YouKeRadius.dialog),
+        title = { Text(stringResource(Res.string.dialog_select_start_screen), fontWeight = FontWeight.Bold) },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 StartScreen.entries.forEach { screen ->
                     ListItem(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
                             .clickable { onConfirm(screen) },
                         headlineContent = { Text(stringResource(screen.labelRes)) },
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -75,7 +81,10 @@ fun StartScreenSelectionDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+            ) {
                 Text(stringResource(Res.string.action_cancel))
             }
         }
@@ -97,7 +106,8 @@ fun UpdateResultDialog(
     if (updateStatus is UpdateStatus.Checking) {
         AlertDialog(
             onDismissRequest = { },
-            title = { Text(stringResource(Res.string.dialog_checking_update)) },
+            shape = RoundedCornerShape(YouKeRadius.dialog),
+            title = { Text(stringResource(Res.string.dialog_checking_update), fontWeight = FontWeight.Bold) },
             text = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
@@ -134,7 +144,8 @@ fun UpdateResultDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        shape = RoundedCornerShape(YouKeRadius.dialog),
+        title = { Text(title, fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier

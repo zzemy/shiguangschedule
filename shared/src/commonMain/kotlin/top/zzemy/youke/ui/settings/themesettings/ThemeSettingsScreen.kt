@@ -4,22 +4,26 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -29,14 +33,12 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberBottomSheetState
-import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -52,8 +54,12 @@ import androidx.compose.ui.unit.dp
 import top.zzemy.youke.data.model.AppThemeMode
 import top.zzemy.youke.ui.components.AdvancedColorPicker
 import top.zzemy.youke.ui.components.ColorPickerConfig
+import top.zzemy.youke.ui.components.InfoCard
+import top.zzemy.youke.ui.components.SectionHeader
 import top.zzemy.youke.ui.settings.SettingsViewModel
 import top.zzemy.youke.ui.theme.LocalIsDarkTheme
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import top.zzemy.youke.ui.theme.supportsDynamicColor
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
@@ -72,6 +78,7 @@ import youke.shared.generated.resources.theme_color_hint
 import youke.shared.generated.resources.theme_mode_label
 import youke.shared.generated.resources.theme_settings_title
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ThemeSettingsScreen(
     onBack: () -> Unit,
@@ -80,34 +87,28 @@ fun ThemeSettingsScreen(
     val uiState by viewModel.uiState.collectAsState()
     val settings = uiState.appSettings
 
-    val surfaceColor = MaterialTheme.colorScheme.surface
-
     Scaffold(
-        containerColor = surfaceColor,
         topBar = {
-            Surface(
-                color = surfaceColor,
-                tonalElevation = 0.dp
-            ) {
-                TopAppBar(
-                    title = { Text(stringResource(Res.string.theme_settings_title)) },
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                vectorResource(Res.drawable.arrow_back_24px),
-                                contentDescription = stringResource(Res.string.a11y_back)
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color.Transparent,
-                        scrolledContainerColor = Color.Transparent,
-                        navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
-                        titleContentColor = MaterialTheme.colorScheme.onSurface,
-                        actionIconContentColor = MaterialTheme.colorScheme.onSurface
+            TopAppBar(
+                title = {
+                    Text(
+                        text = stringResource(Res.string.theme_settings_title),
+                        fontWeight = FontWeight.Bold
                     )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            vectorResource(Res.drawable.arrow_back_24px),
+                            contentDescription = stringResource(Res.string.a11y_back)
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
                 )
-            }
+            )
         }
     ) { padding ->
         Column(
@@ -115,26 +116,23 @@ fun ThemeSettingsScreen(
                 .padding(padding)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+                .navigationBarsPadding()
+                .padding(horizontal = YouKeSpacing.pageHorizontal, vertical = YouKeSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(YouKeSpacing.sectionGap)
         ) {
-            // 主题模式选择
-            SectionHeader(stringResource(Res.string.theme_mode_label))
+            SectionHeader(title = stringResource(Res.string.theme_mode_label))
             ThemeModeSelector(
                 selectedMode = settings.themeMode,
                 onModeSelected = { viewModel.onThemeModeChanged(it) }
             )
 
-            // 动态取色 (利用跨平台 supportsDynamicColor 统一处理)
             if (supportsDynamicColor) {
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                 DynamicColorToggle(
                     enabled = settings.useDynamicColor,
                     onEnabledChange = { viewModel.onUseDynamicColorChanged(it) }
                 )
             }
 
-            // 自定义主色调选择
             val showColorPicker = !supportsDynamicColor || !settings.useDynamicColor
 
             AnimatedVisibility(
@@ -142,9 +140,8 @@ fun ThemeSettingsScreen(
                 enter = expandVertically(),
                 exit = shrinkVertically()
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                    SectionHeader(stringResource(Res.string.custom_color_title))
+                Column(verticalArrangement = Arrangement.spacedBy(YouKeSpacing.md)) {
+                    SectionHeader(title = stringResource(Res.string.custom_color_title))
 
                     val isDark = LocalIsDarkTheme.current
 
@@ -190,21 +187,28 @@ private fun ColorPickerItem(
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
     )
 
-    Surface(
+    InfoCard(
         onClick = { showSheet = true },
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp)
+        contentPadding = PaddingValues(horizontal = YouKeSpacing.cardPadding, vertical = 14.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 40.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f)
+            )
             Box(
                 modifier = Modifier
                     .size(32.dp)
                     .clip(CircleShape)
                     .background(currentColor)
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), CircleShape)
             )
         }
     }
@@ -212,24 +216,34 @@ private fun ColorPickerItem(
     if (showSheet) {
         ModalBottomSheet(
             onDismissRequest = { showSheet = false },
+            shape = RoundedCornerShape(topStart = YouKeRadius.sheet, topEnd = YouKeRadius.sheet),
             sheetState = sheetState,
-            dragHandle = { BottomSheetDefaults.DragHandle() },
+            dragHandle = { BottomSheetDefaults.DragHandle() }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 24.dp, end = 24.dp, bottom = 40.dp, top = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                    .navigationBarsPadding()
+                    .padding(start = YouKeSpacing.xl, end = YouKeSpacing.xl, bottom = YouKeSpacing.xl, top = YouKeSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(YouKeSpacing.lg)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(text = label, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
 
                     TextButton(onClick = onReset) {
-                        Icon(vectorResource(Res.drawable.refresh_24px), contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(
+                            vectorResource(Res.drawable.refresh_24px),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Spacer(Modifier.width(4.dp))
                         Text(stringResource(Res.string.action_reset))
                     }
@@ -263,7 +277,9 @@ private fun ThemeModeSelector(
             ) {
                 Text(
                     text = stringResource(mode.labelRes),
-                    style = MaterialTheme.typography.bodyMedium
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }
@@ -275,31 +291,31 @@ private fun DynamicColorToggle(
     enabled: Boolean,
     onEnabledChange: (Boolean) -> Unit
 ) {
-    Surface(
+    InfoCard(
         onClick = { onEnabledChange(!enabled) },
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceColorAtElevation(1.dp)
+        contentPadding = PaddingValues(horizontal = YouKeSpacing.cardPadding, vertical = 14.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(stringResource(Res.string.dynamic_color_title), style = MaterialTheme.typography.titleMedium)
-                Text(stringResource(Res.string.dynamic_color_desc), style = MaterialTheme.typography.bodySmall)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = stringResource(Res.string.dynamic_color_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = stringResource(Res.string.dynamic_color_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             Switch(checked = enabled, onCheckedChange = onEnabledChange)
         }
     }
-}
-
-@Composable
-private fun SectionHeader(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.primary,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier.padding(bottom = 8.dp, start = 4.dp)
-    )
 }

@@ -1,19 +1,23 @@
 package top.zzemy.youke.ui.schedule.components
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,14 +25,21 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
@@ -56,29 +67,35 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import top.zzemy.youke.data.model.DualColor
+import top.zzemy.youke.ui.components.StatusBadge
 import top.zzemy.youke.ui.schedule.model.MergedCourseBlock
 import top.zzemy.youke.ui.theme.LocalIsDarkTheme
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringArrayResource
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
 import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.a11y_color_selected
-import youke.shared.generated.resources.a11y_edit
+import youke.shared.generated.resources.a11y_delete
 import youke.shared.generated.resources.action_double_week
+import youke.shared.generated.resources.action_edit
 import youke.shared.generated.resources.action_single_week
 import youke.shared.generated.resources.award_star_24px
 import youke.shared.generated.resources.calendar_today_24px
 import youke.shared.generated.resources.check_24px
-import youke.shared.generated.resources.class_24px
+import youke.shared.generated.resources.delete_24px
 import youke.shared.generated.resources.edit_24px
 import youke.shared.generated.resources.label_course_color
 import youke.shared.generated.resources.label_section_range_suffix
+import youke.shared.generated.resources.label_swipe_courses_hint
 import youke.shared.generated.resources.location_on_24px
 import youke.shared.generated.resources.palette_24px
 import youke.shared.generated.resources.person_24px
@@ -116,7 +133,8 @@ fun CourseDetailBottomSheet(
     onEditClick: (String) -> Unit,
     colorIndex: Int = block.courses.firstOrNull()?.course?.colorInt ?: 0,
     colorPalette: List<DualColor> = emptyList(),
-    onColorChange: (courseId: String, colorIndex: Int) -> Unit = { _, _ -> }
+    onColorChange: (courseId: String, colorIndex: Int) -> Unit = { _, _ -> },
+    onDeleteClick: ((String) -> Unit)? = null
 ) {
     val rawCoursesList = remember(block) {
         block.clusterCourses.ifEmpty { block.courses }
@@ -200,7 +218,6 @@ fun CourseDetailBottomSheet(
             }
         }
 
-    val classIcon = vectorResource(Res.drawable.class_24px)
     val personIcon = vectorResource(Res.drawable.person_24px)
     val locationIcon = vectorResource(Res.drawable.location_on_24px)
     val calendarIcon = vectorResource(Res.drawable.calendar_today_24px)
@@ -210,12 +227,16 @@ fun CourseDetailBottomSheet(
     val paletteIcon = vectorResource(Res.drawable.palette_24px)
     val checkIcon = vectorResource(Res.drawable.check_24px)
     val editIcon = vectorResource(Res.drawable.edit_24px)
-    val editA11yText = stringResource(Res.string.a11y_edit)
+    val deleteIcon = vectorResource(Res.drawable.delete_24px)
+    val editActionText = stringResource(Res.string.action_edit)
+    val deleteActionText = stringResource(Res.string.a11y_delete)
     val colorLabelText = stringResource(Res.string.label_course_color)
     val colorSelectedA11yText = stringResource(Res.string.a11y_color_selected)
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
+        shape = RoundedCornerShape(topStart = YouKeRadius.sheet, topEnd = YouKeRadius.sheet),
+        dragHandle = { BottomSheetDefaults.DragHandle() },
         sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
@@ -225,8 +246,35 @@ fun CourseDetailBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 36.dp)
+                .navigationBarsPadding()
+                .padding(bottom = YouKeSpacing.lg)
+                .animateContentSize()
         ) {
+            if (uiModels.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = YouKeSpacing.xl, vertical = YouKeSpacing.xs),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StatusBadge(
+                        text = stringResource(
+                            Res.string.label_swipe_courses_hint,
+                            pagerState.currentPage + 1,
+                            uiModels.size
+                        ),
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    WormPagerIndicator(
+                        pagerState = pagerState,
+                        pageCount = uiModels.size
+                    )
+                }
+                Spacer(modifier = Modifier.height(YouKeSpacing.xs))
+            }
+
             Box(modifier = dynamicHeightModifier) {
                 HorizontalPager(
                     state = pagerState,
@@ -256,7 +304,6 @@ fun CourseDetailBottomSheet(
                             model = pageModel,
                             selectedColorIndex = selectedColorIndex,
                             colorPalette = colorPalette,
-                            classIcon = classIcon,
                             personIcon = personIcon,
                             locationIcon = locationIcon,
                             calendarIcon = calendarIcon,
@@ -266,10 +313,13 @@ fun CourseDetailBottomSheet(
                             paletteIcon = paletteIcon,
                             checkIcon = checkIcon,
                             editIcon = editIcon,
-                            editA11yText = editA11yText,
+                            deleteIcon = deleteIcon,
+                            editActionText = editActionText,
+                            deleteActionText = deleteActionText,
                             colorLabelText = colorLabelText,
                             colorSelectedA11yText = colorSelectedA11yText,
                             onEditClick = onEditClick,
+                            onDeleteClick = onDeleteClick,
                             onColorSelect = { newIndex ->
                                 localColorOverrides[pageModel.id] = newIndex
                                 uiModels.filter { it.name == pageModel.name }.forEach { sibling ->
@@ -280,15 +330,6 @@ fun CourseDetailBottomSheet(
                         )
                     }
                 }
-            }
-            if (uiModels.size > 1) {
-                WormPagerIndicator(
-                    pagerState = pagerState,
-                    pageCount = uiModels.size,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 36.dp, bottom = 0.dp)
-                )
             }
         }
     }
@@ -320,6 +361,7 @@ private fun WormPagerIndicator(
             horizontalArrangement = Arrangement.spacedBy(spacing),
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
+                .padding(vertical = 4.dp)
                 .drawWithContent {
                     drawContent()
 
@@ -390,13 +432,11 @@ private fun WormPagerIndicator(
 /**
  * 课程详情内容组件
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CourseDetailItemContent(
     model: CourseDetailUIModel,
     selectedColorIndex: Int,
     colorPalette: List<DualColor>,
-    classIcon: ImageVector,
     personIcon: ImageVector,
     locationIcon: ImageVector,
     calendarIcon: ImageVector,
@@ -406,122 +446,186 @@ private fun CourseDetailItemContent(
     paletteIcon: ImageVector,
     checkIcon: ImageVector,
     editIcon: ImageVector,
-    editA11yText: String,
+    deleteIcon: ImageVector,
+    editActionText: String,
+    deleteActionText: String,
     colorLabelText: String,
     colorSelectedA11yText: String,
     onEditClick: (String) -> Unit,
+    onDeleteClick: ((String) -> Unit)?,
     onColorSelect: (Int) -> Unit
 ) {
     val isDark = LocalIsDarkTheme.current
-    Box(
+    val headerAccentColor = colorPalette.getOrNull(selectedColorIndex)?.let {
+        if (isDark) it.dark else it.light
+    } ?: MaterialTheme.colorScheme.primary
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp)
+            .padding(horizontal = YouKeSpacing.xl),
+        verticalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(end = 48.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+        // 页头：色块标记 + 课程名称（支持多行自动换行）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
         ) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Icon(classIcon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(model.name, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
-            }
+            Box(
+                modifier = Modifier
+                    .size(width = 6.dp, height = 26.dp)
+                    .clip(CircleShape)
+                    .background(headerAccentColor)
+            )
+            Text(
+                text = model.name,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+        }
 
-            if (model.teacher.isNotBlank()) {
-                DetailItem(personIcon, model.teacher)
-            }
-
-            if (model.position.isNotBlank()) {
-                DetailItem(locationIcon, model.position)
-            }
-
-            if (model.weeksDisplayStr.isNotEmpty()) {
-                DetailItem(calendarIcon, model.weeksDisplayStr)
-            }
-
-            DetailItem(scheduleIcon, model.dayStr) {
-                Column {
-                    Text(model.dayStr, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(model.timeStr, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f))
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(YouKeRadius.card),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(
+                width = 0.75.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(YouKeSpacing.cardPadding),
+                verticalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
+            ) {
+                if (model.teacher.isNotBlank()) {
+                    DetailItem(personIcon, model.teacher)
                 }
-            }
 
-            if (model.credit != null && model.credit > 0f) {
-                val creditText = if (model.credit % 1f == 0f) {
-                    "${model.credit.toInt()}"
-                } else {
-                    "${model.credit}"
+                if (model.position.isNotBlank()) {
+                    DetailItem(locationIcon, model.position)
                 }
-                DetailItem(creditIcon, creditText)
-            }
 
-            if (!model.remark.isNullOrBlank()) {
-                DetailItem(noteIcon, model.remark)
-            }
+                if (model.weeksDisplayStr.isNotEmpty()) {
+                    DetailItem(calendarIcon, model.weeksDisplayStr)
+                }
 
-            if (colorPalette.isNotEmpty()) {
-                DetailItem(paletteIcon, colorLabelText) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                DetailItem(scheduleIcon, model.dayStr) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = colorLabelText,
+                            text = model.dayStr,
                             style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = model.timeStr,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            colorPalette.forEachIndexed { index, dualColor ->
-                                val swatchColor = if (isDark) dualColor.dark else dualColor.light
-                                val isSelected = selectedColorIndex == index
-                                val checkTint = if (swatchColor.luminance() < 0.45f) {
-                                    Color.White
-                                } else {
-                                    Color.Black
-                                }
+                    }
+                }
 
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(CircleShape)
-                                        .then(
-                                            if (isSelected) {
-                                                Modifier.border(
-                                                    width = 2.5.dp,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    shape = CircleShape
-                                                )
-                                            } else {
-                                                Modifier
-                                            }
-                                        )
-                                        .clickable { onColorSelect(index) }
-                                        .padding(if (isSelected) 3.dp else 1.dp)
-                                        .clip(CircleShape)
-                                        .background(swatchColor)
-                                        .border(
-                                            width = 0.5.dp,
-                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                                            shape = CircleShape
-                                        )
-                                        .semantics {
-                                            if (isSelected) {
-                                                contentDescription = colorSelectedA11yText
-                                            }
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
+                if (model.credit != null && model.credit > 0f) {
+                    val creditText = if (model.credit % 1f == 0f) {
+                        "${model.credit.toInt()}"
+                    } else {
+                        "${model.credit}"
+                    }
+                    DetailItem(creditIcon, creditText)
+                }
+
+                if (!model.remark.isNullOrBlank()) {
+                    DetailItem(noteIcon, model.remark)
+                }
+            }
+        }
+
+        if (colorPalette.isNotEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)
+                ) {
+                    Icon(
+                        imageVector = paletteIcon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = colorLabelText,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    colorPalette.forEachIndexed { index, dualColor ->
+                        val swatchColor = if (isDark) dualColor.dark else dualColor.light
+                        val isSelected = selectedColorIndex == index
+                        val checkTint = if (swatchColor.luminance() < 0.45f) {
+                            Color.White
+                        } else {
+                            Color.Black
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .clickable { onColorSelect(index) }
+                                .semantics {
                                     if (isSelected) {
-                                        Icon(
-                                            imageVector = checkIcon,
-                                            contentDescription = null,
-                                            tint = checkTint,
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                        contentDescription = colorSelectedA11yText
                                     }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (isSelected) {
+                                            Modifier.border(
+                                                width = 2.5.dp,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                shape = CircleShape
+                                            )
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    .padding(if (isSelected) 3.dp else 1.dp)
+                                    .clip(CircleShape)
+                                    .background(swatchColor)
+                                    .border(
+                                        width = 0.5.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                        shape = CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = checkIcon,
+                                        contentDescription = null,
+                                        tint = checkTint,
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                 }
                             }
                         }
@@ -530,15 +634,74 @@ private fun CourseDetailItemContent(
             }
         }
 
-        FilledIconButton(
-            onClick = { onEditClick(model.id) },
-            modifier = Modifier.align(Alignment.TopEnd).size(40.dp),
-            colors = IconButtonDefaults.filledIconButtonColors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-            )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
         ) {
-            Icon(editIcon, contentDescription = editA11yText, modifier = Modifier.size(20.dp))
+            if (onDeleteClick != null) {
+                OutlinedButton(
+                    onClick = { onDeleteClick(model.id) },
+                    shape = RoundedCornerShape(YouKeRadius.button),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Icon(
+                        imageVector = deleteIcon,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = deleteActionText,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Button(
+                    onClick = { onEditClick(model.id) },
+                    shape = RoundedCornerShape(YouKeRadius.button),
+                    modifier = Modifier
+                        .weight(1.4f)
+                        .defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Icon(
+                        imageVector = editIcon,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = editActionText,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            } else {
+                FilledTonalButton(
+                    onClick = { onEditClick(model.id) },
+                    shape = RoundedCornerShape(YouKeRadius.button),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Icon(
+                        imageVector = editIcon,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = editActionText,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
         }
     }
 }
@@ -549,7 +712,11 @@ private fun CourseDetailItemContent(
 @Composable
 private fun DetailItem(icon: ImageVector, text: String) {
     DetailItem(icon = icon, firstLineText = text) {
-        Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface
+        )
     }
 }
 
@@ -578,12 +745,16 @@ private fun DetailItem(icon: ImageVector, firstLineText: String, content: @Compo
             Icon(
                 icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
                 modifier = Modifier.size(20.dp)
             )
         }
         Spacer(modifier = Modifier.width(12.dp))
-        Box(modifier = Modifier.padding(top = contentTopPadding)) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .padding(top = contentTopPadding)
+        ) {
             content()
         }
     }

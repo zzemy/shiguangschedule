@@ -9,10 +9,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -64,6 +66,11 @@ import top.zzemy.youke.data.api.exam.JwglxtClient
 import top.zzemy.youke.data.api.exam.WebVpnSessionExpiredException
 import top.zzemy.youke.data.repository.JwglxtSessionRepository
 import top.zzemy.youke.data.repository.WebVpnCredentialRepository
+import top.zzemy.youke.ui.components.ErrorCard
+import top.zzemy.youke.ui.components.InfoCard
+import top.zzemy.youke.ui.components.StatusBadge
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -470,6 +477,7 @@ fun WebVpnScreen(
                 title = {
                     Text(
                         text = "WebVPN · 校外访问",
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -494,6 +502,7 @@ fun WebVpnScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .navigationBarsPadding()
                 .imePadding()
         ) {
             Column(
@@ -608,31 +617,48 @@ private fun SilentWebVpnLoginOverlay(
             ),
         color = MaterialTheme.colorScheme.surface
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+                .padding(horizontal = YouKeSpacing.xl),
+            contentAlignment = Alignment.Center
         ) {
-            CircularProgressIndicator()
-            Spacer(modifier = Modifier.height(20.dp))
-            Text(
-                text = "正在后台登录教务系统…",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = stageText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(24.dp))
-            TextButton(onClick = onShowLoginPage) {
-                Text("显示登录页面")
+            InfoCard(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = YouKeSpacing.md),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(36.dp),
+                        strokeWidth = 3.dp
+                    )
+                    Text(
+                        text = "正在后台静默登录教务系统…",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = stageText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(YouKeSpacing.xs))
+                    OutlinedButton(
+                        onClick = onShowLoginPage,
+                        shape = RoundedCornerShape(YouKeRadius.button),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text("显示登录页面", fontWeight = FontWeight.Medium)
+                    }
+                }
             }
         }
     }
@@ -657,13 +683,14 @@ private fun AutoLoginCard(
     OutlinedCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(14.dp)
+            .padding(horizontal = YouKeSpacing.md, vertical = YouKeSpacing.sm),
+        shape = RoundedCornerShape(YouKeRadius.card)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
                     .clickable(onClick = onToggleExpanded)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -677,7 +704,7 @@ private fun AutoLoginCard(
                     Text(
                         text = "自动登录",
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.Bold
                     )
                     if (isRunning) {
                         CircularProgressIndicator(
@@ -686,16 +713,18 @@ private fun AutoLoginCard(
                         )
                     }
                     stageBadgeText(stage)?.let { badge ->
-                        Text(
+                        StatusBadge(
                             text = badge,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (stage is AutoLoginStage.Failed) {
-                                MaterialTheme.colorScheme.error
+                            containerColor = if (stage is AutoLoginStage.Failed) {
+                                MaterialTheme.colorScheme.errorContainer
                             } else {
-                                MaterialTheme.colorScheme.primary
+                                MaterialTheme.colorScheme.primaryContainer
                             },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            contentColor = if (stage is AutoLoginStage.Failed) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            }
                         )
                     }
                 }
@@ -711,8 +740,8 @@ private fun AutoLoginCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedTextField(
                         value = studentId,
@@ -721,7 +750,7 @@ private fun AutoLoginCard(
                         placeholder = { Text("请输入学号 / 统一身份认证账号") },
                         singleLine = true,
                         enabled = !isRunning,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(YouKeRadius.control),
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.Characters,
                             keyboardType = KeyboardType.Text,
@@ -762,7 +791,7 @@ private fun AutoLoginCard(
                         },
                         singleLine = true,
                         enabled = !isRunning,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(YouKeRadius.control),
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Password,
                             imeAction = ImeAction.Done
@@ -780,6 +809,7 @@ private fun AutoLoginCard(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
                             .clickable(enabled = !isRunning) {
                                 onRememberPasswordChange(!rememberPassword)
                             },
@@ -798,44 +828,22 @@ private fun AutoLoginCard(
                     }
 
                     if (stage is AutoLoginStage.Failed) {
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer
-                            ),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = stage.message,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                OutlinedButton(
-                                    onClick = onStartAutoLogin,
-                                    enabled = canSubmit
-                                ) {
-                                    Text("重试自动登录")
-                                }
+                        ErrorCard(
+                            message = stage.message,
+                            retryLabel = "重试自动登录",
+                            onRetry = {
+                                if (canSubmit) onStartAutoLogin()
                             }
-                        }
+                        )
                     }
 
                     Button(
                         onClick = onStartAutoLogin,
                         enabled = canSubmit,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(YouKeRadius.button),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(44.dp)
+                            .defaultMinSize(minHeight = 48.dp)
                     ) {
                         if (isRunning) {
                             CircularProgressIndicator(

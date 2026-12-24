@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -36,6 +37,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import org.jetbrains.compose.resources.stringResource
 import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.action_cancel
@@ -88,13 +91,14 @@ fun SliderWithInputField(
 
         AlertDialog(
             onDismissRequest = { showDialog = false },
-            title = { Text(label) },
+            shape = RoundedCornerShape(YouKeRadius.dialog),
+            title = { Text(label, fontWeight = FontWeight.Bold) },
             text = {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)) {
                     Text(
                         text = "${stringResource(Res.string.label_range)}: ${formatValue(range.start)} - ${formatValue(range.endInclusive)}",
                         style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(bottom = 8.dp)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     OutlinedTextField(
                         value = textFieldValue,
@@ -107,6 +111,7 @@ fun SliderWithInputField(
                         },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
+                        shape = RoundedCornerShape(YouKeRadius.control),
                         keyboardOptions = KeyboardOptions(
                             keyboardType = if (isIntegerStep) KeyboardType.Number else KeyboardType.Decimal
                         ),
@@ -139,24 +144,34 @@ fun SliderWithInputField(
         )
     }
 
-    Column(modifier = modifier) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(YouKeSpacing.xs)
+    ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 36.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(label, style = MaterialTheme.typography.bodyMedium)
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .clickable { showDialog = true }
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.weight(1f)
+            )
+            Surface(
+                onClick = { showDialog = true },
+                shape = RoundedCornerShape(YouKeRadius.chip),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
             ) {
                 Text(
                     text = formatValue(value),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
         }
@@ -168,11 +183,11 @@ fun SliderWithInputField(
             modifier = Modifier.height(32.dp),
             thumb = {
                 Surface(
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(18.dp),
                     shape = CircleShape,
-                    color = Color.White,
-                    shadowElevation = 1.dp,
-                    border = BorderStroke(0.5.dp, Color.LightGray.copy(alpha = 0.5f))
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 2.dp,
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
                 ) {}
             },
             track = { sliderState ->
@@ -181,14 +196,16 @@ fun SliderWithInputField(
                         .fillMaxWidth()
                         .height(22.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.CenterStart
                 ) {
                     SliderDefaults.Track(
                         sliderState = sliderState,
-                        modifier = Modifier.fillMaxWidth().height(22.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(22.dp),
                         colors = SliderDefaults.colors(
-                            activeTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
+                            activeTrackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
                             inactiveTrackColor = Color.Transparent
                         ),
                         thumbTrackGapSize = 0.dp,

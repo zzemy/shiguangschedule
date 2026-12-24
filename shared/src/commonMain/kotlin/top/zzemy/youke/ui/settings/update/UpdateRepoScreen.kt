@@ -1,18 +1,22 @@
 package top.zzemy.youke.ui.settings.update
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
@@ -22,12 +26,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldColors
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,13 +40,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.zzemy.youke.data.model.RepoType
 import top.zzemy.youke.data.model.RepositoryInfo
+import top.zzemy.youke.ui.components.InfoCard
+import top.zzemy.youke.ui.components.SectionHeader
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
 import org.koin.compose.viewmodel.koinViewModel
@@ -69,13 +74,17 @@ fun UpdateRepoScreen(
     onBack: () -> Unit,
     viewModel: UpdateRepoViewModel = koinViewModel()
 ) {
-    // 观察 ViewModel 的 uiState
     val uiState by viewModel.uiState.collectAsState()
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(text = stringResource(Res.string.title_update_repo_screen)) },
+                title = {
+                    Text(
+                        text = stringResource(Res.string.title_update_repo_screen),
+                        fontWeight = FontWeight.Bold
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -91,10 +100,13 @@ fun UpdateRepoScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(16.dp)
+                .imePadding()
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
+                .padding(horizontal = YouKeSpacing.pageHorizontal, vertical = YouKeSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(YouKeSpacing.sectionGap)
         ) {
-            // 仓库选择与操作卡片
+            SectionHeader(title = stringResource(Res.string.label_select_repo))
             RepoSelectionCard(
                 repoList = uiState.repoList,
                 selectedRepo = uiState.selectedRepo,
@@ -112,9 +124,7 @@ fun UpdateRepoScreen(
                 onUpdateClicked = { viewModel.startUpdate() }
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // 日志显示卡片
+            SectionHeader(title = stringResource(Res.string.title_update_log))
             LogDisplayCard(logs = uiState.logs)
         }
     }
@@ -140,56 +150,20 @@ fun RepoSelectionCard(
 ) {
     var expanded by remember { mutableStateOf(false) }
 
-    // 统一定义普通 TextField 的颜色方案
-    val commonTextFieldColors = TextFieldDefaults.colors(
-        focusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
-        unfocusedContainerColor = Color.Transparent,
-        disabledContainerColor = Color.Transparent,
-        focusedIndicatorColor = MaterialTheme.colorScheme.primary,
-        unfocusedIndicatorColor = Color.Transparent,
-        disabledIndicatorColor = Color.Transparent,
-        cursorColor = MaterialTheme.colorScheme.primary
-    )
-
-    // 统一定义下拉框 TextField 的颜色方案
-    val dropdownTextFieldColors = ExposedDropdownMenuDefaults.textFieldColors(
-        focusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
-        unfocusedContainerColor = Color.Transparent,
-        focusedIndicatorColor = MaterialTheme.colorScheme.primary,
-        unfocusedIndicatorColor = Color.Transparent,
-    )
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp)
-        ) {
-            Text(
-                text = stringResource(Res.string.label_select_repo),
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
+    InfoCard {
+        Column(verticalArrangement = Arrangement.spacedBy(YouKeSpacing.md)) {
             ExposedDropdownMenuBox(
                 expanded = expanded,
                 onExpandedChange = { expanded = !expanded }
             ) {
-                TextField(
+                OutlinedTextField(
                     value = selectedRepo?.name ?: stringResource(Res.string.text_select_repo_hint),
                     onValueChange = {},
                     readOnly = true,
+                    shape = RoundedCornerShape(YouKeRadius.control),
                     modifier = Modifier
-                        .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable, true)
+                        .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, true)
                         .fillMaxWidth(),
-                    colors = dropdownTextFieldColors,
                     trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) }
                 )
                 ExposedDropdownMenu(
@@ -225,34 +199,35 @@ fun RepoSelectionCard(
                 currentUsername = currentUsername,
                 currentPassword = currentPassword,
                 onUsernameChanged = onUsernameChanged,
-                onPasswordChanged = onPasswordChanged,
-                textFieldColors = commonTextFieldColors
+                onPasswordChanged = onPasswordChanged
             )
-
-            Spacer(modifier = Modifier.height(24.dp))
 
             Button(
                 onClick = onUpdateClicked,
                 enabled = !isUpdating,
-                modifier = Modifier.fillMaxWidth()
+                shape = RoundedCornerShape(YouKeRadius.button),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
             ) {
                 Text(
                     text = if (isUpdating) {
                         stringResource(Res.string.action_updating)
                     } else {
                         stringResource(Res.string.action_update)
-                    }
+                    },
+                    fontWeight = FontWeight.SemiBold
                 )
             }
+
             AnimatedVisibility(visible = isUpdating) {
-                Column {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    LinearProgressIndicator(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.1f)
-                    )
-                }
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = YouKeSpacing.xs),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                )
             }
         }
     }
@@ -271,63 +246,55 @@ fun RepoEditOptions(
     currentUsername: String,
     currentPassword: String,
     onUsernameChanged: (String) -> Unit,
-    onPasswordChanged: (String) -> Unit,
-    textFieldColors: TextFieldColors
+    onPasswordChanged: (String) -> Unit
 ) {
-    // 只有在仓库被选中且可编辑时才显示编辑框
     if (selectedRepo?.editable == true) {
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // URL 编辑框 (适用于 CUSTOM, PRIVATE_REPO)
-        TextField(
-            value = currentUrl,
-            onValueChange = onUrlChanged,
-            label = { Text(stringResource(Res.string.label_repo_url)) },
-            modifier = Modifier.fillMaxWidth(),
-            colors = textFieldColors
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Branch 编辑框 (适用于 CUSTOM, PRIVATE_REPO)
-        TextField(
-            value = currentBranch,
-            onValueChange = onBranchChanged,
-            label = { Text(stringResource(Res.string.label_repo_branch)) },
-            modifier = Modifier.fillMaxWidth(),
-            colors = textFieldColors
-        )
-
-        // 实现私有仓库的凭证输入
-        if (selectedRepo.repoType == RepoType.PRIVATE_REPO) {
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Text(
-                text = stringResource(Res.string.label_private_repo_credentials),
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold
+        Column(verticalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)) {
+            OutlinedTextField(
+                value = currentUrl,
+                onValueChange = onUrlChanged,
+                label = { Text(stringResource(Res.string.label_repo_url)) },
+                singleLine = true,
+                shape = RoundedCornerShape(YouKeRadius.control),
+                modifier = Modifier.fillMaxWidth()
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // 用户名输入框
-            TextField(
-                value = currentUsername,
-                onValueChange = onUsernameChanged,
-                label = { Text(stringResource(Res.string.label_username_or_token_key)) },
-                modifier = Modifier.fillMaxWidth(),
-                colors = textFieldColors
+            OutlinedTextField(
+                value = currentBranch,
+                onValueChange = onBranchChanged,
+                label = { Text(stringResource(Res.string.label_repo_branch)) },
+                singleLine = true,
+                shape = RoundedCornerShape(YouKeRadius.control),
+                modifier = Modifier.fillMaxWidth()
             )
-            Spacer(modifier = Modifier.height(8.dp))
 
-            TextField(
-                value = currentPassword,
-                onValueChange = onPasswordChanged,
-                label = { Text(stringResource(Res.string.label_password_or_token_value)) },
-                modifier = Modifier.fillMaxWidth(),
-                colors = textFieldColors
-            )
+            if (selectedRepo.repoType == RepoType.PRIVATE_REPO) {
+                Spacer(modifier = Modifier.height(YouKeSpacing.xs))
+                Text(
+                    text = stringResource(Res.string.label_private_repo_credentials),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                OutlinedTextField(
+                    value = currentUsername,
+                    onValueChange = onUsernameChanged,
+                    label = { Text(stringResource(Res.string.label_username_or_token_key)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(YouKeRadius.control),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = currentPassword,
+                    onValueChange = onPasswordChanged,
+                    label = { Text(stringResource(Res.string.label_password_or_token_value)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(YouKeRadius.control),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
 }
@@ -342,43 +309,29 @@ fun LogDisplayCard(logs: String) {
         }
     }
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ){
-        Column(
-            modifier = Modifier.padding(16.dp)
-        ) {
-            Text(
-                text = stringResource(Res.string.title_update_log),
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            SelectionContainer {
-                Surface(
+    InfoCard {
+        SelectionContainer {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(280.dp)
+                    .clip(RoundedCornerShape(YouKeRadius.control)),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    width = 0.75.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                )
+            ) {
+                Text(
+                    text = logs,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(300.dp)
-                        .clip(MaterialTheme.shapes.small),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f)
-                ){
-                    Text(
-                        text = logs,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(8.dp)
-                            .verticalScroll(scrollState),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp
-                    )
-                }
+                        .padding(YouKeSpacing.cardCompactPadding)
+                        .verticalScroll(scrollState),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

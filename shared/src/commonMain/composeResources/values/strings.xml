@@ -675,5 +675,18 @@
     <string name="empty_weekly_schedule_desc">点击空白格子添加课程，或导入课表</string>
     <string name="status_semester_not_set_desc">设置开学日期后即可自动计算当前教学周与今日课程</string>
     <string name="action_import_schedule">导入课表</string>
+    <string name="action_edit">编辑</string>
+    <string name="dialog_msg_confirm_delete_course">确定要删除课程“%1$s”吗？此操作将删除该课程的所有排课且无法撤销。</string>
+    <string name="label_basic_info">基本信息</string>
+    <string name="label_course_schedule_schemes">上课安排</string>
+    <string name="label_course_time_section">上课时间</string>
+    <string name="label_advanced_options">学分与备注</string>
+    <string name="label_weeks_selected_count">已选 %1$d 周</string>
+    <string name="label_loading">正在加载…</string>
+    <string name="label_current_table">当前使用</string>
+    <string name="label_schedule_instances_empty">该课程暂无排课记录</string>
+    <string name="label_swipe_courses_hint">冲突课程 %1$d / %2$d</string>
+    <string name="label_scheme_title">排课方案 %1$d</string>
+    <string name="error_course_name_empty">请输入课程名称</string>
 
 </resources>

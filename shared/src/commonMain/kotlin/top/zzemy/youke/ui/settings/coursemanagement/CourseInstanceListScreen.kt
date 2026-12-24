@@ -1,18 +1,27 @@
 package top.zzemy.youke.ui.settings.coursemanagement
 
-import androidx.compose.foundation.border
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -28,8 +37,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import top.zzemy.youke.Destination
@@ -37,13 +49,19 @@ import top.zzemy.youke.data.db.main.CourseWithWeeks
 import top.zzemy.youke.data.model.DualColor
 import top.zzemy.youke.navigation.AddEditCourseChannel
 import top.zzemy.youke.navigation.PresetCourseData
+import top.zzemy.youke.ui.components.StatusPlaceholder
 import top.zzemy.youke.ui.theme.LocalIsDarkTheme
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringArrayResource
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
 import org.koin.compose.viewmodel.koinViewModel
 import youke.shared.generated.resources.Res
+import youke.shared.generated.resources.a11y_back
+import youke.shared.generated.resources.a11y_cancel_selection
+import youke.shared.generated.resources.a11y_delete
 import youke.shared.generated.resources.a11y_enter_selection_mode
 import youke.shared.generated.resources.a11y_exit_selection_mode
 import youke.shared.generated.resources.action_add
@@ -51,11 +69,13 @@ import youke.shared.generated.resources.action_deselect_all
 import youke.shared.generated.resources.action_select_all
 import youke.shared.generated.resources.add_24px
 import youke.shared.generated.resources.arrow_back_24px
+import youke.shared.generated.resources.class_24px
 import youke.shared.generated.resources.close_24px
 import youke.shared.generated.resources.course_time_day_section_details_tweak
 import youke.shared.generated.resources.course_time_day_time_details_tweak
 import youke.shared.generated.resources.delete_24px
 import youke.shared.generated.resources.done_all_24px
+import youke.shared.generated.resources.label_schedule_instances_empty
 import youke.shared.generated.resources.label_weeks_format
 import youke.shared.generated.resources.menu_open_24px
 import youke.shared.generated.resources.title_selected_items_count
@@ -63,9 +83,6 @@ import youke.shared.generated.resources.week_days_full_names
 
 /**
  * 二级页面：展示特定课程名称下的所有实例，使用两列网格 (Detail View)。
- * @param courseName 从导航参数中接收，用于 ViewModel 过滤。
- * @param onNavigateBack 导航回上一级
- * @param onNavigate 用于在 Composable 内部处理 FAB 和卡片点击时的导航。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -84,6 +101,7 @@ fun CourseInstanceListScreen(
     val isSelectionMode by viewModel.isSelectionMode.collectAsState()
     val selectedCourseIds by viewModel.selectedCourseIds.collectAsState()
     val scope = rememberCoroutineScope()
+    val navBarsBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     val onNavigateToAddNewCourse: () -> Unit = {
         scope.launch {
@@ -97,7 +115,6 @@ fun CourseInstanceListScreen(
         }
     }
 
-    // 编辑课程逻辑
     val onNavigateToEditCourse: (courseId: String) -> Unit = { courseId ->
         onNavigate(Destination.AddEditCourse(courseId = courseId))
     }
@@ -107,18 +124,23 @@ fun CourseInstanceListScreen(
             TopAppBar(
                 title = {
                     Text(
-                        if (isSelectionMode) {
+                        text = if (isSelectionMode) {
                             stringResource(Res.string.title_selected_items_count, selectedCourseIds.size)
                         } else {
                             courseName
-                        }
+                        },
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 },
                 navigationIcon = {
                     IconButton(onClick = if (isSelectionMode) viewModel::toggleSelectionMode else onNavigateBack) {
                         Icon(
-                            if (isSelectionMode) vectorResource(Res.drawable.close_24px) else vectorResource(Res.drawable.arrow_back_24px),
-                            contentDescription = null
+                            imageVector = if (isSelectionMode) vectorResource(Res.drawable.close_24px) else vectorResource(Res.drawable.arrow_back_24px),
+                            contentDescription = stringResource(
+                                if (isSelectionMode) Res.string.a11y_cancel_selection else Res.string.a11y_back
+                            )
                         )
                     }
                 },
@@ -133,10 +155,15 @@ fun CourseInstanceListScreen(
                             Icon(vectorResource(Res.drawable.done_all_24px), contentDescription = stringResource(selectAllStringRes))
                         }
 
-                        IconButton(onClick = {
-                            scope.launch { viewModel.deleteSelectedCourses() }
-                        }, enabled = selectedCount > 0) {
-                            Icon(vectorResource(Res.drawable.delete_24px), contentDescription = null)
+                        IconButton(
+                            onClick = { scope.launch { viewModel.deleteSelectedCourses() } },
+                            enabled = selectedCount > 0
+                        ) {
+                            Icon(
+                                vectorResource(Res.drawable.delete_24px),
+                                contentDescription = stringResource(Res.string.a11y_delete),
+                                tint = if (selectedCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
 
@@ -158,30 +185,54 @@ fun CourseInstanceListScreen(
             }
         }
     ) { paddingValues ->
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            modifier = Modifier.fillMaxSize().padding(paddingValues),
-            contentPadding = PaddingValues(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(courseInstances, key = { it.course.id }) { courseWithWeeks ->
-                CourseInstanceCard(
-                    courseWithWeeks = courseWithWeeks,
-                    isSelected = selectedCourseIds.contains(courseWithWeeks.course.id),
-                    colorMaps = uiState.courseColorMaps,
-                    onCourseClick = { courseId ->
-                        if (isSelectionMode) {
-                            viewModel.toggleCourseSelection(courseId)
-                        } else {
-                            onNavigateToEditCourse(courseId)
-                        }
-                    },
-                    onCourseLongClick = { courseId ->
-                        if (!isSelectionMode) viewModel.toggleSelectionMode()
-                        viewModel.toggleCourseSelection(courseId)
-                    }
+        if (courseInstances.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues)
+                    .padding(horizontal = YouKeSpacing.pageHorizontal),
+                contentAlignment = Alignment.Center
+            ) {
+                StatusPlaceholder(
+                    title = stringResource(Res.string.label_schedule_instances_empty),
+                    icon = vectorResource(Res.drawable.class_24px),
+                    primaryActionLabel = stringResource(Res.string.action_add),
+                    onPrimaryAction = onNavigateToAddNewCourse
                 )
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues),
+                contentPadding = PaddingValues(
+                    start = YouKeSpacing.pageHorizontal,
+                    end = YouKeSpacing.pageHorizontal,
+                    top = YouKeSpacing.md,
+                    bottom = 88.dp + navBarsBottom
+                ),
+                horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
+            ) {
+                items(courseInstances, key = { it.course.id }) { courseWithWeeks ->
+                    CourseInstanceCard(
+                        courseWithWeeks = courseWithWeeks,
+                        isSelected = selectedCourseIds.contains(courseWithWeeks.course.id),
+                        colorMaps = uiState.courseColorMaps,
+                        onCourseClick = { courseId ->
+                            if (isSelectionMode) {
+                                viewModel.toggleCourseSelection(courseId)
+                            } else {
+                                onNavigateToEditCourse(courseId)
+                            }
+                        },
+                        onCourseLongClick = { courseId ->
+                            if (!isSelectionMode) viewModel.toggleSelectionMode()
+                            viewModel.toggleCourseSelection(courseId)
+                        }
+                    )
+                }
             }
         }
     }
@@ -203,30 +254,33 @@ fun CourseInstanceCard(
 
     val isDarkTheme = LocalIsDarkTheme.current
 
-    // 如果索引不存在，则取列表第一项；如果列表为空，则使用 MaterialTheme 的 SurfaceVariant 颜色兜底
     val fallbackColor = DualColor(
-        light = MaterialTheme.colorScheme.surfaceVariant,
-        dark = MaterialTheme.colorScheme.surfaceVariant
+        light = MaterialTheme.colorScheme.primary,
+        dark = MaterialTheme.colorScheme.primary
     )
     val courseColorDual = colorMaps.getOrNull(course.colorInt) ?: colorMaps.firstOrNull() ?: fallbackColor
-
-    // 根据主题获取课程背景色
-    val courseBackgroundColor = if (isDarkTheme) courseColorDual.dark else courseColorDual.light
+    val accentColor = if (isDarkTheme) courseColorDual.dark else courseColorDual.light
 
     val weekDays = stringArrayResource(Res.array.week_days_full_names)
     val dayName = weekDays.getOrElse(course.day - 1) { "?" }
 
-    // 卡片颜色：始终使用课程颜色作为背景
-    val cardColors = CardDefaults.cardColors(
-        containerColor = courseBackgroundColor,
-        contentColor = MaterialTheme.colorScheme.onSurface
-    )
-
-    val cardShape = MaterialTheme.shapes.medium
+    val cardShape = RoundedCornerShape(YouKeRadius.card)
 
     Card(
         shape = cardShape,
-        colors = cardColors,
+        colors = CardDefaults.cardColors(
+            containerColor = if (isSelected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            },
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ),
+        border = if (isSelected) {
+            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        },
         modifier = Modifier
             .height(IntrinsicSize.Max)
             .clip(cardShape)
@@ -234,29 +288,42 @@ fun CourseInstanceCard(
                 onClick = { onCourseClick(courseId) },
                 onLongClick = { onCourseLongClick(courseId) }
             )
-            .then(
-                if (isSelected) {
-                    Modifier.border(2.dp, MaterialTheme.colorScheme.primary, cardShape)
-                } else Modifier
-            )
     ) {
         Column(
-            modifier = Modifier.padding(12.dp)
+            modifier = Modifier.padding(YouKeSpacing.cardCompactPadding),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // 教师信息
-            Text(
-                text = course.teacher,
-                style = MaterialTheme.typography.labelMedium
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            // 地点信息
-            Text(
-                text = course.position,
-                style = MaterialTheme.typography.bodySmall
-            )
-            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(accentColor)
+                )
+                Text(
+                    text = course.teacher.ifBlank { "—" },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
 
-            // 上课时间/节次
+            if (course.position.isNotBlank()) {
+                Text(
+                    text = course.position,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
             val timeText = if (course.isCustomTime) {
                 stringResource(
                     Res.string.course_time_day_time_details_tweak,
@@ -275,18 +342,18 @@ fun CourseInstanceCard(
 
             Text(
                 text = timeText,
-                style = MaterialTheme.typography.bodyMedium
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.primary
             )
 
-            // 周次信息
             val formattedWeeks = courseWithWeeks.weeks.map { it.weekNumber }.joinToString(", ")
             Text(
-                text = stringResource(
-                    Res.string.label_weeks_format,
-                    formattedWeeks
-                ),
+                text = stringResource(Res.string.label_weeks_format, formattedWeeks),
                 style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.padding(top = 4.dp)
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

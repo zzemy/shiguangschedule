@@ -1,22 +1,29 @@
 package top.zzemy.youke.ui.settings.ai
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -33,8 +40,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,6 +56,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -56,6 +64,12 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import top.zzemy.youke.data.di.TargetPlatform
 import top.zzemy.youke.data.di.isPlatformSupported
+import top.zzemy.youke.ui.components.InfoCard
+import top.zzemy.youke.ui.components.SectionHeader
+import top.zzemy.youke.ui.components.StatusBadge
+import top.zzemy.youke.ui.components.YouKeSnackbarHost
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
@@ -64,7 +78,9 @@ import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.a11y_back
 import youke.shared.generated.resources.arrow_back_24px
 import youke.shared.generated.resources.auto_awesome_24px
+import youke.shared.generated.resources.check_circle_24px
 import youke.shared.generated.resources.chevron_right_24px
+import youke.shared.generated.resources.info_24px
 import youke.shared.generated.resources.visibility_24px
 import youke.shared.generated.resources.visibility_off_24px
 
@@ -92,7 +108,12 @@ fun AiSettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("AI 智能识别设置") },
+                title = {
+                    Text(
+                        text = "AI 智能识别设置",
+                        fontWeight = FontWeight.Bold
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -103,33 +124,103 @@ fun AiSettingsScreen(
                 }
             )
         },
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+        snackbarHost = { YouKeSnackbarHost(hostState = snackbarHostState) },
+        bottomBar = {
+            Surface(
+                tonalElevation = 3.dp,
+                shadowElevation = 6.dp,
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .imePadding()
+                        .navigationBarsPadding()
+                ) {
+                    HorizontalDivider(
+                        thickness = 0.75.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = YouKeSpacing.pageHorizontal, vertical = YouKeSpacing.md),
+                        horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
+                    ) {
+                        OutlinedButton(
+                            onClick = viewModel::testConnection,
+                            enabled = !state.isTesting && !state.isSaving,
+                            shape = RoundedCornerShape(YouKeRadius.button),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            if (state.isTesting) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("测试中…")
+                            } else {
+                                Text("测试连接", fontWeight = FontWeight.Medium)
+                            }
+                        }
+
+                        Button(
+                            onClick = viewModel::saveConfig,
+                            enabled = !state.isSaving && !state.isTesting,
+                            shape = RoundedCornerShape(YouKeRadius.button),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            if (state.isSaving) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("保存中…")
+                            } else {
+                                Text("保存设置", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = YouKeSpacing.pageHorizontal)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(YouKeSpacing.sectionGap)
         ) {
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(YouKeSpacing.xs))
 
-            // 1. 隐私与安全说明卡
             if (onOpenAssistant != null) {
                 Card(
                     onClick = onOpenAssistant,
+                    shape = RoundedCornerShape(YouKeRadius.card),
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer
+                    ),
+                    border = BorderStroke(
+                        width = 0.75.dp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
                     )
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                            .padding(horizontal = YouKeSpacing.cardPadding, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
                     ) {
                         Icon(
                             painter = painterResource(Res.drawable.auto_awesome_24px),
@@ -137,11 +228,14 @@ fun AiSettingsScreen(
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(22.dp)
                         )
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             Text(
                                 text = "打开 AI 助手",
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                             Text(
@@ -160,22 +254,28 @@ fun AiSettingsScreen(
             }
 
             // 1. 隐私与安全说明卡
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer
-                )
+            InfoCard(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "隐私与数据边界说明",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)
+                    ) {
+                        Icon(
+                            painter = painterResource(Res.drawable.info_24px),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "隐私与数据边界说明",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
                     Text(
                         text = "AI 能力默认关闭，采用自备 OpenAI 兼容接口（BYOK）。" +
                             "启用后仅发送当前识别所需文本、今日日期、学校作息规则以及当前课表课程名称/时间/地点摘要（用于匹配调课），绝不上传您的成绩、学号、密码或已存个人日程；" +
@@ -190,6 +290,7 @@ fun AiSettingsScreen(
             AnimatedVisibility(visible = state.decryptionError) {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(YouKeRadius.card),
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.errorContainer
                     )
@@ -198,93 +299,90 @@ fun AiSettingsScreen(
                         text = "本地保存的 API Key 解密失败（可能由于系统密钥变更或设备迁移），请重新输入并保存。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(14.dp)
+                        modifier = Modifier.padding(YouKeSpacing.cardPadding)
                     )
                 }
             }
 
-            // 2. 开关控制卡
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant
-                )
+            // 2. 开关控制
+            SectionHeader(title = "功能与网络控制")
+            InfoCard(
+                contentPadding = PaddingValues(horizontal = YouKeSpacing.cardPadding, vertical = YouKeSpacing.sm)
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 52.dp)
+                        .clip(RoundedCornerShape(YouKeRadius.control))
+                        .clickable { viewModel.onEnabledChanged(!state.enabled) }
+                        .padding(vertical = YouKeSpacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = YouKeSpacing.md)
+                    ) {
+                        Text(
+                            text = "启用 AI 智能识别",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "开启后可在支持 AI 的功能中调用所配置的模型",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = state.enabled,
+                        onCheckedChange = viewModel::onEnabledChanged
+                    )
+                }
+
+                if (isPlatformSupported(TargetPlatform.ANDROID)) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                    )
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 52.dp)
+                            .clip(RoundedCornerShape(YouKeRadius.control))
+                            .clickable { viewModel.onWifiOnlyChanged(!state.wifiOnly) }
+                            .padding(vertical = YouKeSpacing.sm),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = YouKeSpacing.md)
+                        ) {
                             Text(
-                                text = "启用 AI 智能识别",
+                                text = "仅在 Wi-Fi 下使用",
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.Medium
                             )
                             Text(
-                                text = "开启后可在支持 AI 的功能中调用所配置的模型",
+                                text = "开启后在使用移动流量时阻止发起 AI 网络请求",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Switch(
-                            checked = state.enabled,
-                            onCheckedChange = viewModel::onEnabledChanged
+                            checked = state.wifiOnly,
+                            onCheckedChange = viewModel::onWifiOnlyChanged
                         )
-                    }
-
-                    if (isPlatformSupported(TargetPlatform.ANDROID)) {
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                Text(
-                                    text = "仅在 Wi-Fi 下使用",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Text(
-                                    text = "开启后在使用移动流量时阻止发起 AI 网络请求",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = state.wifiOnly,
-                                onCheckedChange = viewModel::onWifiOnlyChanged
-                            )
-                        }
                     }
                 }
             }
 
             // 3. 服务商与接口配置卡
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant
-                )
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Text(
-                        text = "服务商与接口配置",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-
+            SectionHeader(title = "服务商与接口配置")
+            InfoCard {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = "快速预设",
@@ -299,7 +397,7 @@ fun AiSettingsScreen(
                                 FilterChip(
                                     selected = state.selectedPreset == preset,
                                     onClick = { viewModel.onPresetSelected(preset) },
-                                    label = { Text(preset.displayName) }
+                                    label = { Text(preset.displayName, maxLines = 1, softWrap = false) }
                                 )
                             }
                         }
@@ -311,6 +409,7 @@ fun AiSettingsScreen(
                         label = { Text("Base URL") },
                         placeholder = { Text("https://api.openai.com/v1") },
                         singleLine = true,
+                        shape = RoundedCornerShape(YouKeRadius.control),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         supportingText = {
                             Text("支持完整 /chat/completions、/v1 或根域名，将自动规范化路径")
@@ -324,6 +423,7 @@ fun AiSettingsScreen(
                         label = { Text("模型名称") },
                         placeholder = { Text("gpt-4o-mini") },
                         singleLine = true,
+                        shape = RoundedCornerShape(YouKeRadius.control),
                         modifier = Modifier.fillMaxWidth()
                     )
 
@@ -364,6 +464,7 @@ fun AiSettingsScreen(
                                 }
                             },
                             singleLine = true,
+                            shape = RoundedCornerShape(YouKeRadius.control),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             supportingText = {
                                 val hintText = when {
@@ -404,7 +505,7 @@ fun AiSettingsScreen(
                                 FilterChip(
                                     selected = state.timeoutSeconds == seconds,
                                     onClick = { viewModel.onTimeoutSecondsChanged(seconds) },
-                                    label = { Text("${seconds}s") }
+                                    label = { Text("${seconds}s", maxLines = 1, softWrap = false) }
                                 )
                             }
                         }
@@ -412,89 +513,99 @@ fun AiSettingsScreen(
                 }
             }
 
-            // 4. 连接测试结果提示卡
-            AnimatedVisibility(visible = state.testResult !is AiTestResult.Idle) {
-                when (val result = state.testResult) {
-                    is AiTestResult.Success -> {
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.primaryContainer
-                            )
-                        ) {
-                            Text(
-                                text = "连接测试成功，模型响应正常（耗时 ${result.latencyMs} ms）",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(14.dp)
-                            )
-                        }
-                    }
-                    is AiTestResult.Error -> {
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.errorContainer
-                            )
-                        ) {
-                            Text(
-                                text = result.message,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(14.dp)
-                            )
-                        }
-                    }
-                    AiTestResult.Idle -> {}
-                }
-            }
-
-            // 5. 操作按钮行
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            // 4. 连接测试状态卡片（固定占位节奏避免跳动）
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize()
             ) {
-                OutlinedButton(
-                    onClick = viewModel::testConnection,
-                    enabled = !state.isTesting && !state.isSaving,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    if (state.isTesting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("测试中...")
-                    } else {
-                        Text("测试连接")
-                    }
-                }
-
-                Button(
-                    onClick = viewModel::saveConfig,
-                    enabled = !state.isSaving && !state.isTesting,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    if (state.isSaving) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("保存中...")
-                    } else {
-                        Text("保存设置")
+                AnimatedContent(
+                    targetState = Triple(state.isTesting, state.testResult, state.hasSavedApiKey),
+                    label = "ai_test_status"
+                ) { (isTesting, result, hasSavedKey) ->
+                    when {
+                        isTesting -> {
+                            InfoCard(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Text(
+                                        text = "正在向接口发送测试请求…",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        result is AiTestResult.Success -> {
+                            InfoCard(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(Res.drawable.check_circle_24px),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = "连接测试成功，模型响应正常（耗时 ${result.latencyMs} ms）",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    StatusBadge(
+                                        text = "${result.latencyMs} ms",
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                }
+                            }
+                        }
+                        result is AiTestResult.Error -> {
+                            InfoCard(
+                                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f))
+                            ) {
+                                Text(
+                                    text = result.message,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                        }
+                        else -> {
+                            InfoCard(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                            ) {
+                                Text(
+                                    text = if (hasSavedKey) {
+                                        "配置就绪后可点击下方“测试连接”验证模型连通性。"
+                                    } else {
+                                        "请填写 Base URL、模型名称与 API Key 后测试连接或保存设置。"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            Spacer(
-                modifier = Modifier.height(
-                    24.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                )
-            )
+            Spacer(modifier = Modifier.height(YouKeSpacing.md))
         }
     }
 }

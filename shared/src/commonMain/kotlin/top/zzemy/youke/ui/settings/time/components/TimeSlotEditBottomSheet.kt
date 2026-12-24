@@ -4,18 +4,21 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -25,11 +28,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import top.zzemy.youke.data.db.main.TimeSlot
 import top.zzemy.youke.ui.components.NativeNumberPicker
 import top.zzemy.youke.ui.components.ToastManager
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import kotlinx.datetime.LocalTime
 import org.jetbrains.compose.resources.stringResource
 import youke.shared.generated.resources.Res
@@ -93,19 +99,21 @@ fun TimeSlotEditContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .imePadding()
             .navigationBarsPadding(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 16.dp),
+                .padding(horizontal = YouKeSpacing.xl, vertical = YouKeSpacing.md),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
                 text = if (isEditing) dialogTitleEdit else dialogTitleAdd,
-                style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.padding(bottom = 8.dp)
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(bottom = 4.dp)
             )
         }
 
@@ -114,9 +122,10 @@ fun TimeSlotEditContent(
             onValueChange = { if (it.length <= 5) aliasState = it },
             label = { Text(stringResource(Res.string.label_time_slot_alias)) },
             singleLine = true,
+            shape = RoundedCornerShape(YouKeRadius.control),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 8.dp),
+                .padding(horizontal = YouKeSpacing.xl, vertical = YouKeSpacing.sm),
             supportingText = {
                 Text(
                     text = "${aliasState.length}/5",
@@ -244,50 +253,63 @@ fun TimeSlotEditContent(
 
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            tonalElevation = 3.dp
+            tonalElevation = 2.dp
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(modifier = Modifier.padding(YouKeSpacing.lg)) {
                 Text(
                     text = currentTimeRange,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.align(Alignment.CenterHorizontally)
                 )
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(YouKeSpacing.lg))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
                 ) {
-                    TextButton(onClick = onDismiss) { Text(actionCancel) }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(onClick = {
-                        val startTimeObj = LocalTime(startHourState, startMinuteState)
-                        val endTimeObj = LocalTime(endHourState, endMinuteState)
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(YouKeRadius.button),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                    ) { Text(actionCancel) }
+                    Button(
+                        shape = RoundedCornerShape(YouKeRadius.button),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp),
+                        onClick = {
+                            val startTimeObj = LocalTime(startHourState, startMinuteState)
+                            val endTimeObj = LocalTime(endHourState, endMinuteState)
 
-                        if (endTimeObj <= startTimeObj) {
-                            ToastManager.show(toastEndTimeMustBeLater)
-                            return@Button
+                            if (endTimeObj <= startTimeObj) {
+                                ToastManager.show(toastEndTimeMustBeLater)
+                                return@Button
+                            }
+
+                            val hasConflict = existingTimeSlots.any { slot ->
+                                if (isEditing && slot.number == initialNumber) return@any false
+                                val slotStart = parseLocalTimeSafely(slot.startTime)
+                                val slotEnd = parseLocalTimeSafely(slot.endTime)
+                                maxOf(startTimeObj, slotStart) < minOf(endTimeObj, slotEnd)
+                            }
+
+                            if (hasConflict) {
+                                ToastManager.show(toastTimeConflict)
+                                return@Button
+                            }
+
+                            onConfirm(
+                                initialNumber,
+                                formatTime(startTimeObj),
+                                formatTime(endTimeObj),
+                                aliasState.ifBlank { null }
+                            )
                         }
-
-                        val hasConflict = existingTimeSlots.any { slot ->
-                            if (isEditing && slot.number == initialNumber) return@any false
-                            val slotStart = parseLocalTimeSafely(slot.startTime)
-                            val slotEnd = parseLocalTimeSafely(slot.endTime)
-                            maxOf(startTimeObj, slotStart) < minOf(endTimeObj, slotEnd)
-                        }
-
-                        if (hasConflict) {
-                            ToastManager.show(toastTimeConflict)
-                            return@Button
-                        }
-
-                        onConfirm(
-                            initialNumber,
-                            formatTime(startTimeObj),
-                            formatTime(endTimeObj),
-                            aliasState.ifBlank { null }
-                        )
-                    }) {
-                        Text(if (isEditing) actionSaveChanges else actionAdd)
+                    ) {
+                        Text(if (isEditing) actionSaveChanges else actionAdd, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

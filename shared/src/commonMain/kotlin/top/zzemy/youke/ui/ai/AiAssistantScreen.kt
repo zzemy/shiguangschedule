@@ -1,6 +1,7 @@
 package top.zzemy.youke.ui.ai
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.add
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,9 +33,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -54,7 +58,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -86,6 +89,12 @@ import top.zzemy.youke.data.nlp.AiScheduleCandidate
 import top.zzemy.youke.data.nlp.CourseChangeAction
 import top.zzemy.youke.data.nlp.CourseChangePreviewItem
 import top.zzemy.youke.data.nlp.EmptyClassroomIntentParser
+import top.zzemy.youke.ui.components.ErrorCard
+import top.zzemy.youke.ui.components.StatusBadge
+import top.zzemy.youke.ui.components.StatusPlaceholder
+import top.zzemy.youke.ui.components.YouKeSnackbarHost
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import top.zzemy.youke.ui.today.AiAvailabilityState
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -99,6 +108,7 @@ import youke.shared.generated.resources.auto_awesome_24px
 import youke.shared.generated.resources.close_24px
 import youke.shared.generated.resources.delete_24px
 import youke.shared.generated.resources.image_24px
+import youke.shared.generated.resources.search_24px
 import youke.shared.generated.resources.send_24px
 import youke.shared.generated.resources.title_ai_assistant
 
@@ -192,7 +202,7 @@ fun AiAssistantScreen(
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         snackbarHost = {
-            SnackbarHost(
+            YouKeSnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier.windowInsetsPadding(contentBottomInsets)
             )
@@ -482,6 +492,7 @@ fun AiAssistantScreen(
                 pendingSendOverride = null
                 hasPendingSendRequest = false
             },
+            shape = RoundedCornerShape(YouKeRadius.dialog),
             title = {
                 Text(
                     text = "AI 助手数据说明",
@@ -1373,21 +1384,35 @@ private fun AssistantClassroomQueryCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         ),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth()
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
+        shape = RoundedCornerShape(YouKeRadius.card),
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(YouKeSpacing.cardCompactPadding),
+            verticalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                BadgeChip(text = "空教室查询", accent = MaterialTheme.colorScheme.primary)
-                BadgeChip(text = "${query.campusLabel}校区", accent = Color(0xFF2E9E6B))
+                StatusBadge(
+                    text = "空教室查询",
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                StatusBadge(
+                    text = "${query.campusLabel}校区",
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                )
             }
 
             Text(
@@ -1433,54 +1458,33 @@ private fun AssistantClassroomQueryCard(
                 }
 
                 is AssistantClassroomQueryStatus.Error -> {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = status.message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (status.needsJwglxtLogin) {
-                                    TextButton(onClick = onGoToExamCenter) {
-                                        Text(
-                                            text = "去教务页登录",
-                                            color = MaterialTheme.colorScheme.onErrorContainer,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                }
-                                TextButton(onClick = onRetry) {
+                    ErrorCard(
+                        message = status.message,
+                        retryLabel = "重试",
+                        onRetry = onRetry,
+                        secondaryActions = if (status.needsJwglxtLogin) {
+                            {
+                                TextButton(
+                                    onClick = onGoToExamCenter,
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) {
                                     Text(
-                                        text = "重试",
+                                        text = "去教务页登录",
                                         color = MaterialTheme.colorScheme.onErrorContainer,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
                             }
-                        }
-                    }
+                        } else null
+                    )
                 }
 
                 is AssistantClassroomQueryStatus.Success -> {
                     if (status.totalCount == 0) {
-                        Text(
-                            text = "未查询到符合条件的教室/场地，可尝试更换校区或放宽筛选条件。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        StatusPlaceholder(
+                            icon = vectorResource(Res.drawable.search_24px),
+                            title = "未查询到符合条件的场地",
+                            message = "可尝试更换校区、调整节次或放宽楼栋与座位数条件"
                         )
                     } else {
                         var expanded by remember(result) { mutableStateOf(false) }
@@ -1498,14 +1502,24 @@ private fun AssistantClassroomQueryCard(
                             color = MaterialTheme.colorScheme.primary
                         )
 
-                        visibleRooms.forEach { room ->
-                            AssistantClassroomItemRow(classroom = room)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 360.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)
+                        ) {
+                            visibleRooms.forEach { room ->
+                                AssistantClassroomItemRow(classroom = room)
+                            }
                         }
 
                         if (status.classrooms.size > defaultLimit) {
                             TextButton(
                                 onClick = { expanded = !expanded },
-                                modifier = Modifier.align(Alignment.End)
+                                modifier = Modifier
+                                    .align(Alignment.End)
+                                    .defaultMinSize(minHeight = 44.dp)
                             ) {
                                 Text(
                                     if (expanded) "收起列表" else "展开其余 ${status.classrooms.size - defaultLimit} 个场地"
@@ -1535,13 +1549,20 @@ private fun AssistantClassroomItemRow(classroom: JwglxtClassroom) {
     val seatsText = classroom.seats?.let { "${it} 座" } ?: "座位数未知"
 
     OutlinedCard(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(YouKeRadius.control),
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -1567,16 +1588,25 @@ private fun AssistantClassroomItemRow(classroom: JwglxtClassroom) {
 
             Column(
                 horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
                     text = seatsText,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium
                 )
-                BadgeChip(
+                StatusBadge(
                     text = if (classroom.borrowable) "可借用" else "不可借用",
-                    accent = if (classroom.borrowable) Color(0xFF2E9E6B) else MaterialTheme.colorScheme.outline
+                    containerColor = if (classroom.borrowable) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    contentColor = if (classroom.borrowable) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
             }
         }

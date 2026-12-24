@@ -14,12 +14,15 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -68,7 +71,10 @@ import top.zzemy.youke.data.model.schedule_style.CourseTextColorModeProto
 import top.zzemy.youke.data.model.schedule_style.ScheduleModeProto
 import top.zzemy.youke.ui.components.AdvancedColorPicker
 import top.zzemy.youke.ui.components.ColorPickerConfig
+import top.zzemy.youke.ui.components.SectionHeader
 import top.zzemy.youke.ui.components.SliderWithInputField
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import top.zzemy.youke.ui.schedule.components.ScheduleGrid
 import top.zzemy.youke.ui.schedule.components.ScheduleGridActions
 import top.zzemy.youke.ui.schedule.components.ScheduleGridStyleComposed
@@ -157,7 +163,8 @@ fun SettingsListContent(
     if (showResetDialog) {
         AlertDialog(
             onDismissRequest = { showResetDialog = false },
-            title = { Text(stringResource(Res.string.dialog_reset_title)) },
+            shape = RoundedCornerShape(YouKeRadius.dialog),
+            title = { Text(stringResource(Res.string.dialog_reset_title), fontWeight = FontWeight.Bold) },
             text = { Text(stringResource(Res.string.dialog_reset_message)) },
             confirmButton = {
                 Button(
@@ -182,49 +189,53 @@ fun SettingsListContent(
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
+            .padding(horizontal = YouKeSpacing.xl, vertical = YouKeSpacing.lg),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         OutlinedButton(
             onClick = { showResetDialog = true },
-            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(YouKeRadius.button),
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))
         ) {
-            Text(stringResource(Res.string.action_reset_style))
+            Text(stringResource(Res.string.action_reset_style), fontWeight = FontWeight.Medium)
         }
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
         // 仅在移动平台显示小组件样式设置入口
         if (isPlatformSupported(TargetPlatform.mobile)) {
-            // 其他样式分类
-            Text(
-                text = stringResource(Res.string.style_category_other),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary
-            )
+            SectionHeader(title = stringResource(Res.string.style_category_other))
 
             // 小组件样式设置跳转入口
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clip(RoundedCornerShape(YouKeRadius.control))
                     .clickable { onNavigate(Destination.WidgetStyleSettings) }
-                    .padding(vertical = 12.dp),
+                    .padding(horizontal = YouKeSpacing.xs, vertical = YouKeSpacing.md),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
                     text = stringResource(Res.string.title_widget_style),
-                    style = MaterialTheme.typography.bodyMedium
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
                 )
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
         }
 
-        Text(stringResource(Res.string.style_category_interface), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        SectionHeader(title = stringResource(Res.string.style_category_interface))
         WallpaperItem(
             wallpaperPath = wallpaperPath,
             onClick = onWallpaperClick,
@@ -253,14 +264,14 @@ fun SettingsListContent(
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
-        Text(stringResource(Res.string.style_category_grid_size), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        SectionHeader(title = stringResource(Res.string.style_category_grid_size))
         SliderWithInputField(stringResource(Res.string.label_section_height), currentStyle.sectionHeight.value, 40f..120f) { viewModel.updateSectionHeight(it) }
         SliderWithInputField(stringResource(Res.string.label_time_column_width), currentStyle.timeColumnWidth.value, 20f..80f) { viewModel.updateTimeColumnWidth(it) }
         SliderWithInputField(stringResource(Res.string.label_day_header_height), currentStyle.dayHeaderHeight.value, 30f..80f) { viewModel.updateDayHeaderHeight(it) }
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
-        Text(stringResource(Res.string.style_category_course_block), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        SectionHeader(title = stringResource(Res.string.style_category_course_block))
         StyleSwitchItem(
             label = stringResource(Res.string.label_course_text_tonal),
             checked = currentStyle.courseTextColorMode == CourseTextColorModeProto.COURSE_TEXT_COLOR_TONAL
@@ -330,7 +341,7 @@ fun SettingsListContent(
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
-        Text(stringResource(Res.string.style_category_color_scheme), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        SectionHeader(title = stringResource(Res.string.style_category_color_scheme))
 
         ColorSchemeSection(
             title = stringResource(Res.string.title_light_color_pool),
@@ -362,16 +373,28 @@ fun BorderTypeSelector(
     )
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        Text(stringResource(Res.string.label_border_type), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(bottom = 8.dp))
+        Text(
+            text = stringResource(Res.string.label_border_type),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
         Row(
-            modifier = Modifier.fillMaxWidth().height(36.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(42.dp)
+                .clip(RoundedCornerShape(YouKeRadius.control))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             verticalAlignment = Alignment.CenterVertically
         ) {
             types.forEach { (type, label) ->
                 val isSelected = currentType == type
                 Box(
-                    modifier = Modifier.weight(1f).fillMaxHeight()
-                        .clip(RoundedCornerShape(8.dp))
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .padding(3.dp)
+                        .clip(RoundedCornerShape(YouKeRadius.chip))
                         .background(if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent)
                         .clickable { onTypeChange(type) },
                     contentAlignment = Alignment.Center
@@ -379,7 +402,10 @@ fun BorderTypeSelector(
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -397,15 +423,29 @@ fun ColorSchemeSection(
 ) {
     val contentColor = if (isDarkSection) Color.White else Color.Black
 
-    Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(bgColor).padding(16.dp)) {
-        Text(title, style = MaterialTheme.typography.labelLarge, color = contentColor)
-        Spacer(modifier = Modifier.height(16.dp))
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(YouKeRadius.card))
+            .background(bgColor)
+            .border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f), RoundedCornerShape(YouKeRadius.card))
+            .padding(YouKeSpacing.cardPadding)
+    ) {
+        Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = contentColor)
+        Spacer(modifier = Modifier.height(14.dp))
 
         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             colors.forEachIndexed { index, color ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(modifier = Modifier.size(44.dp).clip(CircleShape).background(color).clickable { onEditColor(index) })
-                    Text("${index + 1}", style = MaterialTheme.typography.labelSmall, color = contentColor.copy(0.6f), modifier = Modifier.padding(top = 4.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(color)
+                            .border(1.dp, contentColor.copy(alpha = 0.16f), CircleShape)
+                            .clickable { onEditColor(index) }
+                    )
+                    Text("${index + 1}", style = MaterialTheme.typography.labelSmall, color = contentColor.copy(0.65f), modifier = Modifier.padding(top = 4.dp))
                 }
             }
         }
@@ -530,13 +570,20 @@ fun StyleSwitchItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(YouKeRadius.control))
             .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 12.dp),
+            .padding(vertical = YouKeSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = YouKeSpacing.md)
+        )
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
@@ -556,9 +603,12 @@ fun WallpaperItem(
     val hasWallpaper = !wallpaperPath.isNullOrEmpty()
 
     Row(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 52.dp)
+            .clip(RoundedCornerShape(YouKeRadius.control))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(vertical = 12.dp),
+            .padding(vertical = YouKeSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -596,9 +646,10 @@ fun ColorPickerItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(YouKeRadius.control))
             .clickable { showSheet = true }
-            .padding(vertical = 12.dp),
+            .padding(vertical = YouKeSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -610,13 +661,13 @@ fun ColorPickerItem(
                     .size(28.dp)
                     .clip(CircleShape)
                     .background(currentColor)
-                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f), CircleShape)
+                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f), CircleShape)
             )
         } else {
             Text(
                 text = stringResource(Res.string.status_not_set),
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
             )
         }
     }
@@ -624,14 +675,16 @@ fun ColorPickerItem(
     if (showSheet) {
         ModalBottomSheet(
             onDismissRequest = { showSheet = false },
+            shape = RoundedCornerShape(topStart = YouKeRadius.sheet, topEnd = YouKeRadius.sheet),
             sheetState = sheetState,
-            dragHandle = { BottomSheetDefaults.DragHandle() },
+            dragHandle = { BottomSheetDefaults.DragHandle() }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 24.dp, end = 24.dp, bottom = 40.dp, top = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                    .navigationBarsPadding()
+                    .padding(start = YouKeSpacing.xl, end = YouKeSpacing.xl, bottom = YouKeSpacing.xl, top = YouKeSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(YouKeSpacing.lg)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

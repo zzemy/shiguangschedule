@@ -4,15 +4,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -26,11 +30,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import top.zzemy.youke.data.db.main.TimeSlot
 import top.zzemy.youke.ui.components.NativeNumberPicker
 import top.zzemy.youke.ui.components.ToastManager
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringArrayResource
 import org.jetbrains.compose.resources.stringResource
@@ -76,18 +83,23 @@ fun CourseTimePickerBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
+        shape = RoundedCornerShape(topStart = YouKeRadius.sheet, topEnd = YouKeRadius.sheet),
+        dragHandle = { BottomSheetDefaults.DragHandle() },
         sheetState = modalBottomSheetState
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .navigationBarsPadding()
+                .padding(horizontal = YouKeSpacing.lg, vertical = YouKeSpacing.md)
+                .padding(bottom = YouKeSpacing.lg),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
                 text = stringResource(Res.string.title_select_time),
                 style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(bottom = 16.dp)
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(bottom = YouKeSpacing.lg)
             )
 
             Row(
@@ -120,20 +132,37 @@ fun CourseTimePickerBottomSheet(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            Button(
-                onClick = {
-                    if (tempStartSection > tempEndSection) {
-                        ToastManager.show(timeInvalidText)
-                    } else {
-                        onDaySelected(tempSelectedDay)
-                        onStartSectionChange(tempStartSection)
-                        onEndSectionChange(tempEndSection)
-                        onDismissRequest()
-                    }
-                },
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
             ) {
-                Text(stringResource(Res.string.action_confirm))
+                OutlinedButton(
+                    onClick = onDismissRequest,
+                    shape = RoundedCornerShape(YouKeRadius.button),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(stringResource(Res.string.action_cancel))
+                }
+                Button(
+                    onClick = {
+                        if (tempStartSection > tempEndSection) {
+                            ToastManager.show(timeInvalidText)
+                        } else {
+                            onDaySelected(tempSelectedDay)
+                            onStartSectionChange(tempStartSection)
+                            onEndSectionChange(tempEndSection)
+                            onDismissRequest()
+                        }
+                    },
+                    shape = RoundedCornerShape(YouKeRadius.button),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(stringResource(Res.string.action_confirm), fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }
@@ -179,18 +208,23 @@ fun CustomTimeRangePickerBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
+        shape = RoundedCornerShape(topStart = YouKeRadius.sheet, topEnd = YouKeRadius.sheet),
+        dragHandle = { BottomSheetDefaults.DragHandle() },
         sheetState = sheetState
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .navigationBarsPadding()
+                .padding(horizontal = YouKeSpacing.lg, vertical = YouKeSpacing.md)
+                .padding(bottom = YouKeSpacing.lg),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
                 text = titleText,
                 style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.padding(bottom = 24.dp)
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(bottom = YouKeSpacing.xl)
             )
 
             Row(
@@ -266,25 +300,41 @@ fun CustomTimeRangePickerBottomSheet(
             // 底部确认按钮
             Spacer(modifier = Modifier.height(32.dp))
 
-            Button(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                onClick = {
-                    val startTotal = sH * 60 + sM
-                    val endTotal = eH * 60 + eM
-
-                    if (startTotal >= endTotal) {
-                        ToastManager.show(endTimeInvalidText)
-                    } else {
-                        val startStr = "${sH.toString().padStart(2, '0')}:${sM.toString().padStart(2, '0')}"
-                        val endStr = "${eH.toString().padStart(2, '0')}:${eM.toString().padStart(2, '0')}"
-                        onTimeRangeSelected(startStr, endStr)
-                        scope.launch { sheetState.hide() }.invokeOnCompletion { onDismissRequest() }
-                    }
-                }
+                horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
             ) {
-                Text(confirmText)
+                OutlinedButton(
+                    onClick = onDismissRequest,
+                    shape = RoundedCornerShape(YouKeRadius.button),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(stringResource(Res.string.action_cancel))
+                }
+                Button(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp),
+                    shape = RoundedCornerShape(YouKeRadius.button),
+                    onClick = {
+                        val startTotal = sH * 60 + sM
+                        val endTotal = eH * 60 + eM
+
+                        if (startTotal >= endTotal) {
+                            ToastManager.show(endTimeInvalidText)
+                        } else {
+                            val startStr = "${sH.toString().padStart(2, '0')}:${sM.toString().padStart(2, '0')}"
+                            val endStr = "${eH.toString().padStart(2, '0')}:${eM.toString().padStart(2, '0')}"
+                            onTimeRangeSelected(startStr, endStr)
+                            scope.launch { sheetState.hide() }.invokeOnCompletion { onDismissRequest() }
+                        }
+                    }
+                ) {
+                    Text(confirmText, fontWeight = FontWeight.SemiBold)
+                }
             }
-            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }
@@ -302,23 +352,41 @@ fun DayPickerDialog(
 
     Dialog(onDismissRequest = onDismissRequest) {
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(YouKeRadius.dialog),
             color = MaterialTheme.colorScheme.surfaceContainerHigh
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.padding(YouKeSpacing.lg),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(text = stringResource(Res.string.label_day_of_week), style = MaterialTheme.typography.titleLarge)
-                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = stringResource(Res.string.label_day_of_week),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(YouKeSpacing.lg))
                 DayPicker(selectedDay = tempSelectedDay, onDaySelected = { tempSelectedDay = it })
-                Spacer(modifier = Modifier.height(16.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onDismissRequest) { Text(stringResource(Res.string.action_cancel)) }
-                    Button(onClick = {
-                        onDaySelected(tempSelectedDay)
-                        onDismissRequest()
-                    }) { Text(stringResource(Res.string.action_confirm)) }
+                Spacer(modifier = Modifier.height(YouKeSpacing.lg))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.sm, Alignment.End)
+                ) {
+                    TextButton(
+                        onClick = onDismissRequest,
+                        modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                    ) {
+                        Text(stringResource(Res.string.action_cancel))
+                    }
+                    Button(
+                        onClick = {
+                            onDaySelected(tempSelectedDay)
+                            onDismissRequest()
+                        },
+                        shape = RoundedCornerShape(YouKeRadius.button),
+                        modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                    ) {
+                        Text(stringResource(Res.string.action_confirm))
+                    }
                 }
             }
         }

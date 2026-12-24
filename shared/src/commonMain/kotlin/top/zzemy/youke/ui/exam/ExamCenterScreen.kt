@@ -17,6 +17,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,6 +35,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -55,7 +59,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.SheetValue
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
@@ -89,6 +92,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import top.zzemy.youke.Destination
 import top.zzemy.youke.data.api.exam.ExamDiff
 import top.zzemy.youke.data.api.exam.ExamImportItem
@@ -108,6 +113,7 @@ import top.zzemy.youke.ui.components.LoadingPlaceholder
 import top.zzemy.youke.ui.components.SectionHeader
 import top.zzemy.youke.ui.components.StatusBadge
 import top.zzemy.youke.ui.components.StatusPlaceholder
+import top.zzemy.youke.ui.components.YouKeSnackbarHost
 import top.zzemy.youke.ui.components.rememberBottomNavPadding
 import top.zzemy.youke.ui.schedule.components.WeekSelectorBottomSheet
 import top.zzemy.youke.ui.theme.YouKeRadius
@@ -418,7 +424,7 @@ fun ExamCenterScreen(
             )
         },
         snackbarHost = {
-            SnackbarHost(
+            YouKeSnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier.padding(bottom = snackbarBottomPadding)
             )
@@ -1251,6 +1257,7 @@ fun ExamCenterScreen(
     if (showGradeAnalysisPrivacyDialog) {
         AlertDialog(
             onDismissRequest = { showGradeAnalysisPrivacyDialog = false },
+            shape = RoundedCornerShape(YouKeRadius.dialog),
             title = {
                 Text(
                     text = "AI 成绩分析数据说明",
@@ -1361,146 +1368,232 @@ private fun ExamEditDialog(
     val validation = remember(draft) { validateExamDraft(draft) }
     var showDatePicker by remember { mutableStateOf(false) }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(YouKeRadius.dialog),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = YouKeSpacing.lg, vertical = YouKeSpacing.xl)
+                .imePadding()
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .heightIn(max = 620.dp)
             ) {
-                OutlinedTextField(
-                    value = draft.courseName,
-                    onValueChange = { onDraftChange(draft.copy(courseName = it)) },
-                    label = { Text("课程名 *") },
-                    singleLine = true,
-                    isError = draft.courseName.trim().isEmpty(),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(
+                        start = YouKeSpacing.xl,
+                        end = YouKeSpacing.xl,
+                        top = YouKeSpacing.xl,
+                        bottom = YouKeSpacing.md
+                    )
                 )
 
-                OutlinedTextField(
-                    value = draft.date,
-                    onValueChange = { onDraftChange(draft.copy(date = it)) },
-                    label = { Text("考试日期 *") },
-                    placeholder = { Text("YYYY-MM-DD") },
-                    singleLine = true,
-                    trailingIcon = {
-                        IconButton(onClick = { showDatePicker = true }) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = YouKeSpacing.xl),
+                    verticalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
+                ) {
+                    Text(
+                        text = "课程信息",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+
+                    OutlinedTextField(
+                        value = draft.courseName,
+                        onValueChange = { onDraftChange(draft.copy(courseName = it)) },
+                        label = { Text("课程名 *") },
+                        singleLine = true,
+                        isError = draft.courseName.trim().isEmpty(),
+                        shape = RoundedCornerShape(YouKeRadius.control),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                    Text(
+                        text = "考试时间",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)
+                    ) {
+                        OutlinedTextField(
+                            value = draft.date,
+                            onValueChange = { onDraftChange(draft.copy(date = it)) },
+                            label = { Text("考试日期 *") },
+                            placeholder = { Text("YYYY-MM-DD") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Ascii,
+                                imeAction = ImeAction.Next
+                            ),
+                            shape = RoundedCornerShape(YouKeRadius.control),
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilledTonalButton(
+                            onClick = { showDatePicker = true },
+                            shape = RoundedCornerShape(YouKeRadius.control),
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            modifier = Modifier
+                                .padding(top = 6.dp)
+                                .defaultMinSize(minHeight = 52.dp)
+                        ) {
                             Icon(
                                 painter = painterResource(Res.drawable.calendar_today_24px),
                                 contentDescription = "选择日期",
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("选日期", maxLines = 1, softWrap = false)
                         }
-                    },
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Ascii,
-                        imeAction = ImeAction.Next
-                    ),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                    }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = draft.startTime,
-                        onValueChange = { onDraftChange(draft.copy(startTime = it)) },
-                        label = { Text("开始时间") },
-                        placeholder = { Text("HH:mm") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Ascii,
-                            imeAction = ImeAction.Next
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)
+                    ) {
+                        OutlinedTextField(
+                            value = draft.startTime,
+                            onValueChange = { onDraftChange(draft.copy(startTime = it)) },
+                            label = { Text("开始时间") },
+                            placeholder = { Text("HH:mm") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Ascii,
+                                imeAction = ImeAction.Next
+                            ),
+                            shape = RoundedCornerShape(YouKeRadius.control),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = draft.endTime,
+                            onValueChange = { onDraftChange(draft.copy(endTime = it)) },
+                            label = { Text("结束时间") },
+                            placeholder = { Text("HH:mm") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Ascii,
+                                imeAction = ImeAction.Next
+                            ),
+                            shape = RoundedCornerShape(YouKeRadius.control),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                    Text(
+                        text = "考场与备注",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
                     )
-                    OutlinedTextField(
-                        value = draft.endTime,
-                        onValueChange = { onDraftChange(draft.copy(endTime = it)) },
-                        label = { Text("结束时间") },
-                        placeholder = { Text("HH:mm") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Ascii,
-                            imeAction = ImeAction.Next
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f)
-                    )
-                }
 
-                OutlinedTextField(
-                    value = draft.location,
-                    onValueChange = { onDraftChange(draft.copy(location = it)) },
-                    label = { Text("地点") },
-                    placeholder = { Text("可选") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (showSeatField) {
                     OutlinedTextField(
-                        value = draft.seat,
-                        onValueChange = { onDraftChange(draft.copy(seat = it)) },
-                        label = { Text("座位号") },
+                        value = draft.location,
+                        onValueChange = { onDraftChange(draft.copy(location = it)) },
+                        label = { Text("地点") },
                         placeholder = { Text("可选") },
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(YouKeRadius.control),
                         modifier = Modifier.fillMaxWidth()
                     )
-                }
 
-                OutlinedTextField(
-                    value = draft.note,
-                    onValueChange = { onDraftChange(draft.copy(note = it)) },
-                    label = { Text(if (showSeatField) "备注" else "座位号 / 备注") },
-                    placeholder = { Text("可选") },
-                    maxLines = 3,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (validation is ExamDraftValidationResult.Invalid) {
-                    Text(
-                        text = validation.errorMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (validation is ExamDraftValidationResult.Valid) {
-                        onConfirm(validation.value)
+                    if (showSeatField) {
+                        OutlinedTextField(
+                            value = draft.seat,
+                            onValueChange = { onDraftChange(draft.copy(seat = it)) },
+                            label = { Text("座位号") },
+                            placeholder = { Text("可选") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(YouKeRadius.control),
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
-                },
-                enabled = validation is ExamDraftValidationResult.Valid
-            ) {
-                Text("保存")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("取消")
+
+                    OutlinedTextField(
+                        value = draft.note,
+                        onValueChange = { onDraftChange(draft.copy(note = it)) },
+                        label = { Text(if (showSeatField) "备注" else "座位号 / 备注") },
+                        placeholder = { Text("可选") },
+                        maxLines = 3,
+                        shape = RoundedCornerShape(YouKeRadius.control),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    if (validation is ExamDraftValidationResult.Invalid) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(YouKeRadius.control),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = validation.errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = YouKeSpacing.xl, vertical = YouKeSpacing.md),
+                    horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(YouKeRadius.button),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text("取消")
+                    }
+                    Button(
+                        onClick = {
+                            if (validation is ExamDraftValidationResult.Valid) {
+                                onConfirm(validation.value)
+                            }
+                        },
+                        enabled = validation is ExamDraftValidationResult.Valid,
+                        shape = RoundedCornerShape(YouKeRadius.button),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text("保存", fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         }
-    )
+    }
 
     if (showDatePicker) {
         val initialDate = remember(draft.date, defaultDate) {
@@ -3369,6 +3462,8 @@ private fun GradeAnalysisBottomSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
+        shape = RoundedCornerShape(topStart = YouKeRadius.sheet, topEnd = YouKeRadius.sheet),
+        dragHandle = { BottomSheetDefaults.DragHandle() },
         sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
@@ -3377,9 +3472,10 @@ private fun GradeAnalysisBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .navigationBarsPadding()
+                .padding(horizontal = YouKeSpacing.xl)
+                .padding(bottom = YouKeSpacing.xl),
+            verticalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -3405,96 +3501,72 @@ private fun GradeAnalysisBottomSheet(
                     )
                 }
                 if (!analysisState.isLoading && analysisState.analyzedCount > 0 && analysisState.resultText != null) {
-                    TextButton(onClick = onReanalyze) {
+                    TextButton(
+                        onClick = onReanalyze,
+                        modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                    ) {
                         Text("重新分析")
                     }
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
             when {
                 analysisState.isLoading -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(180.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(34.dp),
-                                strokeWidth = 3.dp
-                            )
-                            Text(
-                                text = "正在分析当前成绩数据…",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+                    LoadingPlaceholder(
+                        message = "正在分析当前成绩数据…",
+                        minHeight = 180.dp
+                    )
                 }
 
                 analysisState.errorMessage != null -> {
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = analysisState.errorMessage,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onErrorContainer
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (analysisState.needsAiConfig) {
-                                    TextButton(onClick = onConfigureAi) {
-                                        Text(
-                                            text = "前往 AI 设置",
-                                            color = MaterialTheme.colorScheme.onErrorContainer,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
-                                if (analysisState.analyzedCount > 0) {
-                                    Button(onClick = onRetry) {
-                                        Text("重试")
-                                    }
+                    ErrorCard(
+                        message = analysisState.errorMessage,
+                        retryLabel = "重试",
+                        onRetry = { if (analysisState.analyzedCount > 0) onRetry() else onConfigureAi() },
+                        secondaryActions = if (analysisState.needsAiConfig) {
+                            {
+                                TextButton(
+                                    onClick = onConfigureAi,
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) {
+                                    Text(
+                                        text = "前往 AI 设置",
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
-                        }
-                    }
+                        } else null
+                    )
                 }
 
                 !analysisState.resultText.isNullOrBlank() -> {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f, fill = false)
+                            .heightIn(max = 440.dp)
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        SelectionContainer {
-                            Text(
-                                text = analysisState.resultText,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                        Surface(
+                            shape = RoundedCornerShape(YouKeRadius.card),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(
+                                width = 0.75.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            SelectionContainer {
+                                Text(
+                                    text = analysisState.resultText,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(YouKeSpacing.cardPadding)
+                                )
+                            }
                         }
                         Text(
                             text = "以上内容仅基于当前传入成绩生成，仅供学习规划参考，不会修改成绩或写入本地数据库。",

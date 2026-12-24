@@ -1,17 +1,22 @@
 package top.zzemy.youke.ui.settings.conversion
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -19,7 +24,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -33,13 +37,21 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import top.zzemy.youke.Destination
 import top.zzemy.youke.data.di.AppStorage
 import top.zzemy.youke.tool.ExternalFileManager
 import top.zzemy.youke.tool.FileManagerCallbacks
 import top.zzemy.youke.tool.rememberFileManager
+import top.zzemy.youke.ui.components.InfoCard
+import top.zzemy.youke.ui.components.SectionHeader
 import top.zzemy.youke.ui.components.ShareDialog
+import top.zzemy.youke.ui.components.YouKeSnackbarHost
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import kotlinx.coroutines.launch
 import okio.Buffer
 import okio.FileSystem
@@ -51,7 +63,10 @@ import org.koin.compose.viewmodel.koinViewModel
 import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.a11y_back
 import youke.shared.generated.resources.a11y_details
+import youke.shared.generated.resources.archive_24px
 import youke.shared.generated.resources.arrow_back_24px
+import youke.shared.generated.resources.calendar_month_24px
+import youke.shared.generated.resources.calendar_today_24px
 import youke.shared.generated.resources.chevron_right_24px
 import youke.shared.generated.resources.desc_backup_restore
 import youke.shared.generated.resources.desc_export_ics_with_alarm
@@ -59,18 +74,21 @@ import youke.shared.generated.resources.desc_export_json_with_config
 import youke.shared.generated.resources.desc_import_json
 import youke.shared.generated.resources.desc_school_import_quick
 import youke.shared.generated.resources.desc_sync_to_system_calendar
+import youke.shared.generated.resources.download_24px
 import youke.shared.generated.resources.item_backup_restore
 import youke.shared.generated.resources.item_export_course_file
 import youke.shared.generated.resources.item_export_ics_file
 import youke.shared.generated.resources.item_import_course_file
 import youke.shared.generated.resources.item_school_system_import
 import youke.shared.generated.resources.item_sync_to_system_calendar
+import youke.shared.generated.resources.school_24px
 import youke.shared.generated.resources.section_file_conversion
 import youke.shared.generated.resources.section_school_import
 import youke.shared.generated.resources.section_sync
 import youke.shared.generated.resources.snackbar_file_save_canceled
 import youke.shared.generated.resources.snackbar_file_selection_canceled
 import youke.shared.generated.resources.title_conversion
+import youke.shared.generated.resources.upload_24px
 import kotlin.time.Clock
 
 /**
@@ -95,7 +113,6 @@ fun CourseTableConversionScreen(
 
     var pendingImportTableId by remember { mutableStateOf<String?>(null) }
 
-    // 用于暂存导出的缓存路径和触发 ShareDialog 的路径状态
     var pendingShareFilePath by remember { mutableStateOf<String?>(null) }
     var shareFilePath by remember { mutableStateOf<String?>(null) }
     var shareFileMimeType by remember { mutableStateOf("application/json") }
@@ -177,7 +194,12 @@ fun CourseTableConversionScreen(
         topBar = {
             Column {
                 TopAppBar(
-                    title = { Text(stringResource(Res.string.title_conversion)) },
+                    title = {
+                        Text(
+                            text = stringResource(Res.string.title_conversion),
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(
@@ -196,90 +218,83 @@ fun CourseTableConversionScreen(
                 }
             }
         },
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+        snackbarHost = { YouKeSnackbarHost(hostState = snackbarHostState) }
     ) { paddingValues ->
         Column(
             modifier = Modifier
                 .padding(paddingValues)
-                .padding(horizontal = 16.dp)
-                .verticalScroll(rememberScrollState()),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = YouKeSpacing.pageHorizontal, vertical = YouKeSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(YouKeSpacing.sectionGap)
         ) {
-            Spacer(Modifier.height(16.dp))
-
-            Text(stringResource(Res.string.section_file_conversion), style = MaterialTheme.typography.titleLarge, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(8.dp))
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    ConversionRow(
-                        title = stringResource(Res.string.item_import_course_file),
-                        desc = stringResource(Res.string.desc_import_json),
-                        onClick = { viewModel.onImportClick() }
-                    )
-                    HorizontalDivider()
-                    ConversionRow(
-                        title = stringResource(Res.string.item_export_course_file),
-                        desc = stringResource(Res.string.desc_export_json_with_config),
-                        onClick = { viewModel.onExportClick() }
-                    )
-                    HorizontalDivider()
-                    ConversionRow(
-                        title = stringResource(Res.string.item_export_ics_file),
-                        desc = stringResource(Res.string.desc_export_ics_with_alarm),
-                        onClick = { viewModel.onExportIcsClick() }
-                    )
-                }
+            SectionHeader(title = stringResource(Res.string.section_file_conversion))
+            InfoCard(contentPadding = PaddingValues(vertical = YouKeSpacing.xs)) {
+                ConversionRow(
+                    icon = vectorResource(Res.drawable.download_24px),
+                    title = stringResource(Res.string.item_import_course_file),
+                    desc = stringResource(Res.string.desc_import_json),
+                    onClick = { viewModel.onImportClick() }
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 64.dp, end = 16.dp),
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                )
+                ConversionRow(
+                    icon = vectorResource(Res.drawable.upload_24px),
+                    title = stringResource(Res.string.item_export_course_file),
+                    desc = stringResource(Res.string.desc_export_json_with_config),
+                    onClick = { viewModel.onExportClick() }
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 64.dp, end = 16.dp),
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                )
+                ConversionRow(
+                    icon = vectorResource(Res.drawable.calendar_month_24px),
+                    title = stringResource(Res.string.item_export_ics_file),
+                    desc = stringResource(Res.string.desc_export_ics_with_alarm),
+                    onClick = { viewModel.onExportIcsClick() }
+                )
             }
 
-            Spacer(Modifier.height(16.dp))
-
-            Text(stringResource(Res.string.section_school_import), style = MaterialTheme.typography.titleLarge, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(8.dp))
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    ConversionRow(
-                        title = stringResource(Res.string.item_school_system_import),
-                        desc = stringResource(Res.string.desc_school_import_quick),
-                        onClick = {
-                            top.zzemy.youke.ui.exam.ExamCenterPendingTabRequest.openScheduleTab = true
-                            onNavigate(Destination.ExamCenter)
-                        }
-                    )
-                }
+            SectionHeader(title = stringResource(Res.string.section_school_import))
+            InfoCard(contentPadding = PaddingValues(vertical = YouKeSpacing.xs)) {
+                ConversionRow(
+                    icon = vectorResource(Res.drawable.school_24px),
+                    title = stringResource(Res.string.item_school_system_import),
+                    desc = stringResource(Res.string.desc_school_import_quick),
+                    onClick = {
+                        top.zzemy.youke.ui.exam.ExamCenterPendingTabRequest.openScheduleTab = true
+                        onNavigate(Destination.ExamCenter)
+                    }
+                )
             }
 
-            Spacer(Modifier.height(16.dp))
-
-            Text(stringResource(Res.string.section_sync), style = MaterialTheme.typography.titleLarge, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(8.dp))
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    ConversionRow(
-                        title = stringResource(Res.string.item_sync_to_system_calendar),
-                        desc = stringResource(Res.string.desc_sync_to_system_calendar),
-                        onClick = { viewModel.onSyncToCalendarClick() }
-                    )
-                    HorizontalDivider()
-                    ConversionRow(
-                        title = stringResource(Res.string.item_backup_restore),
-                        desc = stringResource(Res.string.desc_backup_restore),
-                        onClick = { onNavigate(Destination.BackupAndRestore) }
-                    )
-                }
+            SectionHeader(title = stringResource(Res.string.section_sync))
+            InfoCard(contentPadding = PaddingValues(vertical = YouKeSpacing.xs)) {
+                ConversionRow(
+                    icon = vectorResource(Res.drawable.calendar_today_24px),
+                    title = stringResource(Res.string.item_sync_to_system_calendar),
+                    desc = stringResource(Res.string.desc_sync_to_system_calendar),
+                    onClick = { viewModel.onSyncToCalendarClick() }
+                )
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 64.dp, end = 16.dp),
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                )
+                ConversionRow(
+                    icon = vectorResource(Res.drawable.archive_24px),
+                    title = stringResource(Res.string.item_backup_restore),
+                    desc = stringResource(Res.string.desc_backup_restore),
+                    onClick = { onNavigate(Destination.BackupAndRestore) }
+                )
             }
-            Spacer(Modifier.height(32.dp))
+
+            Spacer(Modifier.height(YouKeSpacing.md))
         }
     }
 
@@ -319,6 +334,7 @@ fun CourseTableConversionScreen(
  */
 @Composable
 private fun ConversionRow(
+    icon: ImageVector,
     title: String,
     desc: String,
     onClick: () -> Unit
@@ -326,20 +342,47 @@ private fun ConversionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = 60.dp)
             .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
+            .padding(horizontal = YouKeSpacing.cardPadding, vertical = YouKeSpacing.md),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(desc, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(YouKeRadius.chip))
+                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = desc,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
         Icon(
             imageVector = vectorResource(Res.drawable.chevron_right_24px),
             contentDescription = stringResource(Res.string.a11y_details),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.size(20.dp)
         )
     }
 }
