@@ -18,11 +18,15 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -45,6 +49,7 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -139,6 +144,7 @@ import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
 import org.koin.compose.viewmodel.koinViewModel
 import youke.shared.generated.resources.Res
+import youke.shared.generated.resources.a11y_delete
 import youke.shared.generated.resources.action_cancel
 import youke.shared.generated.resources.action_confirm
 import youke.shared.generated.resources.action_go_to_settings
@@ -149,6 +155,7 @@ import youke.shared.generated.resources.award_star_24px
 import youke.shared.generated.resources.calendar_today_24px
 import youke.shared.generated.resources.check_24px
 import youke.shared.generated.resources.close_24px
+import youke.shared.generated.resources.confirm_delete
 import youke.shared.generated.resources.course_position_prefix
 import youke.shared.generated.resources.course_teacher_prefix
 import youke.shared.generated.resources.date_format_year_month_day
@@ -348,18 +355,6 @@ public data class DraftState(
             teacher.isNotBlank() ||
             type != "DAILY"
 }
-
-private fun ScheduleEvent.toDraftState(): DraftState = DraftState(
-    type = type,
-    title = title,
-    date = date,
-    isAllDay = startTime.isNullOrBlank(),
-    startTime = startTime.orEmpty(),
-    endTime = endTime.orEmpty(),
-    location = location.orEmpty(),
-    detail = detail.orEmpty(),
-    teacher = teacher.orEmpty()
-)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1792,17 +1787,20 @@ fun AddScheduleEventBottomSheet(
     onDismissCourseChanges: () -> Unit = {},
     onNavigateToAiSettings: (DraftState) -> Unit = {}
 ) {
-    val isEditing = initialEvent != null
+    val sheetConfig = remember(initialEvent) {
+        resolveScheduleEventSheetConfig(initialEvent)
+    }
+    val isEditing = sheetConfig.isEditing
     val initialDate = remember(defaultDate, initialEvent) {
         runCatching {
-            LocalDate.parse(initialEvent?.date ?: defaultDate)
+            LocalDate.parse(initialEvent?.date?.takeIf { it.isNotBlank() } ?: defaultDate)
         }.getOrElse {
             Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
         }
     }
     var workingDraft by remember(initialEvent) {
         mutableStateOf(
-            initialEvent?.toDraftState()
+            initialEvent?.toDraftState(fallbackDate = initialDate.toString())
                 ?: draft
                 ?: DraftState(date = initialDate.toString())
         )
@@ -1813,22 +1811,29 @@ fun AddScheduleEventBottomSheet(
     var showDatePicker by remember { mutableStateOf(false) }
     var timePickerTarget by remember { mutableStateOf<EventTimeField?>(null) }
     var showAiPrivacyDialog by remember { mutableStateOf(false) }
+    var showDeleteConfirmDialog by remember(initialEvent) { mutableStateOf(false) }
     var editingAiCandidate by remember { mutableStateOf<AiScheduleCandidate?>(null) }
     var editingCourseChange by remember { mutableStateOf<CourseChangePreviewItem?>(null) }
     val smartSource = workingDraft.smartInput.ifBlank { workingDraft.title }
-    val smartResult = remember(smartSource, semesterStartDate, currentWeek) {
-        smartSource.takeIf { it.isNotBlank() }?.let {
-            SmartScheduleParser.parse(
-                it,
-                semesterStartDate = semesterStartDate,
-                currentWeek = currentWeek
-            )
+    val smartResult = remember(smartSource, semesterStartDate, currentWeek, sheetConfig.showSmartSuggestion) {
+        if (!sheetConfig.showSmartSuggestion) {
+            null
+        } else {
+            smartSource.takeIf { it.isNotBlank() }?.let {
+                SmartScheduleParser.parse(
+                    it,
+                    semesterStartDate = semesterStartDate,
+                    currentWeek = currentWeek
+                )
+            }
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(isEditing) {
         onDispose {
-            onCancelAiRecognition()
+            if (!isEditing) {
+                onCancelAiRecognition()
+            }
         }
     }
 
@@ -1861,6 +1866,35 @@ fun AddScheduleEventBottomSheet(
         )
     }
 
+    val submitEvent: () -> Unit = {
+        val base = initialEvent
+        if (base != null) {
+            onUpdate(
+                buildUpdatedScheduleEvent(
+                    baseEvent = base,
+                    draft = workingDraft,
+                    resolvedDate = selectedDate.toString()
+                )
+            )
+        } else {
+            val formStartTime = if (workingDraft.isAllDay) null else workingDraft.startTime.takeIf { it.isNotBlank() }
+            val formEndTime = if (workingDraft.isAllDay) null else workingDraft.endTime.takeIf { it.isNotBlank() }
+            val formLocation = workingDraft.location.takeIf { it.isNotBlank() }
+            val formDetail = workingDraft.detail.takeIf { it.isNotBlank() }
+            val formTeacher = workingDraft.teacher.takeIf { it.isNotBlank() }
+            onConfirm(
+                workingDraft.title.trim(),
+                workingDraft.type,
+                selectedDate.toString(),
+                formStartTime,
+                formEndTime,
+                formLocation,
+                formDetail,
+                formTeacher
+            )
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -1871,451 +1905,554 @@ fun AddScheduleEventBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .imePadding()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(top = 4.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 4.dp, bottom = if (isEditing) 12.dp else 20.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isEditing) 14.dp else 16.dp)
             ) {
-                Text(
-                    text = if (isEditing) "编辑事项" else "添加事项",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
-                )
-                if (!isEditing) {
-                    TextButton(
-                        onClick = {
-                            onClearAiRecognition()
-                            updateDraft { DraftState(date = initialDate.toString()) }
-                        },
-                        enabled = workingDraft.hasInput || aiRecognitionState !is AiRecognitionState.Idle
-                    ) {
-                        Text("清空重填")
-                    }
-                }
-            }
-
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(YouKeRadius.card),
-                border = BorderStroke(
-                    width = 0.75.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedTextField(
-                        value = workingDraft.smartInput,
-                        onValueChange = { value -> updateDraft { it.copy(smartInput = value) } },
-                        placeholder = { Text("试试：明天下午五点去教三 206 上课") },
-                        leadingIcon = {
-                            Icon(
-                                painter = painterResource(Res.drawable.auto_awesome_24px),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        },
-                        trailingIcon = {
-                            if (workingDraft.smartInput.isNotEmpty()) {
-                                IconButton(onClick = { updateDraft { it.copy(smartInput = "") } }) {
-                                    Icon(
-                                        painter = painterResource(Res.drawable.close_24px),
-                                        contentDescription = "清除智能输入",
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        },
-                        singleLine = false,
-                        maxLines = 3,
-                        shape = RoundedCornerShape(YouKeRadius.control),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    AiInputActionRow(
-                        aiAvailability = aiAvailability,
-                        aiRecognitionState = aiRecognitionState,
-                        hasInputText = smartSource.isNotBlank(),
-                        onRecognizeClick = {
-                            if (!aiAvailability.privacyAcknowledged) {
-                                showAiPrivacyDialog = true
-                            } else {
-                                onRecognizeWithAi(smartSource)
-                            }
-                        },
-                        onCancelClick = onCancelAiRecognition,
-                        onConfigureAiClick = { onNavigateToAiSettings(workingDraft) }
-                    )
-                }
-            }
-
-            when (val aiState = aiRecognitionState) {
-                is AiRecognitionState.Error -> {
-                    AiRecognitionErrorCard(
-                        message = aiState.message,
-                        showConfigureAction = !aiAvailability.isReady,
-                        onRetry = {
-                            if (smartSource.isNotBlank()) {
-                                onRecognizeWithAi(smartSource)
-                            }
-                        },
-                        onConfigureAi = { onNavigateToAiSettings(workingDraft) },
-                        onDismiss = onClearAiRecognition
-                    )
-                }
-
-                is AiRecognitionState.Success -> {
-                    val hasApplicableChanges = aiState.courseChanges.any { it.canApply }
-                    val renderCourseChangesCard: @Composable () -> Unit = {
-                        AiCourseChangeResultSection(
-                            courseChanges = aiState.courseChanges,
-                            selectedIds = aiState.selectedCourseChangeIds,
-                            onToggleChange = onToggleCourseChange,
-                            onEditChange = { item -> editingCourseChange = item },
-                            onToggleSelectAll = onToggleSelectAllCourseChanges,
-                            onApplySelected = onApplySelectedCourseChanges,
-                            onDismiss = onDismissCourseChanges
-                        )
-                    }
-                    val renderEventsCard: @Composable () -> Unit = {
-                        AiRecognitionResultSection(
-                            candidates = aiState.candidates,
-                            selectedIds = aiState.selectedIds,
-                            allowBatchSave = !isEditing,
-                            onToggleCandidate = onToggleAiCandidate,
-                            onEditCandidate = { cand -> editingAiCandidate = cand },
-                            onToggleSelectAll = onToggleSelectAllAiCandidates,
-                            onFillToForm = { candidate ->
-                                updateDraft { current ->
-                                    current.copy(
-                                        type = candidate.type,
-                                        title = candidate.title,
-                                        date = candidate.date.toString(),
-                                        isAllDay = candidate.isAllDay,
-                                        startTime = if (candidate.isAllDay) "" else candidate.startTime.orEmpty(),
-                                        endTime = if (candidate.isAllDay) "" else candidate.endTime.orEmpty(),
-                                        location = candidate.location.orEmpty(),
-                                        teacher = candidate.teacher.orEmpty(),
-                                        detail = candidate.detail.orEmpty(),
-                                        smartInput = ""
-                                    )
-                                }
-                                onDismissEventCandidates()
-                            },
-                            onApplySelected = onApplySelectedAiCandidates,
-                            onDismiss = onDismissEventCandidates
-                        )
-                    }
-                    if (!isEditing && aiState.courseChanges.isNotEmpty() && hasApplicableChanges) {
-                        renderCourseChangesCard()
-                    }
-                    if (aiState.candidates.isNotEmpty()) {
-                        renderEventsCard()
-                    }
-                    if (!isEditing && aiState.courseChanges.isNotEmpty() && !hasApplicableChanges) {
-                        renderCourseChangesCard()
-                    }
-                }
-
-                AiRecognitionState.Idle,
-                AiRecognitionState.Loading -> Unit
-            }
-
-            smartResult?.takeIf { result ->
-                result.hasExplicitDate || result.startTime != null || result.location != null
-            }?.let { result ->
-                SmartScheduleSuggestionCard(
-                    result = result,
-                    onApply = {
-                        val parsedStart = result.startTime
-                        updateDraft { current ->
-                            // 用户已手动切换到“自定义补课”时，解析出的普通日程不得覆盖其选择。
-                            val nextType = if (
-                                current.type == SmartScheduleParser.TYPE_MAKEUP &&
-                                result.type == SmartScheduleParser.TYPE_DAILY
-                            ) {
-                                current.type
-                            } else {
-                                result.type
-                            }
-                            current.copy(
-                                type = nextType,
-                                title = result.title,
-                                date = result.date.toString(),
-                                isAllDay = parsedStart.isNullOrBlank(),
-                                startTime = parsedStart.orEmpty(),
-                                endTime = if (parsedStart.isNullOrBlank()) "" else result.endTime.orEmpty(),
-                                location = result.location?.takeIf { it.isNotBlank() } ?: current.location,
-                                teacher = result.teacher?.takeIf { it.isNotBlank() } ?: current.teacher,
-                                detail = result.detail?.takeIf { it.isNotBlank() } ?: current.detail,
-                                smartInput = ""
-                            )
-                        }
-                    }
-                )
-            }
-
-            if (!isEditing) {
-                QuickImportCard(
-                    title = "导入 .ics 日历文件",
-                    subtitle = "离线日历导入兜底",
-                    onClick = onImportIcs,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                typeOptions.forEach { (type, label) ->
-                    FilterChip(
-                        selected = workingDraft.type == type,
-                        onClick = { updateDraft { it.copy(type = type) } },
-                        label = {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                softWrap = false,
-                                textAlign = TextAlign.Center
-                            )
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            OutlinedTextField(
-                value = workingDraft.title,
-                onValueChange = { value -> updateDraft { it.copy(title = value) } },
-                label = {
-                    Text(
-                        when (workingDraft.type) {
-                            "EXAM" -> "考试科目（如：高等数学期末）"
-                            "MAKEUP" -> "补课名称（如：物理实验）"
-                            else -> "日程标题（如：交作业/班会）"
-                        }
-                    )
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            OutlinedCard(
-                onClick = { showDatePicker = true },
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        painter = painterResource(Res.drawable.calendar_today_24px),
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "日期",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = dateDisplay,
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1
-                        )
-                    }
-                    Text(
-                        text = "选择",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "全天事项",
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Text(
-                        text = "开启后不设置具体时间",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                }
-                Switch(
-                    checked = workingDraft.isAllDay,
-                    onCheckedChange = { checked -> updateDraft { it.copy(isAllDay = checked) } }
-                )
-            }
-
-            if (!workingDraft.isAllDay) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TimeFieldCard(
-                        label = "开始时间",
-                        value = workingDraft.startTime,
-                        onClick = { timePickerTarget = EventTimeField.START },
-                        onClear = { updateDraft { it.copy(startTime = "") } },
-                        modifier = Modifier.weight(1f)
-                    )
-                    TimeFieldCard(
-                        label = "结束时间",
-                        value = workingDraft.endTime,
-                        onClick = { timePickerTarget = EventTimeField.END },
-                        onClear = { updateDraft { it.copy(endTime = "") } },
-                        modifier = Modifier.weight(1f)
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = sheetConfig.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (sheetConfig.showTypeBadge) {
+                            val badgeAccent = eventAccentColor(workingDraft.type)
+                            StatusBadge(
+                                text = sheetConfig.typeBadgeLabel,
+                                containerColor = badgeAccent.copy(alpha = 0.10f),
+                                contentColor = badgeAccent
+                            )
+                        }
+                    }
+                    if (sheetConfig.showClearDraftAction) {
+                        TextButton(
+                            onClick = {
+                                onClearAiRecognition()
+                                updateDraft { DraftState(date = initialDate.toString()) }
+                            },
+                            enabled = workingDraft.hasInput || aiRecognitionState !is AiRecognitionState.Idle
+                        ) {
+                            Text("清空重填")
+                        }
+                    }
+                    if (sheetConfig.showCloseButton) {
+                        IconButton(onClick = onDismiss) {
+                            Icon(
+                                painter = painterResource(Res.drawable.close_24px),
+                                contentDescription = "关闭"
+                            )
+                        }
+                    }
+                }
+
+                if (sheetConfig.showAiInputSection) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(YouKeRadius.card),
+                        border = BorderStroke(
+                            width = 0.75.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = workingDraft.smartInput,
+                                onValueChange = { value -> updateDraft { it.copy(smartInput = value) } },
+                                placeholder = { Text("试试：明天下午五点去教三 206 上课") },
+                                leadingIcon = {
+                                    Icon(
+                                        painter = painterResource(Res.drawable.auto_awesome_24px),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (workingDraft.smartInput.isNotEmpty()) {
+                                        IconButton(onClick = { updateDraft { it.copy(smartInput = "") } }) {
+                                            Icon(
+                                                painter = painterResource(Res.drawable.close_24px),
+                                                contentDescription = "清除智能输入",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                },
+                                singleLine = false,
+                                maxLines = 3,
+                                shape = RoundedCornerShape(YouKeRadius.control),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            AiInputActionRow(
+                                aiAvailability = aiAvailability,
+                                aiRecognitionState = aiRecognitionState,
+                                hasInputText = smartSource.isNotBlank(),
+                                onRecognizeClick = {
+                                    if (!aiAvailability.privacyAcknowledged) {
+                                        showAiPrivacyDialog = true
+                                    } else {
+                                        onRecognizeWithAi(smartSource)
+                                    }
+                                },
+                                onCancelClick = onCancelAiRecognition,
+                                onConfigureAiClick = { onNavigateToAiSettings(workingDraft) }
+                            )
+                        }
+                    }
+
+                    when (val aiState = aiRecognitionState) {
+                        is AiRecognitionState.Error -> {
+                            AiRecognitionErrorCard(
+                                message = aiState.message,
+                                showConfigureAction = !aiAvailability.isReady,
+                                onRetry = {
+                                    if (smartSource.isNotBlank()) {
+                                        onRecognizeWithAi(smartSource)
+                                    }
+                                },
+                                onConfigureAi = { onNavigateToAiSettings(workingDraft) },
+                                onDismiss = onClearAiRecognition
+                            )
+                        }
+
+                        is AiRecognitionState.Success -> {
+                            val hasApplicableChanges = aiState.courseChanges.any { it.canApply }
+                            val renderCourseChangesCard: @Composable () -> Unit = {
+                                AiCourseChangeResultSection(
+                                    courseChanges = aiState.courseChanges,
+                                    selectedIds = aiState.selectedCourseChangeIds,
+                                    onToggleChange = onToggleCourseChange,
+                                    onEditChange = { item -> editingCourseChange = item },
+                                    onToggleSelectAll = onToggleSelectAllCourseChanges,
+                                    onApplySelected = onApplySelectedCourseChanges,
+                                    onDismiss = onDismissCourseChanges
+                                )
+                            }
+                            val renderEventsCard: @Composable () -> Unit = {
+                                AiRecognitionResultSection(
+                                    candidates = aiState.candidates,
+                                    selectedIds = aiState.selectedIds,
+                                    allowBatchSave = true,
+                                    onToggleCandidate = onToggleAiCandidate,
+                                    onEditCandidate = { cand -> editingAiCandidate = cand },
+                                    onToggleSelectAll = onToggleSelectAllAiCandidates,
+                                    onFillToForm = { candidate ->
+                                        updateDraft { current ->
+                                            current.copy(
+                                                type = candidate.type,
+                                                title = candidate.title,
+                                                date = candidate.date.toString(),
+                                                isAllDay = candidate.isAllDay,
+                                                startTime = if (candidate.isAllDay) "" else candidate.startTime.orEmpty(),
+                                                endTime = if (candidate.isAllDay) "" else candidate.endTime.orEmpty(),
+                                                location = candidate.location.orEmpty(),
+                                                teacher = candidate.teacher.orEmpty(),
+                                                detail = candidate.detail.orEmpty(),
+                                                smartInput = ""
+                                            )
+                                        }
+                                        onDismissEventCandidates()
+                                    },
+                                    onApplySelected = onApplySelectedAiCandidates,
+                                    onDismiss = onDismissEventCandidates
+                                )
+                            }
+                            if (aiState.courseChanges.isNotEmpty() && hasApplicableChanges) {
+                                renderCourseChangesCard()
+                            }
+                            if (aiState.candidates.isNotEmpty()) {
+                                renderEventsCard()
+                            }
+                            if (aiState.courseChanges.isNotEmpty() && !hasApplicableChanges) {
+                                renderCourseChangesCard()
+                            }
+                        }
+
+                        AiRecognitionState.Idle,
+                        AiRecognitionState.Loading -> Unit
+                    }
+                }
+
+                smartResult?.takeIf { result ->
+                    result.hasExplicitDate || result.startTime != null || result.location != null
+                }?.let { result ->
+                    SmartScheduleSuggestionCard(
+                        result = result,
+                        onApply = {
+                            val parsedStart = result.startTime
+                            updateDraft { current ->
+                                // 用户已手动切换到“自定义补课”时，解析出的普通日程不得覆盖其选择。
+                                val nextType = if (
+                                    current.type == SmartScheduleParser.TYPE_MAKEUP &&
+                                    result.type == SmartScheduleParser.TYPE_DAILY
+                                ) {
+                                    current.type
+                                } else {
+                                    result.type
+                                }
+                                current.copy(
+                                    type = nextType,
+                                    title = result.title,
+                                    date = result.date.toString(),
+                                    isAllDay = parsedStart.isNullOrBlank(),
+                                    startTime = parsedStart.orEmpty(),
+                                    endTime = if (parsedStart.isNullOrBlank()) "" else result.endTime.orEmpty(),
+                                    location = result.location?.takeIf { it.isNotBlank() } ?: current.location,
+                                    teacher = result.teacher?.takeIf { it.isNotBlank() } ?: current.teacher,
+                                    detail = result.detail?.takeIf { it.isNotBlank() } ?: current.detail,
+                                    smartInput = ""
+                                )
+                            }
+                        }
                     )
                 }
 
-                if (timeRangeInvalid) {
-                    Text(
-                        text = "结束时间需晚于开始时间",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
+                if (sheetConfig.showQuickImportIcs) {
+                    QuickImportCard(
+                        title = "导入 .ics 日历文件",
+                        subtitle = "离线日历导入兜底",
+                        onClick = onImportIcs,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
-            }
 
-            OutlinedTextField(
-                value = workingDraft.location,
-                onValueChange = { value -> updateDraft { it.copy(location = value) } },
-                label = { Text(if (workingDraft.type == "EXAM") "考场（如：主楼A101）" else "地点/教室") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
+                if (sheetConfig.showTypeSelector) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        typeOptions.forEach { (type, label) ->
+                            FilterChip(
+                                selected = workingDraft.type == type,
+                                onClick = { updateDraft { it.copy(type = type) } },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        textAlign = TextAlign.Center
+                                    )
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
 
-            if (workingDraft.type == "MAKEUP" || workingDraft.type == "EXAM" || workingDraft.teacher.isNotBlank()) {
                 OutlinedTextField(
-                    value = workingDraft.teacher,
-                    onValueChange = { value -> updateDraft { it.copy(teacher = value) } },
+                    value = workingDraft.title,
+                    onValueChange = { value -> updateDraft { it.copy(title = value) } },
                     label = {
                         Text(
-                            if (workingDraft.type == "EXAM") "任课 / 监考教师" else "任课教师（如：张老师）"
+                            if (isEditing) {
+                                when (workingDraft.type) {
+                                    "EXAM" -> "考试科目"
+                                    "MAKEUP" -> "补课名称"
+                                    else -> "日程标题"
+                                }
+                            } else {
+                                when (workingDraft.type) {
+                                    "EXAM" -> "考试科目（如：高等数学期末）"
+                                    "MAKEUP" -> "补课名称（如：物理实验）"
+                                    else -> "日程标题（如：交作业/班会）"
+                                }
+                            }
                         )
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
-            }
 
-            OutlinedTextField(
-                value = workingDraft.detail,
-                onValueChange = { value -> updateDraft { it.copy(detail = value) } },
-                label = { Text(if (workingDraft.type == "EXAM") "座位号 / 注意事项" else "备注 / 详情") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Button(
-                onClick = {
-                    val formStartTime = if (workingDraft.isAllDay) {
-                        null
-                    } else {
-                        workingDraft.startTime.takeIf { it.isNotBlank() }
-                    }
-                    val formEndTime = if (workingDraft.isAllDay) {
-                        null
-                    } else {
-                        workingDraft.endTime.takeIf { it.isNotBlank() }
-                    }
-                    val formLocation = workingDraft.location.takeIf { it.isNotBlank() }
-                    val formDetail = workingDraft.detail.takeIf { it.isNotBlank() }
-                    val formTeacher = workingDraft.teacher.takeIf { it.isNotBlank() }
-
-                    val base = initialEvent
-                    if (base != null) {
-                        onUpdate(
-                            base.copy(
-                                title = workingDraft.title.trim(),
-                                type = workingDraft.type,
-                                date = selectedDate.toString(),
-                                startTime = formStartTime,
-                                endTime = formEndTime,
-                                location = formLocation,
-                                detail = formDetail,
-                                teacher = formTeacher
+                OutlinedCard(
+                    onClick = { showDatePicker = true },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            painter = painterResource(Res.drawable.calendar_today_24px),
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "日期",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.outline
                             )
-                        )
-                    } else {
-                        onConfirm(
-                            workingDraft.title.trim(),
-                            workingDraft.type,
-                            selectedDate.toString(),
-                            formStartTime,
-                            formEndTime,
-                            formLocation,
-                            formDetail,
-                            formTeacher
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = dateDisplay,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                        Text(
+                            text = if (isEditing) "修改" else "选择",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
-                },
-                enabled = workingDraft.title.isNotBlank() && !timeRangeInvalid,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-            ) {
-                Text(
-                    text = if (isEditing) "保存修改" else "保存事项",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "全天事项",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium
+                        )
+                        if (!isEditing) {
+                            Text(
+                                text = "开启后不设置具体时间",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = workingDraft.isAllDay,
+                        onCheckedChange = { checked -> updateDraft { it.copy(isAllDay = checked) } }
+                    )
+                }
+
+                if (!workingDraft.isAllDay) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TimeFieldCard(
+                            label = "开始时间",
+                            value = workingDraft.startTime,
+                            onClick = { timePickerTarget = EventTimeField.START },
+                            onClear = { updateDraft { it.copy(startTime = "") } },
+                            modifier = Modifier.weight(1f)
+                        )
+                        TimeFieldCard(
+                            label = "结束时间",
+                            value = workingDraft.endTime,
+                            onClick = { timePickerTarget = EventTimeField.END },
+                            onClear = { updateDraft { it.copy(endTime = "") } },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    if (timeRangeInvalid) {
+                        Text(
+                            text = "结束时间需晚于开始时间",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = workingDraft.location,
+                    onValueChange = { value -> updateDraft { it.copy(location = value) } },
+                    label = {
+                        Text(
+                            if (isEditing) {
+                                if (workingDraft.type == "EXAM") "考场" else "地点/教室"
+                            } else {
+                                if (workingDraft.type == "EXAM") "考场（如：主楼A101）" else "地点/教室"
+                            }
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
                 )
+
+                if (workingDraft.type == "MAKEUP" || workingDraft.type == "EXAM" || workingDraft.teacher.isNotBlank()) {
+                    OutlinedTextField(
+                        value = workingDraft.teacher,
+                        onValueChange = { value -> updateDraft { it.copy(teacher = value) } },
+                        label = {
+                            Text(
+                                if (isEditing) {
+                                    if (workingDraft.type == "EXAM") "任课 / 监考教师" else "任课教师"
+                                } else {
+                                    if (workingDraft.type == "EXAM") "任课 / 监考教师" else "任课教师（如：张老师）"
+                                }
+                            )
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                OutlinedTextField(
+                    value = workingDraft.detail,
+                    onValueChange = { value -> updateDraft { it.copy(detail = value) } },
+                    label = { Text(if (workingDraft.type == "EXAM") "座位号 / 注意事项" else "备注 / 详情") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (!isEditing) {
+                    Button(
+                        onClick = submitEvent,
+                        enabled = workingDraft.title.isNotBlank() && !timeRangeInvalid,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                    ) {
+                        Text(
+                            text = sheetConfig.primaryButtonText,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
 
             if (isEditing) {
-                OutlinedButton(
-                    onClick = { initialEvent?.let(onDelete) },
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error
-                    ),
-                    shape = RoundedCornerShape(16.dp),
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                )
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "删除该事项",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Button(
+                        onClick = submitEvent,
+                        enabled = workingDraft.title.isNotBlank() && !timeRangeInvalid,
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                    ) {
+                        Text(
+                            text = sheetConfig.primaryButtonText,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (sheetConfig.showCancelButton) {
+                            OutlinedButton(
+                                onClick = onDismiss,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(Res.string.action_cancel),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                        if (sheetConfig.showDeleteButton) {
+                            OutlinedButton(
+                                onClick = { showDeleteConfirmDialog = true },
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.error
+                                ),
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+                                ),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(46.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(Res.string.a11y_delete),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+
+    if (showDeleteConfirmDialog && initialEvent != null) {
+        val displayTitle = workingDraft.title.trim().ifBlank { initialEvent.title }
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirmDialog = false },
+            shape = RoundedCornerShape(YouKeRadius.dialog),
+            title = {
+                Text(
+                    text = stringResource(Res.string.confirm_delete),
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "确定要删除${sheetConfig.typeBadgeLabel}「$displayTitle」吗？删除后将无法恢复。",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirmDialog = false
+                        onDelete(initialEvent)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text(text = stringResource(Res.string.a11y_delete))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirmDialog = false }) {
+                    Text(text = stringResource(Res.string.action_cancel))
+                }
+            }
+        )
     }
 
     if (showDatePicker) {
@@ -2404,7 +2541,7 @@ fun AddScheduleEventBottomSheet(
         }
     }
 
-    if (showAiPrivacyDialog) {
+    if (sheetConfig.showAiInputSection && showAiPrivacyDialog) {
         AiPrivacyNoticeDialog(
             onConfirm = {
                 showAiPrivacyDialog = false
@@ -2417,28 +2554,30 @@ fun AddScheduleEventBottomSheet(
         )
     }
 
-    editingAiCandidate?.let { candidate ->
-        AiCandidateEditDialog(
-            candidate = candidate,
-            defaultDate = initialDate,
-            onDismiss = { editingAiCandidate = null },
-            onSave = { editedDraft ->
-                onEditAiCandidate(candidate.id, editedDraft)
-                editingAiCandidate = null
-            }
-        )
-    }
+    if (sheetConfig.showAiInputSection) {
+        editingAiCandidate?.let { candidate ->
+            AiCandidateEditDialog(
+                candidate = candidate,
+                defaultDate = initialDate,
+                onDismiss = { editingAiCandidate = null },
+                onSave = { editedDraft ->
+                    onEditAiCandidate(candidate.id, editedDraft)
+                    editingAiCandidate = null
+                }
+            )
+        }
 
-    editingCourseChange?.let { item ->
-        CourseChangeEditDialog(
-            item = item,
-            defaultDate = initialDate,
-            onDismiss = { editingCourseChange = null },
-            onSave = { editedChange ->
-                onEditCourseChange(item.id, editedChange)
-                editingCourseChange = null
-            }
-        )
+        editingCourseChange?.let { item ->
+            CourseChangeEditDialog(
+                item = item,
+                defaultDate = initialDate,
+                onDismiss = { editingCourseChange = null },
+                onSave = { editedChange ->
+                    onEditCourseChange(item.id, editedChange)
+                    editingCourseChange = null
+                }
+            )
+        }
     }
 }
 

@@ -812,7 +812,15 @@ private fun WeeklyScheduleContentLoaded(
             onDismissRequest = { selectedBlockForDetail = null },
             onEditClick = { courseId ->
                 selectedBlockForDetail = null
-                onNavigate(Destination.AddEditCourse(courseId = courseId))
+                coroutineScope.launch {
+                    // 混合冲突块切到补课/考试伪课程时，仍需路由到日程编辑抽屉而非课程编辑页
+                    val event = viewModel.findScheduleEvent(courseId)
+                    if (event != null) {
+                        selectedEventForDetail = event
+                    } else {
+                        onNavigate(Destination.AddEditCourse(courseId = courseId))
+                    }
+                }
             },
             colorIndex = detailBlock.courses.firstOrNull()?.course?.colorInt ?: 0,
             colorPalette = uiState.style.courseColorMaps,
