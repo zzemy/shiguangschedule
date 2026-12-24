@@ -16,7 +16,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,11 +28,13 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -118,7 +119,7 @@ fun CourseBlock(
     }
 
     // 边框样式配置
-    val borderColor = if (isFloating) Color(0xFF2196F3) else MaterialTheme.colorScheme.outline
+    val borderColor = if (isFloating) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
     val borderWidth = if (isFloating) 2.dp else 1.dp
     val borderAlpha = if (isFloating) 1.0f else style.courseBlockAlpha
     val shape = RoundedCornerShape(style.courseBlockCornerRadius)
@@ -150,11 +151,16 @@ fun CourseBlock(
     val showStackBadge = isStackTop && conflictCount > 1
     val showCourseContent = stackCount <= 1 || isStackTop || isFloating
     // 角标只占用顶部横带，避免压缩文字宽度导致窄列逐字竖排
-    val badgeTopPadding = if (showStackBadge) 16.dp else 0.dp
+    val badgeTopPadding = if (showStackBadge) 14.dp else 0.dp
 
-    // 选中捏起时，增加三维物理阴影
+    // 选中捏起时，增加三维物理阴影与微弱抬升缩放
     val floatingShadowModifier = if (isFloating) {
-        Modifier.shadow(elevation = 8.dp, shape = shape, clip = false)
+        Modifier
+            .graphicsLayer {
+                scaleX = 1.025f
+                scaleY = 1.025f
+            }
+            .shadow(elevation = 10.dp, shape = shape, clip = false)
     } else {
         Modifier
     }
@@ -192,7 +198,9 @@ fun CourseBlock(
                         color = secondaryTextColor,
                         fontWeight = FontWeight.SemiBold,
                         textAlign = textAlign,
-                        style = TextStyle(lineHeight = 1.em)
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(lineHeight = 1.05.em)
                     )
                 }
 
@@ -206,13 +214,24 @@ fun CourseBlock(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false),
-                    style = TextStyle(lineHeight = 1.2.em)
+                    style = TextStyle(
+                        lineHeight = 1.2.em,
+                        lineBreak = LineBreak.Heading
+                    )
                 )
 
                 if (!style.hideTeacher) {
                     val teacher = course.teacher
                     if (teacher.isNotBlank()) {
-                        Text(text = teacher, fontSize = s10, color = textColor, textAlign = textAlign, overflow = TextOverflow.Ellipsis, style = TextStyle(lineHeight = 1.em))
+                        Text(
+                            text = teacher,
+                            fontSize = s10,
+                            color = secondaryTextColor,
+                            textAlign = textAlign,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(lineHeight = 1.05.em)
+                        )
                     }
                 }
 
@@ -220,24 +239,38 @@ fun CourseBlock(
                     val position = course.position
                     if (position.isNotBlank()) {
                         val prefix = if (style.removeLocationAt) "" else "@"
-                        Text(text = "$prefix$position", fontSize = s10, color = textColor, textAlign = textAlign, overflow = TextOverflow.Ellipsis, style = TextStyle(lineHeight = 1.em))
+                        Text(
+                            text = "$prefix$position",
+                            fontSize = s10,
+                            color = secondaryTextColor,
+                            textAlign = textAlign,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(
+                                lineHeight = 1.08.em,
+                                lineBreak = LineBreak.Heading
+                            )
+                        )
                     }
                 }
             }
         }
 
-        // 当单课不是当前周时，进行干净的全局遮罩染色与虚化斜线绘制
+        // 当单课不是当前周时，进行柔和的全局遮罩与虚化斜线绘制
         if (isVisualDemoted && !isFloating) {
+            val demoteTint = MaterialTheme.colorScheme.surface.copy(
+                alpha = if (isDarkTheme) 0.52f else 0.50f
+            )
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(color = (if (isDarkTheme) Color.Black else Color.White).copy(alpha = 0.618f))
+                    .background(color = demoteTint)
                     .drawBehind {
-                        val stripeWidth = 5.dp.toPx()
-                        val stripeColor = (if (isDarkTheme) Color.White else Color.Black).copy(alpha = 0.06f)
+                        val stripeWidth = 6.dp.toPx()
+                        val stripeColor = (if (isDarkTheme) Color.White else Color.Black).copy(alpha = 0.042f)
                         val brush = Brush.linearGradient(
-                            0.0f to stripeColor, 0.45f to stripeColor,
-                            0.55f to Color.Transparent, 1.0f to Color.Transparent,
+                            0.0f to stripeColor, 0.4f to stripeColor,
+                            0.6f to Color.Transparent, 1.0f to Color.Transparent,
                             start = Offset(0f, 0f), end = Offset(stripeWidth, stripeWidth), tileMode = TileMode.Repeated
                         )
                         drawRect(brush = brush)
@@ -261,14 +294,13 @@ private fun BoxScope.StackBadge(
     textColor: Color,
     onClick: (() -> Unit)?
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
+    val interactionSource = androidx.compose.runtime.remember { MutableInteractionSource() }
     val description = stringResource(Res.string.a11y_stacked_hidden_courses, hiddenCount)
 
     Box(
         modifier = Modifier
             .align(Alignment.TopEnd)
-            .padding(top = 3.dp, end = 3.dp)
-            .size(20.dp)
+            .size(26.dp)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -279,15 +311,22 @@ private fun BoxScope.StackBadge(
             .semantics { contentDescription = description },
         contentAlignment = Alignment.TopEnd
     ) {
-        Text(
-            text = "+$hiddenCount",
-            fontSize = 8.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = textColor.copy(alpha = 0.78f),
-            style = TextStyle(lineHeight = 1.em),
+        Box(
             modifier = Modifier
                 .padding(top = 3.dp, end = 3.dp)
-                .clearAndSetSemantics {}
-        )
+                .clip(RoundedCornerShape(6.dp))
+                .background(textColor.copy(alpha = 0.16f))
+                .padding(horizontal = 4.dp, vertical = 1.5.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "+$hiddenCount",
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                color = textColor,
+                style = TextStyle(lineHeight = 1.em),
+                modifier = Modifier.clearAndSetSemantics {}
+            )
+        }
     }
 }

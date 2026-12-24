@@ -2,6 +2,7 @@ package top.zzemy.youke.ui.schedule.components
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -243,11 +246,20 @@ fun DayHeader(
                     }
             ) {
                 displayDays.forEachIndexed { index, day ->
+                    val isToday = index == todayIndex
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .background(if (index == todayIndex) MaterialTheme.colorScheme.primaryContainer.copy(0.4f) else Color.Transparent),
+                            .padding(horizontal = 2.dp, vertical = 3.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (isToday) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                } else {
+                                    Color.Transparent
+                                }
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
                         Column(
@@ -259,24 +271,29 @@ fun DayHeader(
                         ) {
                             Text(
                                 text = day,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = textColor,
+                                fontSize = 13.sp,
+                                fontWeight = if (isToday) FontWeight.ExtraBold else FontWeight.Bold,
+                                color = if (isToday) MaterialTheme.colorScheme.primary else textColor,
                                 maxLines = 1,
                                 style = TextStyle(
-                                    lineHeight = 16.sp
+                                    lineHeight = 15.sp
                                 )
                             )
 
                             if (shouldShowDate && dates.size > index) {
-                                Spacer(modifier = Modifier.height(2.dp))
+                                Spacer(modifier = Modifier.height(1.dp))
                                 Text(
                                     text = dates[index],
                                     fontSize = 10.sp,
-                                    color = subTextColor,
+                                    color = if (isToday) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                                    } else {
+                                        subTextColor
+                                    },
                                     maxLines = 1,
                                     style = TextStyle(
-                                        lineHeight = 12.sp
+                                        lineHeight = 12.sp,
+                                        fontFeatureSettings = "tnum"
                                     )
                                 )
                             }
@@ -376,7 +393,7 @@ fun TimeColumn(
                                 text = slot.alias ?: slot.number.toString(),
                                 fontSize = if (h < 32.dp) 11.sp else 14.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = textColor,
+                                color = if (isCurrentHourActive) MaterialTheme.colorScheme.primary else textColor,
                                 overflow = TextOverflow.Ellipsis
                             )
                             if (!style.hideSectionTime) {
@@ -455,8 +472,9 @@ fun BoxScope.CourseEditHandles(
 private fun EditHandleDot() {
     Box(
         modifier = Modifier
-            .size(12.dp)
-            .background(Color(0xFF2196F3), CircleShape)
+            .size(14.dp)
+            .background(MaterialTheme.colorScheme.primary, CircleShape)
+            .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
     )
 }
 

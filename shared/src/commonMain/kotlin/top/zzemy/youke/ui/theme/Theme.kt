@@ -81,6 +81,7 @@ fun YouKeTheme(
     MaterialTheme(
         colorScheme = colorScheme,
         typography = Typography,
+        shapes = YouKeShapes,
         content = content
     )
 }

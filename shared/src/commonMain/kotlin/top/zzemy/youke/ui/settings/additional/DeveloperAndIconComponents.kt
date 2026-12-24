@@ -8,7 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,23 +29,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
-import top.zzemy.youke.ui.theme.DeveloperIconBgColor
-import top.zzemy.youke.ui.theme.NormalIconBgColor
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
+import top.zzemy.youke.ui.theme.DeveloperIconBgColor
 import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.a11y_app_icon
 import youke.shared.generated.resources.developer_mode_24px
-import youke.shared.generated.resources.ic_launcher_foreground
+import youke.shared.generated.resources.ic_launcher
 import youke.shared.generated.resources.item_developer_options
 
-
 /**
- * 动态 App 图标头部组件（包含连续 5 次点击解锁开发者模式逻辑）
+ * 动态 App 图标头部组件（保持新图标原比例，不拉伸、不透出底边，支持连续 5 次点击解锁开发者模式）
  */
 @Composable
 fun DynamicAppIconHeader(
@@ -53,19 +53,27 @@ fun DynamicAppIconHeader(
     modifier: Modifier = Modifier
 ) {
     var clickCount by remember { mutableIntStateOf(0) }
+    val shape = RoundedCornerShape(22.dp)
 
-    // 背景色过渡动画
-    val targetColor = if (isDeveloperModeEnabled) DeveloperIconBgColor else NormalIconBgColor
-    val animatedBgColor by animateColorAsState(
-        targetValue = targetColor,
-        animationSpec = tween(durationMillis = 400)
+    val borderColor by animateColorAsState(
+        targetValue = if (isDeveloperModeEnabled) {
+            DeveloperIconBgColor
+        } else {
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+        },
+        animationSpec = tween(durationMillis = 350)
     )
 
     Box(
         modifier = modifier
-            .size(120.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(animatedBgColor)
+            .size(92.dp)
+            .shadow(elevation = 4.dp, shape = shape, clip = false)
+            .clip(shape)
+            .border(
+                width = if (isDeveloperModeEnabled) 2.dp else 0.75.dp,
+                color = borderColor,
+                shape = shape
+            )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -79,18 +87,16 @@ fun DynamicAppIconHeader(
         contentAlignment = Alignment.Center
     ) {
         Image(
-            painter = painterResource(Res.drawable.ic_launcher_foreground),
+            painter = painterResource(Res.drawable.ic_launcher),
             contentDescription = stringResource(Res.string.a11y_app_icon),
-            modifier = Modifier
-                .fillMaxSize()
-                .scale(1.3f),
+            modifier = Modifier.fillMaxSize(),
             contentScale = ContentScale.Fit
         )
     }
 }
 
 /**
- * 开发者模式列表选项组件（带展开/收起动画）
+ * 开发者模式列表选项组件（收拢在次要位置，弱化视觉抢眼度）
  */
 @Composable
 fun DeveloperModeSettingItem(
@@ -105,23 +111,26 @@ fun DeveloperModeSettingItem(
         modifier = modifier
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 66.dp, end = 16.dp),
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+            )
             SettingListItem(
                 icon = vectorResource(Res.drawable.developer_mode_24px),
                 title = stringResource(Res.string.item_developer_options),
                 onClick = { onDeveloperModeChanged(!isDeveloperModeEnabled) },
                 showDivider = false,
+                iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                iconContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 trailingContent = {
                     Switch(
                         checked = isDeveloperModeEnabled,
                         onCheckedChange = { onDeveloperModeChanged(it) }
                     )
                 }
-            )
-            HorizontalDivider(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                thickness = 1.dp
             )
         }
     }

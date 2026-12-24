@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -30,12 +31,13 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
@@ -54,12 +56,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import top.zzemy.youke.Destination
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
+import top.zzemy.youke.Destination
 import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.account_circle_24px
 import youke.shared.generated.resources.account_circle_filled_24px
@@ -85,7 +88,7 @@ private data class NavItemData(
 )
 
 /**
- * 自适应导航栏组件
+ * 自适应导航栏组件（窄屏悬浮胶囊 NavigationBar / 宽屏 NavigationRail）
  */
 @Composable
 fun AdaptiveNavigationScaffold(
@@ -166,32 +169,49 @@ fun AdaptiveNavigationScaffold(
                         enter = slideInHorizontally(initialOffsetX = { -it }) + fadeIn(tween(300)),
                         exit = slideOutHorizontally(targetOffsetX = { -it }) + fadeOut(tween(300))
                     ) {
-                        NavigationRail(
-                            containerColor = NavigationBarDefaults.containerColor,
-                            modifier = Modifier.fillMaxHeight()
-                        ) {
-                            navItems.forEach { item ->
-                                key(item.destination) {
-                                    val isSelected = currentDestination::class == item.destination::class
-                                    NavigationRailItem(
-                                        selected = isSelected,
-                                        onClick = { if (!isSelected) onTabSelected(item.destination) },
-                                        icon = {
-                                            Icon(
-                                                imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
-                                                contentDescription = item.label,
-                                                tint = if (!isSelected && item.isAccent) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    androidx.compose.material3.LocalContentColor.current
-                                                },
-                                                modifier = Modifier.size(24.dp)
-                                            )
-                                        },
-                                        label = { Text(item.label, fontSize = 12.sp) }
-                                    )
+                        Row(modifier = Modifier.fillMaxHeight()) {
+                            NavigationRail(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier.fillMaxHeight()
+                            ) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                navItems.forEach { item ->
+                                    key(item.destination) {
+                                        val isSelected = currentDestination::class == item.destination::class
+                                        NavigationRailItem(
+                                            selected = isSelected,
+                                            onClick = { if (!isSelected) onTabSelected(item.destination) },
+                                            alwaysShowLabel = true,
+                                            icon = {
+                                                Icon(
+                                                    imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
+                                                    contentDescription = item.label,
+                                                    tint = if (!isSelected && item.isAccent) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        LocalContentColor.current
+                                                    },
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = item.label,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        )
+                                    }
                                 }
                             }
+                            VerticalDivider(
+                                thickness = 0.75.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                            )
                         }
                     }
                     Box(modifier = Modifier.weight(1f)) {
@@ -226,21 +246,25 @@ fun AdaptiveNavigationScaffold(
                                     alpha = (1f - fraction).coerceIn(0f, 1f)
                                 }
                                 .windowInsetsPadding(WindowInsets.navigationBars)
-                                .padding(horizontal = 8.dp, vertical = 12.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Surface(
                                 shape = CircleShape,
-                                color = NavigationBarDefaults.containerColor,
-                                shadowElevation = 0.dp,
-                                tonalElevation = 3.dp
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                shadowElevation = 4.dp,
+                                tonalElevation = 3.dp,
+                                border = BorderStroke(
+                                    width = 0.75.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                )
                             ) {
                                 FixedWidthNavBarContainer(
                                     navItems = navItems,
                                     currentDestination = currentDestination,
                                     onTabSelected = onTabSelected,
                                     minSpacing = 4.dp,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
                                 )
                             }
                         }
@@ -256,7 +280,7 @@ fun AdaptiveNavigationScaffold(
 }
 
 /**
- * 保持总宽度固定的导航栏容器布局
+ * 保持总宽度稳定且适配窄屏的导航栏容器布局
  */
 @Composable
 private fun FixedWidthNavBarContainer(
@@ -264,63 +288,85 @@ private fun FixedWidthNavBarContainer(
     currentDestination: Destination,
     onTabSelected: (Destination) -> Unit,
     modifier: Modifier = Modifier,
-    minSpacing: Dp = 8.dp
+    minSpacing: Dp = 4.dp
 ) {
     SubcomposeLayout(modifier = modifier) { constraints ->
         val minSpacingPx = minSpacing.roundToPx()
+        val minTouchWidthPx = 44.dp.roundToPx()
+        val maxAvailableWidth = constraints.maxWidth.takeIf { it > 0 && it < Int.MAX_VALUE } ?: Int.MAX_VALUE
 
-        // 测量各 Tab 处于未选中和选中状态时的宽度
-        val unselectedWidths = navItems.mapIndexed { index, item ->
+        val rawUnselectedWidths = navItems.mapIndexed { index, item ->
             subcompose("measure_unselected_$index") {
                 TabContent(item = item, isSelected = false, textAlpha = 0f)
-            }.first().measure(constraints).width
+            }.first().measure(constraints.copy(minWidth = 0)).width.coerceAtLeast(minTouchWidthPx)
         }
 
-        val selectedWidths = navItems.mapIndexed { index, item ->
+        val rawSelectedWidths = navItems.mapIndexed { index, item ->
             subcompose("measure_selected_$index") {
                 TabContent(item = item, isSelected = true, textAlpha = 1f)
-            }.first().measure(constraints).width
+            }.first().measure(constraints.copy(minWidth = 0)).width.coerceAtLeast(minTouchWidthPx)
         }
 
-        // 计算容器最大所需宽度
-        var maxCapsuleWidth = 0
+        var desiredCapsuleWidth = 0
         navItems.indices.forEach { selectedIndex ->
             val comboWidth = navItems.indices.sumOf { i ->
-                if (i == selectedIndex) selectedWidths[i] else unselectedWidths[i]
+                if (i == selectedIndex) rawSelectedWidths[i] else rawUnselectedWidths[i]
             } + (navItems.size - 1) * minSpacingPx
-
-            if (comboWidth > maxCapsuleWidth) {
-                maxCapsuleWidth = comboWidth
+            if (comboWidth > desiredCapsuleWidth) {
+                desiredCapsuleWidth = comboWidth
             }
         }
 
-        // 测量实际渲染的 Tab 节点
+        val capsuleWidth = desiredCapsuleWidth.coerceAtMost(maxAvailableWidth)
+
+        // 若屏幕极窄导致目标宽度超出可用宽度，按比例压缩选中态额外宽度与未选中宽度，避免裁切
+        val maxCollapsedSum = rawUnselectedWidths.sum()
+        val selectedIndex = navItems.indexOfFirst { currentDestination::class == it.destination::class }
+        val maxDeltaNeeded = navItems.indices.maxOfOrNull { i ->
+            (rawSelectedWidths[i] - rawUnselectedWidths[i]).coerceAtLeast(0)
+        } ?: 0
+        val availableForTabs = (capsuleWidth - (navItems.size - 1) * minSpacingPx).coerceAtLeast(navItems.size * 36.dp.roundToPx())
+
+        val collapsedWidths = if (maxCollapsedSum + maxDeltaNeeded <= availableForTabs) {
+            rawUnselectedWidths
+        } else {
+            val scale = ((availableForTabs - maxDeltaNeeded * 0.6f).coerceAtLeast(navItems.size * 34.dp.roundToPx().toFloat())) / maxCollapsedSum.coerceAtLeast(1)
+            rawUnselectedWidths.map { (it * scale).toInt().coerceAtLeast(36.dp.roundToPx()) }
+        }
+
+        val expandedWidths = navItems.indices.map { i ->
+            val othersCollapsed = collapsedWidths.sum() - collapsedWidths[i]
+            val maxAllowedForSelected = (availableForTabs - othersCollapsed).coerceAtLeast(collapsedWidths[i])
+            rawSelectedWidths[i].coerceIn(collapsedWidths[i], maxAllowedForSelected)
+        }
+
         val placeables = navItems.mapIndexed { index, item ->
-            val isSelected = currentDestination::class == item.destination::class
+            val isSelected = index == selectedIndex
+            val collapsedDp = collapsedWidths[index].toDp()
+            val expandedDp = expandedWidths[index].toDp()
+            val targetMaxWidthPx = if (isSelected) expandedWidths[index] else collapsedWidths[index]
             subcompose("real_$index") {
                 key(item.destination) {
                     AnimatedTabItem(
                         item = item,
                         isSelected = isSelected,
-                        collapsedWidth = with(this@SubcomposeLayout) { unselectedWidths[index].toDp() },
-                        expandedWidth = with(this@SubcomposeLayout) { selectedWidths[index].toDp() },
+                        collapsedWidth = collapsedDp,
+                        expandedWidth = expandedDp,
                         onSelect = { onTabSelected(item.destination) }
                     )
                 }
-            }.first().measure(constraints)
+            }.first().measure(constraints.copy(minWidth = 0, maxWidth = maxAvailableWidth.coerceAtLeast(targetMaxWidthPx)))
         }
 
         val maxHeight = placeables.maxOfOrNull { it.height } ?: 0
-
-        // 均匀分配合适的间距，保证两端对齐
         val sumTabWidths = placeables.sumOf { it.width }
-        val remainingSpace = maxCapsuleWidth - sumTabWidths
+        val remainingSpace = (capsuleWidth - sumTabWidths).coerceAtLeast(0)
         val gapCount = (placeables.size - 1).coerceAtLeast(1)
         val dynamicGap = remainingSpace.toFloat() / gapCount
 
-        layout(maxCapsuleWidth, maxHeight) {
+        layout(capsuleWidth, maxHeight) {
             var xCursor = 0f
-            placeables.forEachIndexed { _, placeable ->
+            placeables.forEach { placeable ->
                 placeable.placeRelative(xCursor.toInt(), 0)
                 xCursor += placeable.width + dynamicGap
             }
@@ -329,7 +375,7 @@ private fun FixedWidthNavBarContainer(
 }
 
 /**
- * 动画 Tab 项容器
+ * 动画 Tab 项容器（外层 48dp 触控高度，内层 40dp 视觉胶囊）
  */
 @Composable
 private fun AnimatedTabItem(
@@ -348,7 +394,6 @@ private fun AnimatedTabItem(
         label = "TabWidthAnimation"
     )
 
-    // 根据当前的宽度计算动画展开进度 (0f ~ 1f)
     val totalDelta = (expandedWidth - collapsedWidth).value
     val currentDelta = (animatedWidth - collapsedWidth).value
     val progress = if (totalDelta > 0f) {
@@ -366,20 +411,27 @@ private fun AnimatedTabItem(
     Box(
         modifier = Modifier
             .width(animatedWidth)
-            .height(40.dp)
-            .clip(CircleShape)
-            .background(pillBgColor)
+            .height(48.dp)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) { if (!isSelected) onSelect() },
-        contentAlignment = Alignment.CenterStart
+        contentAlignment = Alignment.Center
     ) {
-        TabContent(
-            item = item,
-            isSelected = isSelected,
-            textAlpha = progress
-        )
+        Box(
+            modifier = Modifier
+                .width(animatedWidth)
+                .height(40.dp)
+                .clip(CircleShape)
+                .background(pillBgColor),
+            contentAlignment = Alignment.Center
+        ) {
+            TabContent(
+                item = item,
+                isSelected = isSelected,
+                textAlpha = progress
+            )
+        }
     }
 }
 
@@ -402,7 +454,7 @@ private fun TabContent(
     Row(
         modifier = Modifier.padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Start
+        horizontalArrangement = Arrangement.Center
     ) {
         Icon(
             imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
@@ -421,9 +473,10 @@ private fun TabContent(
                 text = item.label,
                 color = contentColor,
                 fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.graphicsLayer {
                     alpha = textAlpha
                 }

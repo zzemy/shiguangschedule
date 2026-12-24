@@ -1,6 +1,7 @@
 package top.zzemy.youke.ui.schedule.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,11 +9,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -27,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import top.zzemy.youke.ui.theme.YouKeRadius
 import org.jetbrains.compose.resources.stringResource
 import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.title_select_week
@@ -60,6 +64,7 @@ fun WeekSelectorBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
+        shape = RoundedCornerShape(topStart = YouKeRadius.sheet, topEnd = YouKeRadius.sheet),
         sheetState = rememberBottomSheetState(
             initialValue = SheetValue.Hidden,
             enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
@@ -68,12 +73,14 @@ fun WeekSelectorBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 32.dp),
+                .navigationBarsPadding()
+                .padding(bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
                 text = stringResource(Res.string.title_select_week),
                 style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(16.dp)
             )
 
@@ -97,7 +104,7 @@ fun WeekSelectorBottomSheet(
                     val backgroundColor = when {
                         isSelectedWeek -> MaterialTheme.colorScheme.primary
                         isCurrentWeek -> MaterialTheme.colorScheme.primaryContainer
-                        else -> Color.Transparent
+                        else -> MaterialTheme.colorScheme.surfaceContainerLow
                     }
                     val textColor = when {
                         isSelectedWeek -> MaterialTheme.colorScheme.onPrimary
@@ -107,9 +114,20 @@ fun WeekSelectorBottomSheet(
 
                     Box(
                         modifier = Modifier
-                            .height(32.dp)
+                            .height(42.dp)
                             .clip(CircleShape)
                             .background(backgroundColor)
+                            .then(
+                                if (isCurrentWeek && !isSelectedWeek) {
+                                    Modifier.border(
+                                        width = 1.dp,
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                                        shape = CircleShape
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .clickable { onWeekSelected(weekNumber) }
                             .padding(horizontal = 12.dp),
                         contentAlignment = Alignment.Center

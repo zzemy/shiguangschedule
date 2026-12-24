@@ -158,7 +158,7 @@ fun AiAssistantScreen(
     val isCompact = layoutType == NavigationSuiteType.NavigationBar
     val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val closedBottomInset = WindowInsets.navigationBars.add(
-        WindowInsets(bottom = if (isCompact) 80.dp else 0.dp)
+        WindowInsets(bottom = if (isCompact) 84.dp else 0.dp)
     )
     val contentBottomInsets = WindowInsets.ime.union(closedBottomInset)
 
@@ -221,7 +221,7 @@ fun AiAssistantScreen(
                         Text(
                             text = stringResource(Res.string.title_ai_assistant),
                             style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.ExtraBold
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 },

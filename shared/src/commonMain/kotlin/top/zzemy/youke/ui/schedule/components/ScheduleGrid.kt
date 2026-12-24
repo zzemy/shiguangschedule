@@ -64,7 +64,7 @@ fun ScheduleGrid(
         val maxGridSections = if (is24HourMode) 24 else viewState.timeSlots.size
 
         val totalGridHeight = style.sectionHeight * maxGridSections
-        val gridLineColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+        val gridLineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
         val strokeWidthPx = 1f
 
         val singleSchedulables = remember(

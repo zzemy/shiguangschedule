@@ -670,4 +670,10 @@
     <string name="tray_auto_launch">开机自启动</string>
     <string name="tray_auto_launch_disabled">自启动被禁用，点击设置</string>
 
+    <!-- 空状态与通用引导 -->
+    <string name="empty_weekly_schedule_title">本周暂无课程</string>
+    <string name="empty_weekly_schedule_desc">点击空白格子添加课程，或导入课表</string>
+    <string name="status_semester_not_set_desc">设置开学日期后即可自动计算当前教学周与今日课程</string>
+    <string name="action_import_schedule">导入课表</string>
+
 </resources>

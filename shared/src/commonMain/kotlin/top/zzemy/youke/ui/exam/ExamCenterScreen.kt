@@ -1,21 +1,22 @@
 package top.zzemy.youke.ui.exam
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,6 +42,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -101,7 +103,15 @@ import top.zzemy.youke.data.api.exam.isClassroomFavorite
 import top.zzemy.youke.data.api.exam.semesterSortPair
 import top.zzemy.youke.data.db.main.ScheduleEvent
 import top.zzemy.youke.data.repository.JwglxtSession
+import top.zzemy.youke.ui.components.ErrorCard
+import top.zzemy.youke.ui.components.LoadingPlaceholder
+import top.zzemy.youke.ui.components.SectionHeader
+import top.zzemy.youke.ui.components.StatusBadge
+import top.zzemy.youke.ui.components.StatusPlaceholder
+import top.zzemy.youke.ui.components.rememberBottomNavPadding
 import top.zzemy.youke.ui.schedule.components.WeekSelectorBottomSheet
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import top.zzemy.youke.ui.today.AiAvailabilityState
 import kotlinx.coroutines.delay
 import kotlinx.datetime.LocalDate
@@ -112,15 +122,19 @@ import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.vectorResource
 import org.koin.compose.viewmodel.koinViewModel
 import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.arrow_drop_down_24px
 import youke.shared.generated.resources.auto_awesome_24px
+import youke.shared.generated.resources.award_star_24px
 import youke.shared.generated.resources.calendar_today_24px
 import youke.shared.generated.resources.close_24px
 import youke.shared.generated.resources.delete_24px
 import youke.shared.generated.resources.edit_24px
+import youke.shared.generated.resources.info_24px
 import youke.shared.generated.resources.refresh_24px
+import youke.shared.generated.resources.school_24px
 import youke.shared.generated.resources.visibility_24px
 import youke.shared.generated.resources.visibility_off_24px
 import kotlin.math.abs
@@ -385,6 +399,9 @@ fun ExamCenterScreen(
     }
     val todayDate = nowDateTime.date
 
+    val snackbarBottomPadding = rememberBottomNavPadding(extraBottom = 0.dp)
+    val listBottomPadding = rememberBottomNavPadding(extraBottom = YouKeSpacing.lg)
+
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
@@ -392,18 +409,18 @@ fun ExamCenterScreen(
                     Text(
                         text = "教务",
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold
+                        fontWeight = FontWeight.Bold
                     )
                 },
-                colors = TopAppBarDefaults.topAppBarColors()
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                )
             )
         },
         snackbarHost = {
             SnackbarHost(
                 hostState = snackbarHostState,
-                modifier = Modifier.padding(
-                    bottom = 88.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                )
+                modifier = Modifier.padding(bottom = snackbarBottomPadding)
             )
         }
     ) { innerPadding ->
@@ -415,21 +432,30 @@ fun ExamCenterScreen(
             studentProfile?.let { profile ->
                 StudentProfileCard(
                     profile = profile,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                    modifier = Modifier.padding(horizontal = YouKeSpacing.pageHorizontal, vertical = 6.dp)
                 )
             }
 
-            SecondaryTabRow(selectedTabIndex = selectedTabIndex) {
+            SecondaryTabRow(
+                selectedTabIndex = selectedTabIndex,
+                containerColor = MaterialTheme.colorScheme.surface
+            ) {
                 JwglxtTab.entries.forEachIndexed { index, tab ->
+                    val isSelected = selectedTabIndex == index
                     Tab(
-                        selected = selectedTabIndex == index,
+                        selected = isSelected,
                         onClick = { selectedTabIndex = index },
+                        selectedContentColor = MaterialTheme.colorScheme.primary,
+                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         text = {
                             Text(
                                 text = tab.title,
+                                style = MaterialTheme.typography.labelLarge,
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
-                                fontWeight = if (selectedTabIndex == index) FontWeight.Bold else FontWeight.Normal
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             )
                         }
                     )
@@ -439,12 +465,12 @@ fun ExamCenterScreen(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = YouKeSpacing.pageHorizontal),
                 contentPadding = PaddingValues(
-                    top = 12.dp,
-                    bottom = 88.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp
+                    top = YouKeSpacing.md,
+                    bottom = listBottomPadding
                 ),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
             ) {
                 if (state.silentWebVpnLoggingIn || (!state.jwglxtLoggedIn && !state.silentWebVpnError.isNullOrBlank())) {
                     item(key = "silent_webvpn_status") {
@@ -518,27 +544,7 @@ fun ExamCenterScreen(
 
             if (state.isQuerying) {
                 item(key = "loading") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(120.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(36.dp),
-                                strokeWidth = 3.dp
-                            )
-                            Text(
-                                text = "正在获取考试安排…",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.outline
-                            )
-                        }
-                    }
+                    LoadingPlaceholder(message = "正在获取考试安排…")
                 }
             } else if (state.errorMessage != null) {
                 item(key = "error") {
@@ -579,30 +585,28 @@ fun ExamCenterScreen(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            Row(
+                            FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 FilterChip(
                                     selected = effectiveOnlyMyCourses,
                                     onClick = { viewModel.setShowOnlyMyCourses(true) },
-                                    label = { Text("只看我的课") }
+                                    label = { Text("只看我的课", maxLines = 1, softWrap = false) }
                                 )
                                 if (!forceOnlyMyCourses) {
                                     FilterChip(
                                         selected = !effectiveOnlyMyCourses,
                                         onClick = { viewModel.setShowOnlyMyCourses(false) },
-                                        label = { Text("全部") }
+                                        label = { Text("全部", maxLines = 1, softWrap = false) }
                                     )
                                 }
-                                Spacer(modifier = Modifier.weight(1f))
-                                Text(
+                                StatusBadge(
                                     text = "课表匹配 $matchedCount 门",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.align(Alignment.CenterVertically)
                                 )
                             }
                             if (!state.myCoursesLoaded) {
@@ -778,22 +782,17 @@ fun ExamCenterScreen(
             }
 
             item(key = "imported_header") {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "已导入的考试",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = "${importedExams.size} 场",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                }
+                SectionHeader(
+                    title = "已导入的考试",
+                    titleColor = MaterialTheme.colorScheme.onSurface,
+                    trailing = {
+                        StatusBadge(
+                            text = "${importedExams.size} 场",
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                )
             }
 
             if (importedExams.isEmpty()) {
@@ -908,27 +907,7 @@ fun ExamCenterScreen(
 
                         if (state.gradesLoading && state.grades.isEmpty()) {
                             item(key = "grade_loading") {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(120.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(36.dp),
-                                            strokeWidth = 3.dp
-                                        )
-                                        Text(
-                                            text = "正在获取课程成绩…",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.outline
-                                        )
-                                    }
-                                }
+                                LoadingPlaceholder(message = "正在获取课程成绩…")
                             }
                         } else if (state.gradesError != null && state.grades.isEmpty()) {
                             item(key = "grade_error") {
@@ -1011,31 +990,13 @@ fun ExamCenterScreen(
                                     state.selectedScheduleSemester.first,
                                     state.selectedScheduleSemester.second
                                 )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(120.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(36.dp),
-                                            strokeWidth = 3.dp
-                                        )
-                                        Text(
-                                            text = if (loadingSemesterLabel.isNotBlank()) {
-                                                "正在获取 $loadingSemesterLabel 课表…"
-                                            } else {
-                                                "正在获取个人课表…"
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.outline
-                                        )
+                                LoadingPlaceholder(
+                                    message = if (loadingSemesterLabel.isNotBlank()) {
+                                        "正在获取 $loadingSemesterLabel 课表…"
+                                    } else {
+                                        "正在获取个人课表…"
                                     }
-                                }
+                                )
                             }
                         } else if (state.scheduleError != null && state.schedule == null) {
                             item(key = "schedule_error") {
@@ -1156,27 +1117,7 @@ fun ExamCenterScreen(
 
                         if (state.classroomsLoading && state.allCampusClassrooms.isEmpty()) {
                             item(key = "classroom_loading") {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(120.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(36.dp),
-                                            strokeWidth = 3.dp
-                                        )
-                                        Text(
-                                            text = "正在查询场地列表…",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.outline
-                                        )
-                                    }
-                                }
+                                LoadingPlaceholder(message = "正在查询场地列表…")
                             }
                         } else if (state.classroomsError != null && state.allCampusClassrooms.isEmpty()) {
                             item(key = "classroom_error") {
@@ -1680,7 +1621,14 @@ private fun JwglxtAccountCard(
     onOpenVpnGuide: () -> Unit
 ) {
     OutlinedCard(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(YouKeRadius.card),
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         if (loggedIn) {
@@ -1689,8 +1637,14 @@ private fun JwglxtAccountCard(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                )
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -1710,7 +1664,10 @@ private fun JwglxtAccountCard(
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
-                TextButton(onClick = onLogout) {
+                TextButton(
+                    onClick = onLogout,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
                     Text("退出登录")
                 }
             }
@@ -1852,12 +1809,15 @@ private fun JwglxtAccountCard(
                     }
                 }
 
-                TextButton(
+                FilledTonalButton(
                     onClick = onOpenWebVpn,
                     enabled = !busy,
-                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                    shape = RoundedCornerShape(YouKeRadius.button),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
                 ) {
-                    Text("校外？通过 WebVPN 登录")
+                    Text("校外？通过 WebVPN 登录", fontWeight = FontWeight.Medium)
                 }
 
                 VpnGuideHintRow(onOpenVpnGuide = onOpenVpnGuide)
@@ -1871,10 +1831,22 @@ private fun VpnGuideHintRow(
     onOpenVpnGuide: () -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(YouKeRadius.control))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .clickable(onClick = onOpenVpnGuide)
+            .defaultMinSize(minHeight = 44.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        Icon(
+            painter = painterResource(Res.drawable.info_24px),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp)
+        )
         Text(
             text = "校外需先连接学校 VPN（vpn.njupt.edu.cn:8443）",
             style = MaterialTheme.typography.labelSmall,
@@ -1882,14 +1854,10 @@ private fun VpnGuideHintRow(
             modifier = Modifier.weight(1f)
         )
         Text(
-            text = "查看 VPN 说明",
+            text = "查看说明",
             style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .clickable(onClick = onOpenVpnGuide)
-                .padding(horizontal = 6.dp, vertical = 4.dp)
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary
         )
     }
 }
@@ -1904,7 +1872,14 @@ private fun PersonalExamSyncCard(
     val checkedLabel = lastCheckedAt?.let(::formatExamCheckedTime) ?: "尚未检查"
 
     OutlinedCard(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(YouKeRadius.card),
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1914,13 +1889,25 @@ private fun PersonalExamSyncCard(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "个人考试同步",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatusBadge(
+                        text = "个人考试",
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
                 Text(
-                    text = "个人考试同步",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "数据来源：教务系统 · 个人考试 · 上次检查：$checkedLabel",
+                    text = "数据来源：教务系统 · 上次检查：$checkedLabel",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -1979,7 +1966,14 @@ private fun ExamSyncCard(
     val checkedLabel = lastCheckedAt?.let(::formatExamCheckedTime) ?: "尚未检查"
 
     OutlinedCard(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(YouKeRadius.card),
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1989,13 +1983,25 @@ private fun ExamSyncCard(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "公开考试安排",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    StatusBadge(
+                        text = sourceLabel,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Text(
-                    text = "公开考试安排 · 公开表（不含个人考场）",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "数据来源：$sourceLabel · 上次检查：$checkedLabel",
+                    text = "公开表（不含个人考场）· 上次检查：$checkedLabel",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -2279,15 +2285,31 @@ private fun ImportedExamCard(
         event.endTime.isNullOrBlank() -> "${event.date} · ${event.startTime}"
         else -> "${event.date} · ${event.startTime} - ${event.endTime}"
     }
+    val importedAccentColor = MaterialTheme.colorScheme.primary
 
-    OutlinedCard(
-        shape = RoundedCornerShape(16.dp),
+    Card(
+        shape = RoundedCornerShape(YouKeRadius.card),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ),
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                .drawBehind {
+                    drawRect(
+                        color = importedAccentColor,
+                        topLeft = Offset.Zero,
+                        size = Size(4.dp.toPx(), size.height)
+                    )
+                }
+                .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (dayBadge != null) {
@@ -2298,16 +2320,28 @@ private fun ImportedExamCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text(
-                    text = event.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = event.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    StatusBadge(
+                        text = "已导入",
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
                 Text(
                     text = timeText,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Medium
                 )
@@ -2339,7 +2373,10 @@ private fun ImportedExamCard(
                     )
                 }
             }
-            IconButton(onClick = onEdit) {
+            IconButton(
+                onClick = onEdit,
+                modifier = Modifier.size(44.dp)
+            ) {
                 Icon(
                     painter = painterResource(Res.drawable.edit_24px),
                     contentDescription = "编辑考试",
@@ -2347,7 +2384,10 @@ private fun ImportedExamCard(
                     modifier = Modifier.size(20.dp)
                 )
             }
-            IconButton(onClick = onDelete) {
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.size(44.dp)
+            ) {
                 Icon(
                     painter = painterResource(Res.drawable.delete_24px),
                     contentDescription = "删除考试",
@@ -2394,39 +2434,21 @@ private fun ExamSyncErrorCard(
     onOpenWebVpn: (() -> Unit)? = null,
     onOpenVpnGuide: (() -> Unit)? = null
 ) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer,
-            contentColor = MaterialTheme.colorScheme.onErrorContainer
-        ),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodyMedium
-            )
-            if (onOpenVpnGuide != null || onOpenWebVpn != null) {
-                Text(
-                    text = "请连接校园网，或通过 WebVPN（vpn.njupt.edu.cn:8443）登录后自动同步",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
-                )
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedButton(onClick = onRetry) {
-                    Text("重试")
-                }
+    ErrorCard(
+        message = if (onOpenVpnGuide != null || onOpenWebVpn != null) {
+            "$message\n请连接校园网，或通过 WebVPN（vpn.njupt.edu.cn:8443）登录后自动同步"
+        } else {
+            message
+        },
+        retryLabel = "重试",
+        onRetry = onRetry,
+        secondaryActions = if (onOpenWebVpn != null || onOpenVpnGuide != null) {
+            {
                 if (onOpenWebVpn != null) {
                     Button(
                         onClick = onOpenWebVpn,
+                        shape = RoundedCornerShape(YouKeRadius.button),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.error,
                             contentColor = MaterialTheme.colorScheme.onError
@@ -2438,6 +2460,7 @@ private fun ExamSyncErrorCard(
                 if (onOpenVpnGuide != null) {
                     TextButton(
                         onClick = onOpenVpnGuide,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         colors = ButtonDefaults.textButtonColors(
                             contentColor = MaterialTheme.colorScheme.onErrorContainer
                         )
@@ -2446,8 +2469,10 @@ private fun ExamSyncErrorCard(
                     }
                 }
             }
+        } else {
+            null
         }
-    }
+    )
 }
 
 private fun isVpnRelatedError(message: String, jwglxtLoggedIn: Boolean): Boolean =
@@ -2496,29 +2521,11 @@ private fun formatExamCheckedTime(epochMillis: Long): String {
 
 @Composable
 private fun GradeLoginGuideCard() {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-        ),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = "登录后查看个人成绩与绩点",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "请在上方输入学号和密码登录教务系统，登录后将自动同步最近学期成绩，并支持出分变更提醒。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
+    StatusPlaceholder(
+        icon = vectorResource(Res.drawable.award_star_24px),
+        title = "登录后查看个人成绩与绩点",
+        message = "请在上方输入学号和密码登录教务系统，登录后将自动同步最近学期成绩，并支持出分变更提醒。"
+    )
 }
 
 @Composable
@@ -2601,7 +2608,14 @@ private fun GradeOverviewCard(
     }
 
     OutlinedCard(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(YouKeRadius.card),
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -2696,23 +2710,29 @@ private fun GradeStatCell(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            .background(
+                if (highlight) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                }
+            )
             .padding(horizontal = 10.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Text(
             text = value,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
             fontWeight = FontWeight.ExtraBold,
-            color = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            color = if (highlight) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (highlight) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -2803,13 +2823,14 @@ private fun GradeCourseTypeFilterRow(
 ) {
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         items(GradeCourseTypeFilter.entries, key = { it.name }) { filter ->
             FilterChip(
                 selected = filter == selectedFilter,
                 onClick = { onSelectFilter(filter) },
-                label = { Text(filter.label) }
+                label = { Text(filter.label, maxLines = 1, softWrap = false) }
             )
         }
     }
@@ -3210,15 +3231,10 @@ private fun AiGradeAnalysisEntryCard(
     onConfigureAiClick: () -> Unit
 ) {
     val canClick = filteredGradeCount > 0
-    val containerColor = when {
-        !canClick -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-        !aiAvailability.isReady -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
-        else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-    }
-    val contentColor = when {
-        !canClick -> MaterialTheme.colorScheme.onSurfaceVariant
-        !aiAvailability.isReady -> MaterialTheme.colorScheme.onSecondaryContainer
-        else -> MaterialTheme.colorScheme.onPrimaryContainer
+    val containerColor = if (canClick) {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
     }
     val subtitle = when {
         !hasAnyGrades -> "请先同步至少一门成绩后使用 AI 分析"
@@ -3231,9 +3247,9 @@ private fun AiGradeAnalysisEntryCard(
         else -> "基于「$filterLabel」$filteredGradeCount 门成绩生成学业概览与改进建议"
     }
 
-    Card(
+    OutlinedCard(
         onClick = {
-            if (!canClick) return@Card
+            if (!canClick) return@OutlinedCard
             if (!aiAvailability.isReady) {
                 onConfigureAiClick()
             } else {
@@ -3241,11 +3257,15 @@ private fun AiGradeAnalysisEntryCard(
             }
         },
         enabled = canClick,
-        colors = CardDefaults.cardColors(
+        colors = CardDefaults.outlinedCardColors(
             containerColor = containerColor,
-            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
         ),
-        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+        ),
+        shape = RoundedCornerShape(YouKeRadius.card),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -3259,7 +3279,13 @@ private fun AiGradeAnalysisEntryCard(
                 modifier = Modifier
                     .size(38.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)),
+                    .background(
+                        if (canClick) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 if (isAnalyzing) {
@@ -3285,12 +3311,12 @@ private fun AiGradeAnalysisEntryCard(
                     text = "AI 分析成绩",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = contentColor
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = contentColor.copy(alpha = 0.85f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -3305,21 +3331,25 @@ private fun AiGradeAnalysisEntryCard(
                     )
                 }
                 !aiAvailability.isReady -> {
-                    TextButton(onClick = onConfigureAiClick) {
-                        Text("去设置", fontWeight = FontWeight.Bold)
+                    OutlinedButton(
+                        onClick = onConfigureAiClick,
+                        shape = RoundedCornerShape(YouKeRadius.control),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+                    ) {
+                        Text("去设置", fontWeight = FontWeight.Medium)
                     }
                 }
                 else -> {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = RoundedCornerShape(10.dp)
+                    FilledTonalButton(
+                        onClick = onAnalyzeClick,
+                        shape = RoundedCornerShape(YouKeRadius.control),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier.defaultMinSize(minHeight = 40.dp)
                     ) {
                         Text(
                             text = if (hasInMemoryResult) "查看" else "分析",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }

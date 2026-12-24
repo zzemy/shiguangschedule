@@ -2,23 +2,31 @@ package top.zzemy.youke.ui.schedule
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -47,14 +55,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
@@ -67,6 +78,8 @@ import top.zzemy.youke.navigation.PresetCourseData
 import top.zzemy.youke.ui.components.CourseTablePickerDialog
 import top.zzemy.youke.ui.components.StackOrderEntry
 import top.zzemy.youke.ui.components.StackOrderSheetContent
+import top.zzemy.youke.ui.components.StatusPlaceholder
+import top.zzemy.youke.ui.components.rememberBottomNavPadding
 import top.zzemy.youke.ui.schedule.components.CourseDetailBottomSheet
 import top.zzemy.youke.ui.schedule.components.FloatingCourseBar
 import top.zzemy.youke.ui.schedule.components.ScheduleGrid
@@ -97,19 +110,27 @@ import org.koin.compose.viewmodel.koinViewModel
 import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.action_cancel
 import youke.shared.generated.resources.action_confirm
+import youke.shared.generated.resources.action_go_to_settings
+import youke.shared.generated.resources.action_import_schedule
 import youke.shared.generated.resources.action_jump_to_today
-import youke.shared.generated.resources.action_today
 import youke.shared.generated.resources.action_next_week
 import youke.shared.generated.resources.action_previous_week
 import youke.shared.generated.resources.action_select_date
 import youke.shared.generated.resources.action_select_table
+import youke.shared.generated.resources.action_today
+import youke.shared.generated.resources.arrow_drop_down_24px
 import youke.shared.generated.resources.calendar_month_24px
+import youke.shared.generated.resources.calendar_today_24px
 import youke.shared.generated.resources.chevron_right_24px
+import youke.shared.generated.resources.empty_weekly_schedule_desc
+import youke.shared.generated.resources.empty_weekly_schedule_title
 import youke.shared.generated.resources.format_week_display
-import youke.shared.generated.resources.ic_launcher_foreground
+import youke.shared.generated.resources.ic_launcher
 import youke.shared.generated.resources.label_section_range_suffix
 import youke.shared.generated.resources.snackbar_add_course_within_semester
+import youke.shared.generated.resources.status_semester_not_set_desc
 import youke.shared.generated.resources.swap_horiz_24px
+import youke.shared.generated.resources.title_add_course
 import youke.shared.generated.resources.title_current_week
 import youke.shared.generated.resources.title_semester_not_set
 import youke.shared.generated.resources.title_vacation
@@ -148,9 +169,12 @@ fun WeeklyScheduleScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Image(
-                        painter = painterResource(Res.drawable.ic_launcher_foreground),
+                        painter = painterResource(Res.drawable.ic_launcher),
                         contentDescription = null,
-                        modifier = Modifier.size(96.dp)
+                        modifier = Modifier
+                            .size(88.dp)
+                            .clip(RoundedCornerShape(20.dp)),
+                        contentScale = ContentScale.Fit
                     )
                 }
             }
@@ -295,7 +319,12 @@ private fun WeeklyScheduleContentLoaded(
     }
 
     val systemNavigationBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val dynamicBottomOffset = systemNavigationBarInset + (88.dp * (1f - navHideFraction))
+    val baseBottomNavPadding = rememberBottomNavPadding(extraBottom = 0.dp)
+    val dynamicBottomOffset = if (floatingCourse != null) {
+        systemNavigationBarInset + 84.dp
+    } else {
+        (baseBottomNavPadding - 88.dp * navHideFraction).coerceAtLeast(systemNavigationBarInset)
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {}
@@ -318,14 +347,16 @@ private fun WeeklyScheduleContentLoaded(
             topBar = {
                 TopAppBar(
                     title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = displayTitle,
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = titleTextColor,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .defaultMinSize(minHeight = 44.dp)
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable {
                                         if (!uiState.isSemesterSet || uiState.semesterStartDate == null) {
                                             onNavigate(Destination.Settings)
@@ -333,20 +364,49 @@ private fun WeeklyScheduleContentLoaded(
                                             showWeekSelector = true
                                         }
                                     }
-                                    .padding(vertical = 4.dp)
-                            )
-                            IconButton(onClick = { scrollByWeeks(-1) }) {
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = displayTitle,
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = titleTextColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                if (uiState.isSemesterSet && uiState.semesterStartDate != null) {
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Icon(
+                                        imageVector = vectorResource(Res.drawable.arrow_drop_down_24px),
+                                        contentDescription = null,
+                                        tint = titleTextColor.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { scrollByWeeks(-1) },
+                                modifier = Modifier.size(44.dp)
+                            ) {
                                 Icon(
                                     imageVector = vectorResource(Res.drawable.chevron_right_24px),
                                     contentDescription = stringResource(Res.string.action_previous_week),
-                                    modifier = Modifier.graphicsLayer(rotationZ = 180f),
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .graphicsLayer(rotationZ = 180f),
                                     tint = customTextColor
                                 )
                             }
-                            IconButton(onClick = { scrollByWeeks(1) }) {
+                            IconButton(
+                                onClick = { scrollByWeeks(1) },
+                                modifier = Modifier.size(44.dp)
+                            ) {
                                 Icon(
                                     imageVector = vectorResource(Res.drawable.chevron_right_24px),
                                     contentDescription = stringResource(Res.string.action_next_week),
+                                    modifier = Modifier.size(20.dp),
                                     tint = customTextColor
                                 )
                             }
@@ -360,19 +420,40 @@ private fun WeeklyScheduleContentLoaded(
                                 tint = customTextColor
                             )
                         }
-                        TextButton(
-                            onClick = { jumpToDate(today) },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        Box(
                             modifier = Modifier
-                                .height(36.dp)
-                                .semantics { contentDescription = jumpToTodayLabel }
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .clip(CircleShape)
+                                .clickable(role = Role.Button) { jumpToDate(today) }
+                                .semantics { contentDescription = jumpToTodayLabel },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = stringResource(Res.string.action_today),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = customTextColor
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = if (uiState.wallpaperPath != null) {
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                                } else {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                },
+                                border = BorderStroke(
+                                    width = 0.75.dp,
+                                    color = customTextColor.copy(alpha = 0.16f)
+                                )
+                            ) {
+                                Text(
+                                    text = stringResource(Res.string.action_today),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (uiState.wallpaperPath != null) {
+                                        customTextColor
+                                    } else {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
                         }
                         IconButton(onClick = { showTableSwitcher = true }) {
                             Icon(
@@ -608,13 +689,47 @@ private fun WeeklyScheduleContentLoaded(
                     }
                 }
 
-                ScheduleGrid(
-                    state = gridState,
-                    viewState = gridViewState,
-                    actions = gridActions,
-                    style = composedStyle,
-                    modifier = Modifier.padding(bottom = systemNavigationBarInset)
-                )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    ScheduleGrid(
+                        state = gridState,
+                        viewState = gridViewState,
+                        actions = gridActions,
+                        style = composedStyle,
+                        modifier = Modifier.padding(bottom = systemNavigationBarInset)
+                    )
+
+                    if (pageCourses.isEmpty() && floatingCourse == null) {
+                        val calendarIcon = vectorResource(Res.drawable.calendar_today_24px)
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 24.dp, vertical = 32.dp)
+                                .widthIn(max = 310.dp)
+                        ) {
+                            if (!uiState.isSemesterSet || uiState.semesterStartDate == null) {
+                                StatusPlaceholder(
+                                    icon = calendarIcon,
+                                    title = stringResource(Res.string.title_semester_not_set),
+                                    message = stringResource(Res.string.status_semester_not_set_desc),
+                                    primaryActionLabel = stringResource(Res.string.action_go_to_settings),
+                                    onPrimaryAction = { onNavigate(Destination.Settings) },
+                                    secondaryActionLabel = stringResource(Res.string.action_import_schedule),
+                                    onSecondaryAction = { onNavigate(Destination.CourseTableConversion) }
+                                )
+                            } else {
+                                StatusPlaceholder(
+                                    icon = calendarIcon,
+                                    title = stringResource(Res.string.empty_weekly_schedule_title),
+                                    message = stringResource(Res.string.empty_weekly_schedule_desc),
+                                    primaryActionLabel = stringResource(Res.string.title_add_course),
+                                    onPrimaryAction = { onNavigate(Destination.AddEditCourse()) },
+                                    secondaryActionLabel = stringResource(Res.string.action_import_schedule),
+                                    onSecondaryAction = { onNavigate(Destination.CourseTableConversion) }
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 

@@ -1,21 +1,24 @@
 package top.zzemy.youke.ui.today
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,7 +47,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -53,6 +55,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,7 +66,6 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -75,6 +77,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
@@ -96,8 +101,15 @@ import top.zzemy.youke.data.nlp.CourseChangePreviewItem
 import top.zzemy.youke.data.nlp.SmartScheduleParser
 import top.zzemy.youke.tool.FileManagerCallbacks
 import top.zzemy.youke.tool.rememberFileManager
+import top.zzemy.youke.ui.components.LoadingPlaceholder
+import top.zzemy.youke.ui.components.SectionHeader
+import top.zzemy.youke.ui.components.StatusBadge
+import top.zzemy.youke.ui.components.StatusPlaceholder
 import top.zzemy.youke.ui.components.ToastManager
+import top.zzemy.youke.ui.components.rememberBottomNavPadding
 import top.zzemy.youke.ui.theme.LocalIsDarkTheme
+import top.zzemy.youke.ui.theme.YouKeRadius
+import top.zzemy.youke.ui.theme.YouKeSpacing
 import top.zzemy.youke.ui.theme.rememberCourseTextColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -115,11 +127,16 @@ import kotlin.uuid.Uuid
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringArrayResource
 import org.jetbrains.compose.resources.stringResource
+import org.jetbrains.compose.resources.vectorResource
 import org.koin.compose.viewmodel.koinViewModel
 import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.action_cancel
 import youke.shared.generated.resources.action_confirm
+import youke.shared.generated.resources.action_go_to_settings
+import youke.shared.generated.resources.action_import_schedule
 import youke.shared.generated.resources.add_24px
+import youke.shared.generated.resources.auto_awesome_24px
+import youke.shared.generated.resources.award_star_24px
 import youke.shared.generated.resources.calendar_today_24px
 import youke.shared.generated.resources.close_24px
 import youke.shared.generated.resources.course_position_prefix
@@ -128,13 +145,18 @@ import youke.shared.generated.resources.date_format_year_month_day
 import youke.shared.generated.resources.delete_24px
 import youke.shared.generated.resources.label_credit
 import youke.shared.generated.resources.label_remark
+import youke.shared.generated.resources.location_on_24px
+import youke.shared.generated.resources.person_24px
 import youke.shared.generated.resources.status_semester_ended
+import youke.shared.generated.resources.status_semester_not_set_desc
 import youke.shared.generated.resources.text_no_courses_today
 import youke.shared.generated.resources.title_current_week
+import youke.shared.generated.resources.title_loading
 import youke.shared.generated.resources.title_semester_not_set
 import youke.shared.generated.resources.title_today_schedule
 import youke.shared.generated.resources.title_vacation_until_start
 import youke.shared.generated.resources.update_24px
+import youke.shared.generated.resources.upload_24px
 import youke.shared.generated.resources.week_days_full_names
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -156,35 +178,32 @@ private fun eventAccentColor(type: String): Color = when (type) {
     else -> MaterialTheme.colorScheme.primary
 }
 
+private fun eventTypeBadgeLabel(type: String): String = when (type) {
+    "EXAM" -> "考试"
+    "MAKEUP" -> "补课"
+    else -> "日程"
+}
+
 @Composable
 private fun CountdownChip(text: String, accent: Color) {
-    Box(
-        modifier = Modifier
-            .background(accent.copy(alpha = 0.12f), RoundedCornerShape(50))
-            .padding(horizontal = 8.dp, vertical = 2.dp)
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = accent
-        )
-    }
+    StatusBadge(
+        text = text,
+        containerColor = accent.copy(alpha = 0.14f),
+        contentColor = accent,
+        shape = RoundedCornerShape(50)
+    )
 }
 
 @Composable
 private fun DeleteAction(onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .size(30.dp)
-            .clip(CircleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.size(44.dp)
     ) {
         Icon(
             painter = painterResource(Res.drawable.delete_24px),
             contentDescription = "删除",
-            tint = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+            tint = MaterialTheme.colorScheme.outline.copy(alpha = 0.78f),
             modifier = Modifier.size(20.dp)
         )
     }
@@ -192,39 +211,59 @@ private fun DeleteAction(onClick: () -> Unit) {
 
 @Composable
 private fun CompactCheckbox(checked: Boolean, onCheckedChange: () -> Unit) {
-    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-        Checkbox(
-            checked = checked,
-            onCheckedChange = { onCheckedChange() },
-            modifier = Modifier.size(20.dp),
-            colors = CheckboxDefaults.colors(
-                checkedColor = MaterialTheme.colorScheme.primary,
-                uncheckedColor = MaterialTheme.colorScheme.outline
-            )
+    Checkbox(
+        checked = checked,
+        onCheckedChange = { onCheckedChange() },
+        colors = CheckboxDefaults.colors(
+            checkedColor = MaterialTheme.colorScheme.primary,
+            uncheckedColor = MaterialTheme.colorScheme.outline
         )
-    }
+    )
 }
 
-/** 统一的通透悬浮卡片：12dp 内边距 + 14dp 圆角。 */
+/** 统一的通透悬浮卡片：16dp 圆角 + surfaceContainerLow + 可选左侧色条。 */
 @Composable
 private fun EventCardShell(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    accentColor: Color? = null,
     content: @Composable RowScope.() -> Unit
 ) {
     Card(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(YouKeRadius.card),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             contentColor = MaterialTheme.colorScheme.onSurface
+        ),
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
         )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .then(
+                    if (accentColor != null) {
+                        Modifier.drawBehind {
+                            drawRect(
+                                color = accentColor,
+                                topLeft = Offset.Zero,
+                                size = Size(4.dp.toPx(), size.height)
+                            )
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(
+                    start = if (accentColor != null) 14.dp else 12.dp,
+                    end = 8.dp,
+                    top = 10.dp,
+                    bottom = 10.dp
+                ),
             verticalAlignment = Alignment.CenterVertically,
             content = content
         )
@@ -348,15 +387,22 @@ fun TodayScheduleScreen(
     }
     val defaultDate = (todayFromState ?: fallbackToday).toString()
 
+    val bottomBarClearance = rememberBottomNavPadding(extraBottom = 0.dp)
+
     Scaffold(
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.padding(bottom = bottomBarClearance)
+            )
+        },
         topBar = {
             CenterAlignedTopAppBar(
                 title = {
                     Text(
                         text = stringResource(Res.string.title_today_schedule),
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold
+                        fontWeight = FontWeight.Bold
                     )
                 },
                 actions = {
@@ -373,7 +419,9 @@ fun TodayScheduleScreen(
                         )
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors()
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                )
             )
         }
     ) { innerPadding ->
@@ -383,7 +431,12 @@ fun TodayScheduleScreen(
                 .padding(innerPadding)
         ) {
             when (val state = uiState) {
-                is TodayUiState.Loading -> { /* 可放置圆圈加载 */ }
+                is TodayUiState.Loading -> {
+                    LoadingPlaceholder(
+                        message = stringResource(Res.string.title_loading),
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 is TodayUiState.Success -> {
                     TodayContent(
                         state = state,
@@ -391,7 +444,12 @@ fun TodayScheduleScreen(
                         isDark = isDark,
                         onToggleEvent = { viewModel.toggleEventCompleted(it) },
                         onDeleteEvent = { viewModel.deleteEvent(it) },
-                        onEditEvent = { editingEvent = it }
+                        onEditEvent = { editingEvent = it },
+                        onOpenAddSheet = {
+                            if (addDraft == null) viewModel.updateAddDraft(DraftState(date = defaultDate))
+                            showAddSheet = true
+                        },
+                        onNavigate = onNavigate
                     )
                 }
             }
@@ -542,9 +600,12 @@ fun TodayContent(
     onToggleEvent: (ScheduleEvent) -> Unit,
     onDeleteEvent: (ScheduleEvent) -> Unit,
     onEditEvent: (ScheduleEvent) -> Unit,
+    onOpenAddSheet: () -> Unit = {},
+    onNavigate: (Destination) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val currentTime = remember { Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).time }
+    val bottomPadding = rememberBottomNavPadding(extraBottom = YouKeSpacing.lg)
 
     val todayIso = state.today.toString()
     val futureExams = remember(state.upcomingExams, todayIso) {
@@ -591,6 +652,16 @@ fun TodayContent(
         }
     }
 
+    val nextUnfinishedIndex = remember(timelineEntries, currentTime) {
+        timelineEntries.indexOfFirst { entry ->
+            val endParsed = runCatching { LocalTime.parse(entry.endTime ?: DEFAULT_TIME_ZERO) }.getOrNull()
+            val startParsed = runCatching { LocalTime.parse(entry.startTime ?: DEFAULT_TIME_ZERO) }.getOrNull()
+            val isOngoing = startParsed != null && endParsed != null && currentTime >= startParsed && currentTime <= endParsed
+            val isFinished = endParsed != null && endParsed < currentTime
+            !isOngoing && !isFinished
+        }
+    }
+
     val initialFirstVisibleItemIndex = remember(
         targetTimelineIndex,
         timelineEntries.size,
@@ -619,7 +690,7 @@ fun TodayContent(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = YouKeSpacing.pageHorizontal)
     ) {
         val weekDays = stringArrayResource(Res.array.week_days_full_names)
 
@@ -663,12 +734,73 @@ fun TodayContent(
             TodayStatus.Normal -> stringResource(Res.string.title_current_week, state.weekIndex.toString())
         }
 
-        Column(modifier = Modifier.padding(vertical = 8.dp)) {
-            Text(text = dateStr, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text(text = subTitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.outline)
+        val summaryLine = remember(state.courses.size, state.events.size, allDayEvents.size) {
+            val courseCount = state.courses.size
+            val eventCount = state.events.size
+            when {
+                courseCount > 0 && eventCount > 0 -> "今日 $courseCount 节课 · $eventCount 项日程"
+                courseCount > 0 -> "今日共有 $courseCount 节课程"
+                eventCount > 0 -> "今日共有 $eventCount 项日程安排"
+                else -> "今日暂无课程与日程"
+            }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        val statusBadgeBg = if (state.status == TodayStatus.NoSemesterConfig) {
+            MaterialTheme.colorScheme.errorContainer
+        } else {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+        }
+        val statusBadgeFg = if (state.status == TodayStatus.NoSemesterConfig) {
+            MaterialTheme.colorScheme.onErrorContainer
+        } else {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        }
+
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(YouKeRadius.card),
+            border = BorderStroke(
+                width = 0.75.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = YouKeSpacing.xs, bottom = YouKeSpacing.md)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = YouKeSpacing.lg, vertical = YouKeSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.sm)
+                ) {
+                    Text(
+                        text = dateStr,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    StatusBadge(
+                        text = subTitle,
+                        containerColor = statusBadgeBg,
+                        contentColor = statusBadgeFg,
+                        shape = RoundedCornerShape(50)
+                    )
+                }
+                Text(
+                    text = summaryLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
 
         val hasContent = futureExams.isNotEmpty() ||
             futureMakeups.isNotEmpty() ||
@@ -677,15 +809,23 @@ fun TodayContent(
             timelineEntries.isNotEmpty()
 
         if (!hasContent) {
-            EmptyStateView()
+            EmptyStateView(
+                status = state.status,
+                subTitle = subTitle,
+                onOpenAddSheet = onOpenAddSheet,
+                onNavigateToSettings = { onNavigate(Destination.Settings) },
+                onNavigateToImport = { onNavigate(Destination.CourseTableConversion) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(bottom = bottomPadding)
+            )
         } else {
             LazyColumn(
                 state = scrollState,
                 modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(
-                    bottom = 88.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                contentPadding = PaddingValues(bottom = bottomPadding),
+                verticalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
             ) {
                 if (futureExams.isNotEmpty()) {
                     item {
@@ -733,22 +873,41 @@ fun TodayContent(
 
                 if (timelineEntries.isNotEmpty()) {
                     item {
-                        Text(
-                            text = "今日时间线",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                        SectionHeader(
+                            title = "今日时间线",
+                            trailing = {
+                                Text(
+                                    text = "${timelineEntries.size} 项",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         )
                     }
-                    itemsIndexed(timelineEntries) { _, entry ->
+                    itemsIndexed(timelineEntries) { index, entry ->
+                        val isFirst = index == 0
+                        val isLast = index == timelineEntries.lastIndex
+                        val isNextUpcoming = index == nextUnfinishedIndex
                         when (entry) {
                             is TodayTimelineEntry.CourseEntry -> {
-                                CourseTimelineItem(entry.model, gridStyle, isDark)
+                                CourseTimelineItem(
+                                    model = entry.model,
+                                    gridStyle = gridStyle,
+                                    isDark = isDark,
+                                    currentTime = currentTime,
+                                    isNextUpcoming = isNextUpcoming,
+                                    isFirst = isFirst,
+                                    isLast = isLast
+                                )
                             }
 
                             is TodayTimelineEntry.EventEntry -> {
                                 ScheduleEventTimelineItem(
                                     event = entry.event,
+                                    currentTime = currentTime,
+                                    isNextUpcoming = isNextUpcoming,
+                                    isFirst = isFirst,
+                                    isLast = isLast,
                                     onToggle = { onToggleEvent(entry.event) },
                                     onEdit = { onEditEvent(entry.event) }
                                 )
@@ -758,7 +917,7 @@ fun TodayContent(
                 }
 
                 item {
-                    Spacer(modifier = Modifier.height(32.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
                 }
             }
         }
@@ -775,11 +934,15 @@ private fun AllDayEventsSection(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = "全天事项",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary
+        SectionHeader(
+            title = "全天事项",
+            trailing = {
+                Text(
+                    text = "${events.size} 项",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         )
         events.forEach { event ->
             ScheduleEventItem(
@@ -791,17 +954,172 @@ private fun AllDayEventsSection(
     }
 }
 
+private enum class TimelineNodeState {
+    FINISHED,
+    ONGOING,
+    NEXT_UPCOMING,
+    UPCOMING
+}
+
+@Composable
+private fun TimelineRowShell(
+    startTime: String?,
+    endTime: String?,
+    nodeState: TimelineNodeState,
+    isDimmed: Boolean,
+    isFirst: Boolean,
+    isLast: Boolean,
+    content: @Composable RowScope.() -> Unit
+) {
+    val lineColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val surfaceColor = MaterialTheme.colorScheme.surface
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .graphicsLayer(alpha = if (isDimmed) 0.56f else 1f)
+    ) {
+        Column(
+            modifier = Modifier
+                .width(54.dp)
+                .padding(top = 6.dp),
+            horizontalAlignment = Alignment.End
+        ) {
+            Text(
+                text = startTime ?: EMPTY_TIME_PLACEHOLDER,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 15.sp,
+                    fontFeatureSettings = "tnum",
+                    textDecoration = if (nodeState == TimelineNodeState.FINISHED) TextDecoration.LineThrough else null
+                ),
+                fontWeight = FontWeight.Bold,
+                color = if (nodeState == TimelineNodeState.ONGOING) {
+                    primaryColor
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                }
+            )
+            if (!endTime.isNullOrBlank()) {
+                Text(
+                    text = endTime,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .width(24.dp)
+                .fillMaxHeight()
+                .drawBehind {
+                    val centerX = size.width / 2f
+                    val dotCenterY = 18.dp.toPx().coerceAtMost(size.height / 2f)
+                    val strokeW = 2.dp.toPx()
+
+                    if (!isFirst) {
+                        drawLine(
+                            color = lineColor,
+                            start = Offset(centerX, 0f),
+                            end = Offset(centerX, (dotCenterY - 8.dp.toPx()).coerceAtLeast(0f)),
+                            strokeWidth = strokeW
+                        )
+                    }
+                    if (!isLast) {
+                        drawLine(
+                            color = lineColor,
+                            start = Offset(centerX, (dotCenterY + 8.dp.toPx()).coerceAtMost(size.height)),
+                            end = Offset(centerX, size.height),
+                            strokeWidth = strokeW
+                        )
+                    }
+
+                    when (nodeState) {
+                        TimelineNodeState.ONGOING -> {
+                            drawCircle(
+                                color = primaryColor.copy(alpha = 0.22f),
+                                radius = 9.dp.toPx(),
+                                center = Offset(centerX, dotCenterY)
+                            )
+                            drawCircle(
+                                color = primaryColor,
+                                radius = 5.dp.toPx(),
+                                center = Offset(centerX, dotCenterY)
+                            )
+                        }
+                        TimelineNodeState.NEXT_UPCOMING -> {
+                            drawCircle(
+                                color = surfaceColor,
+                                radius = 5.5.dp.toPx(),
+                                center = Offset(centerX, dotCenterY)
+                            )
+                            drawCircle(
+                                color = primaryColor,
+                                radius = 5.5.dp.toPx(),
+                                center = Offset(centerX, dotCenterY),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5.dp.toPx())
+                            )
+                        }
+                        TimelineNodeState.FINISHED -> {
+                            drawCircle(
+                                color = lineColor,
+                                radius = 4.dp.toPx(),
+                                center = Offset(centerX, dotCenterY)
+                            )
+                        }
+                        TimelineNodeState.UPCOMING -> {
+                            drawCircle(
+                                color = surfaceColor,
+                                radius = 4.5.dp.toPx(),
+                                center = Offset(centerX, dotCenterY)
+                            )
+                            drawCircle(
+                                color = primaryColor.copy(alpha = 0.72f),
+                                radius = 4.5.dp.toPx(),
+                                center = Offset(centerX, dotCenterY),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx())
+                            )
+                        }
+                    }
+                }
+        )
+
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .padding(bottom = 2.dp),
+            content = content
+        )
+    }
+}
+
 @Composable
 fun CourseTimelineItem(
     model: CourseDisplayModel,
     gridStyle: ScheduleGridStyle,
-    isDark: Boolean
+    isDark: Boolean,
+    currentTime: LocalTime = remember { Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).time },
+    isNextUpcoming: Boolean = false,
+    isFirst: Boolean = false,
+    isLast: Boolean = false
 ) {
-    val currentTime = remember { Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).time }
-    val isFinished = remember(model.endTime, currentTime) {
-        try {
-            LocalTime.parse(model.endTime ?: DEFAULT_TIME_ZERO) < currentTime
-        } catch (e: Exception) { false }
+    val startParsed = remember(model.startTime) {
+        runCatching { LocalTime.parse(model.startTime ?: "") }.getOrNull()
+    }
+    val endParsed = remember(model.endTime) {
+        runCatching { LocalTime.parse(model.endTime ?: "") }.getOrNull()
+    }
+    val isFinished = endParsed != null && endParsed < currentTime
+    val isOngoing = startParsed != null && endParsed != null &&
+        currentTime >= startParsed && currentTime <= endParsed
+
+    val nodeState = when {
+        isOngoing -> TimelineNodeState.ONGOING
+        isFinished -> TimelineNodeState.FINISHED
+        isNextUpcoming -> TimelineNodeState.NEXT_UPCOMING
+        else -> TimelineNodeState.UPCOMING
     }
 
     val colorPair = gridStyle.courseColorMaps.getOrElse(model.course.colorInt) {
@@ -819,67 +1137,108 @@ fun CourseTimelineItem(
         sourceColor = themeColor
     )
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .graphicsLayer(alpha = if (isFinished) 0.5f else 1f)
+    TimelineRowShell(
+        startTime = model.startTime,
+        endTime = model.endTime,
+        nodeState = nodeState,
+        isDimmed = isFinished,
+        isFirst = isFirst,
+        isLast = isLast
     ) {
-        Column(
-            modifier = Modifier.width(65.dp).padding(top = 4.dp),
-            horizontalAlignment = Alignment.End
-        ) {
-            Text(
-                text = model.startTime ?: EMPTY_TIME_PLACEHOLDER,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = 17.sp,
-                    textDecoration = if (isFinished) TextDecoration.LineThrough else null
-                ),
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = model.endTime ?: EMPTY_TIME_PLACEHOLDER,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.outline
-            )
-        }
-
-        Spacer(modifier = Modifier.width(12.dp))
-
         Column(modifier = Modifier.weight(1f)) {
-            val cardShape = MaterialTheme.shapes.medium
+            val cardShape = RoundedCornerShape(YouKeRadius.card)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(cardShape)
                     .background(color = cardColor, shape = cardShape)
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text(
-                        text = model.course.name,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            textDecoration = if (isFinished) TextDecoration.LineThrough else null
-                        ),
-                        fontWeight = FontWeight.Bold,
-                        color = textColors.primary,
-                        modifier = Modifier.fillMaxWidth()
+                    .then(
+                        if (isOngoing) {
+                            Modifier.border(
+                                width = 1.5.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                                shape = cardShape
+                            )
+                        } else {
+                            Modifier
+                        }
                     )
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = model.course.name,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                textDecoration = if (isFinished) TextDecoration.LineThrough else null
+                            ),
+                            fontWeight = FontWeight.Bold,
+                            color = textColors.primary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isOngoing) {
+                            StatusBadge(
+                                text = "上课中",
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else if (isNextUpcoming) {
+                            StatusBadge(
+                                text = "下一节",
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
 
                     if (model.course.position.isNotBlank()) {
-                        Text(
-                            text = stringResource(Res.string.course_position_prefix, model.course.position),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = textColors.secondary,
-                            modifier = Modifier.padding(top = 2.dp)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(Res.drawable.location_on_24px),
+                                contentDescription = null,
+                                tint = textColors.secondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = stringResource(Res.string.course_position_prefix, model.course.position),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = textColors.secondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
                     if (model.course.teacher.isNotBlank()) {
-                        Text(
-                            text = stringResource(Res.string.course_teacher_prefix, model.course.teacher),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = textColors.secondary
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(Res.drawable.person_24px),
+                                contentDescription = null,
+                                tint = textColors.secondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = stringResource(Res.string.course_teacher_prefix, model.course.teacher),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = textColors.secondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
                     val credit = model.course.credit
@@ -890,11 +1249,22 @@ fun CourseTimelineItem(
                             credit.toString()
                         }
                         val creditLabel = stringResource(Res.string.label_credit)
-                        Text(
-                            text = "$creditLabel: $creditValStr",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = textColors.secondary
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(Res.drawable.award_star_24px),
+                                contentDescription = null,
+                                tint = textColors.secondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "$creditLabel: $creditValStr",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = textColors.secondary
+                            )
+                        }
                     }
                 }
             }
@@ -904,16 +1274,16 @@ fun CourseTimelineItem(
                         .padding(top = 6.dp, start = 4.dp)
                         .fillMaxWidth()
                         .background(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                            shape = MaterialTheme.shapes.small
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(YouKeRadius.control)
                         )
-                        .padding(8.dp)
+                        .padding(10.dp)
                 ) {
                     Column {
                         Text(
                             text = stringResource(Res.string.label_remark),
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.outline,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(2.dp))
@@ -931,13 +1301,57 @@ fun CourseTimelineItem(
 }
 
 @Composable
-private fun EmptyStateView() {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(
-            text = stringResource(Res.string.text_no_courses_today),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.outline
-        )
+private fun EmptyStateView(
+    status: TodayStatus,
+    subTitle: String,
+    onOpenAddSheet: () -> Unit,
+    onNavigateToSettings: () -> Unit,
+    onNavigateToImport: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val calendarIcon = vectorResource(Res.drawable.calendar_today_24px)
+    val sparkleIcon = vectorResource(Res.drawable.auto_awesome_24px)
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        when (status) {
+            TodayStatus.NoSemesterConfig -> {
+                StatusPlaceholder(
+                    icon = calendarIcon,
+                    title = stringResource(Res.string.title_semester_not_set),
+                    message = stringResource(Res.string.status_semester_not_set_desc),
+                    primaryActionLabel = stringResource(Res.string.action_go_to_settings),
+                    onPrimaryAction = onNavigateToSettings,
+                    secondaryActionLabel = stringResource(Res.string.action_import_schedule),
+                    onSecondaryAction = onNavigateToImport
+                )
+            }
+            TodayStatus.Vacation,
+            TodayStatus.SemesterEnded -> {
+                StatusPlaceholder(
+                    icon = calendarIcon,
+                    title = subTitle,
+                    message = stringResource(Res.string.text_no_courses_today),
+                    primaryActionLabel = "添加日程",
+                    onPrimaryAction = onOpenAddSheet,
+                    secondaryActionLabel = stringResource(Res.string.action_go_to_settings),
+                    onSecondaryAction = onNavigateToSettings
+                )
+            }
+            TodayStatus.Normal -> {
+                StatusPlaceholder(
+                    icon = sparkleIcon,
+                    title = stringResource(Res.string.text_no_courses_today),
+                    message = "今天暂无课程与待办，适合自主安排学习或添加一条日程",
+                    primaryActionLabel = "添加日程",
+                    onPrimaryAction = onOpenAddSheet,
+                    secondaryActionLabel = stringResource(Res.string.action_import_schedule),
+                    onSecondaryAction = onNavigateToImport
+                )
+            }
+        }
     }
 }
 
@@ -952,14 +1366,18 @@ private fun UpcomingTodosSection(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 8.dp),
+            .padding(bottom = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = "近期待办",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary
+        SectionHeader(
+            title = "近期待办",
+            trailing = {
+                Text(
+                    text = "${todos.size} 项",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         )
 
         todos.forEach { todo ->
@@ -969,25 +1387,24 @@ private fun UpcomingTodosSection(
             val accent = eventAccentColor("DAILY")
 
             EventCardShell(
-                onClick = { onEdit(todo) }
+                onClick = { onEdit(todo) },
+                accentColor = accent
             ) {
+                CompactCheckbox(
+                    checked = todo.isCompleted,
+                    onCheckedChange = { onToggle(todo) }
+                )
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CompactCheckbox(
-                            checked = todo.isCompleted,
-                            onCheckedChange = { onToggle(todo) }
-                        )
-                        Spacer(modifier = Modifier.width(2.dp))
-                        Text(
-                            text = todo.title,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 15.sp,
-                                textDecoration = if (todo.isCompleted) TextDecoration.LineThrough else null
-                            ),
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                    Text(
+                        text = todo.title,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 15.sp,
+                            textDecoration = if (todo.isCompleted) TextDecoration.LineThrough else null
+                        ),
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = todo.shortDateMeta(),
@@ -997,7 +1414,6 @@ private fun UpcomingTodosSection(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 CountdownChip(countdownLabel(days), accent)
-                Spacer(modifier = Modifier.width(2.dp))
                 DeleteAction { onDelete(todo) }
             }
         }
@@ -1021,14 +1437,18 @@ private fun UpcomingMakeupsSection(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 8.dp),
+            .padding(bottom = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = "待上补课",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary
+        SectionHeader(
+            title = "待上补课",
+            trailing = {
+                Text(
+                    text = "${makeups.size} 节",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         )
 
         makeups.forEach { makeup ->
@@ -1038,15 +1458,29 @@ private fun UpcomingMakeupsSection(
             val accent = eventAccentColor("MAKEUP")
 
             EventCardShell(
-                onClick = { onEdit(makeup) }
+                onClick = { onEdit(makeup) },
+                accentColor = accent
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = makeup.title,
-                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        StatusBadge(
+                            text = "补课",
+                            containerColor = accent.copy(alpha = 0.14f),
+                            contentColor = accent
+                        )
+                        Text(
+                            text = makeup.title,
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = makeup.shortDateMeta(),
                         style = MaterialTheme.typography.bodySmall,
@@ -1055,7 +1489,6 @@ private fun UpcomingMakeupsSection(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 CountdownChip(countdownLabel(days), accent)
-                Spacer(modifier = Modifier.width(2.dp))
                 DeleteAction { onDelete(makeup) }
             }
         }
@@ -1072,14 +1505,18 @@ fun UpcomingExamsSection(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(bottom = 8.dp),
+            .padding(bottom = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = "考试倒计时",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary
+        SectionHeader(
+            title = "考试倒计时",
+            trailing = {
+                Text(
+                    text = "${exams.size} 场",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         )
 
         exams.forEach { exam ->
@@ -1089,15 +1526,29 @@ fun UpcomingExamsSection(
             val accent = eventAccentColor("EXAM")
 
             EventCardShell(
-                onClick = { onEdit(exam) }
+                onClick = { onEdit(exam) },
+                accentColor = accent
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = exam.title,
-                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        StatusBadge(
+                            text = "考试",
+                            containerColor = accent.copy(alpha = 0.14f),
+                            contentColor = accent
+                        )
+                        Text(
+                            text = exam.title,
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = exam.shortDateMeta(),
                         style = MaterialTheme.typography.bodySmall,
@@ -1106,7 +1557,6 @@ fun UpcomingExamsSection(
                 }
                 Spacer(modifier = Modifier.width(8.dp))
                 CountdownChip(countdownLabel(days), accent)
-                Spacer(modifier = Modifier.width(2.dp))
                 DeleteAction { onDelete(exam) }
             }
         }
@@ -1121,20 +1571,29 @@ fun ScheduleEventItem(
 ) {
     val isDaily = event.type == "DAILY"
     val meta = event.shortDateMeta()
+    val accent = eventAccentColor(event.type)
 
     EventCardShell(
         onClick = onEdit,
-        modifier = Modifier.graphicsLayer(alpha = if (event.isCompleted) 0.5f else 1f)
+        accentColor = accent,
+        modifier = Modifier.graphicsLayer(alpha = if (event.isCompleted) 0.56f else 1f)
     ) {
+        if (isDaily) {
+            CompactCheckbox(
+                checked = event.isCompleted,
+                onCheckedChange = onToggle
+            )
+        }
         Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (isDaily) {
-                    CompactCheckbox(
-                        checked = event.isCompleted,
-                        onCheckedChange = onToggle
-                    )
-                    Spacer(modifier = Modifier.width(2.dp))
-                }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                StatusBadge(
+                    text = eventTypeBadgeLabel(event.type),
+                    containerColor = accent.copy(alpha = 0.14f),
+                    contentColor = accent
+                )
                 Text(
                     text = event.title,
                     style = MaterialTheme.typography.titleMedium.copy(
@@ -1142,12 +1601,14 @@ fun ScheduleEventItem(
                         textDecoration = if (event.isCompleted) TextDecoration.LineThrough else null
                     ),
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
             }
 
             if (meta.isNotBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = meta,
                     style = MaterialTheme.typography.bodySmall,
@@ -1161,74 +1622,83 @@ fun ScheduleEventItem(
 @Composable
 private fun ScheduleEventTimelineItem(
     event: ScheduleEvent,
+    currentTime: LocalTime = remember { Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).time },
+    isNextUpcoming: Boolean = false,
+    isFirst: Boolean = false,
+    isLast: Boolean = false,
     onToggle: () -> Unit,
     onEdit: () -> Unit
 ) {
     val isDaily = event.type == "DAILY"
+    val accent = eventAccentColor(event.type)
+    val startParsed = remember(event.startTime) {
+        runCatching { LocalTime.parse(event.startTime ?: "") }.getOrNull()
+    }
+    val endParsed = remember(event.endTime) {
+        runCatching { LocalTime.parse(event.endTime ?: "") }.getOrNull()
+    }
+    val isTimePassed = endParsed != null && endParsed < currentTime
+    val isOngoing = !event.isCompleted && startParsed != null && endParsed != null &&
+        currentTime >= startParsed && currentTime <= endParsed
+    val isFinished = event.isCompleted || isTimePassed
+
+    val nodeState = when {
+        isOngoing -> TimelineNodeState.ONGOING
+        isFinished -> TimelineNodeState.FINISHED
+        isNextUpcoming -> TimelineNodeState.NEXT_UPCOMING
+        else -> TimelineNodeState.UPCOMING
+    }
+
     val meta = listOfNotNull(
         event.location?.takeIf { it.isNotBlank() },
         event.teacher?.takeIf { it.isNotBlank() }?.let { "教师：$it" },
         event.detail?.takeIf { it.isNotBlank() }
     ).joinToString(" · ")
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .graphicsLayer(alpha = if (event.isCompleted) 0.5f else 1f),
-        verticalAlignment = Alignment.Top
+    TimelineRowShell(
+        startTime = event.startTime,
+        endTime = event.endTime,
+        nodeState = nodeState,
+        isDimmed = isFinished,
+        isFirst = isFirst,
+        isLast = isLast
     ) {
-        Column(
-            modifier = Modifier.width(65.dp).padding(top = 4.dp),
-            horizontalAlignment = Alignment.End
-        ) {
-            Text(
-                text = event.startTime ?: EMPTY_TIME_PLACEHOLDER,
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontSize = 17.sp,
-                    textDecoration = if (event.isCompleted) TextDecoration.LineThrough else null
-                ),
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            if (!event.endTime.isNullOrBlank()) {
-                Text(
-                    text = event.endTime,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.outline
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.width(12.dp))
-
         EventCardShell(
             onClick = onEdit,
+            accentColor = accent,
             modifier = Modifier.weight(1f)
         ) {
+            if (isDaily) {
+                CompactCheckbox(
+                    checked = event.isCompleted,
+                    onCheckedChange = onToggle
+                )
+            }
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (isDaily) {
-                        CompactCheckbox(
-                            checked = event.isCompleted,
-                            onCheckedChange = onToggle
-                        )
-                        Spacer(modifier = Modifier.width(2.dp))
-                    }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StatusBadge(
+                        text = eventTypeBadgeLabel(event.type),
+                        containerColor = accent.copy(alpha = 0.14f),
+                        contentColor = accent
+                    )
                     Text(
                         text = event.title,
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontSize = 15.sp,
-                            textDecoration = if (event.isCompleted) TextDecoration.LineThrough else null
+                            textDecoration = if (isFinished) TextDecoration.LineThrough else null
                         ),
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                 }
 
                 if (meta.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = meta,
                         style = MaterialTheme.typography.bodySmall,
@@ -1410,44 +1880,66 @@ fun AddScheduleEventBottomSheet(
                 }
             }
 
-            OutlinedTextField(
-                value = workingDraft.smartInput,
-                onValueChange = { value -> updateDraft { it.copy(smartInput = value) } },
-                placeholder = { Text("试试：明天下午五点去教三 206 上课") },
-                leadingIcon = {
-                    Text(text = "✨", fontSize = 20.sp)
-                },
-                trailingIcon = {
-                    if (workingDraft.smartInput.isNotEmpty()) {
-                        IconButton(onClick = { updateDraft { it.copy(smartInput = "") } }) {
-                            Icon(
-                                painter = painterResource(Res.drawable.close_24px),
-                                contentDescription = "清除智能输入",
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                },
-                singleLine = false,
-                maxLines = 3,
-                shape = RoundedCornerShape(14.dp),
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(YouKeRadius.card),
+                border = BorderStroke(
+                    width = 0.75.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                ),
                 modifier = Modifier.fillMaxWidth()
-            )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = workingDraft.smartInput,
+                        onValueChange = { value -> updateDraft { it.copy(smartInput = value) } },
+                        placeholder = { Text("试试：明天下午五点去教三 206 上课") },
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(Res.drawable.auto_awesome_24px),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            if (workingDraft.smartInput.isNotEmpty()) {
+                                IconButton(onClick = { updateDraft { it.copy(smartInput = "") } }) {
+                                    Icon(
+                                        painter = painterResource(Res.drawable.close_24px),
+                                        contentDescription = "清除智能输入",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        },
+                        singleLine = false,
+                        maxLines = 3,
+                        shape = RoundedCornerShape(YouKeRadius.control),
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
-            AiInputActionRow(
-                aiAvailability = aiAvailability,
-                aiRecognitionState = aiRecognitionState,
-                hasInputText = smartSource.isNotBlank(),
-                onRecognizeClick = {
-                    if (!aiAvailability.privacyAcknowledged) {
-                        showAiPrivacyDialog = true
-                    } else {
-                        onRecognizeWithAi(smartSource)
-                    }
-                },
-                onCancelClick = onCancelAiRecognition,
-                onConfigureAiClick = { onNavigateToAiSettings(workingDraft) }
-            )
+                    AiInputActionRow(
+                        aiAvailability = aiAvailability,
+                        aiRecognitionState = aiRecognitionState,
+                        hasInputText = smartSource.isNotBlank(),
+                        onRecognizeClick = {
+                            if (!aiAvailability.privacyAcknowledged) {
+                                showAiPrivacyDialog = true
+                            } else {
+                                onRecognizeWithAi(smartSource)
+                            }
+                        },
+                        onCancelClick = onCancelAiRecognition,
+                        onConfigureAiClick = { onNavigateToAiSettings(workingDraft) }
+                    )
+                }
+            }
 
             when (val aiState = aiRecognitionState) {
                 is AiRecognitionState.Error -> {
@@ -1544,9 +2036,8 @@ fun AddScheduleEventBottomSheet(
 
             if (!isEditing) {
                 QuickImportCard(
-                    emoji = "📄",
-                    title = "导入 .ics 文件",
-                    subtitle = "离线日历兜底",
+                    title = "导入 .ics 日历文件",
+                    subtitle = "离线日历导入兜底",
                     onClick = onImportIcs,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1934,9 +2425,9 @@ private fun AiInputActionRow(
             FilledTonalButton(
                 onClick = onRecognizeClick,
                 enabled = hasInputText && !isLoading,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(YouKeRadius.control),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                modifier = Modifier.height(40.dp)
+                modifier = Modifier.defaultMinSize(minHeight = 44.dp)
             ) {
                 if (isLoading) {
                     CircularProgressIndicator(
@@ -1946,7 +2437,13 @@ private fun AiInputActionRow(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("识别中…")
                 } else {
-                    Text("✨ AI 识别", fontWeight = FontWeight.SemiBold)
+                    Icon(
+                        painter = painterResource(Res.drawable.auto_awesome_24px),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("AI 识别", fontWeight = FontWeight.SemiBold)
                 }
             }
         } else {
@@ -1965,9 +2462,9 @@ private fun AiInputActionRow(
             )
             OutlinedButton(
                 onClick = onConfigureAiClick,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(YouKeRadius.control),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                modifier = Modifier.height(40.dp)
+                modifier = Modifier.defaultMinSize(minHeight = 44.dp)
             ) {
                 Text("去配置 AI", fontWeight = FontWeight.SemiBold)
             }
@@ -2644,7 +3141,6 @@ private fun TimeFieldCard(
 
 @Composable
 private fun QuickImportCard(
-    emoji: String,
     title: String,
     subtitle: String,
     onClick: () -> Unit,
@@ -2652,30 +3148,49 @@ private fun QuickImportCard(
 ) {
     OutlinedCard(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(YouKeRadius.button),
         modifier = modifier
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(text = emoji, fontSize = 20.sp)
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.outline,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(Res.drawable.upload_24px),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

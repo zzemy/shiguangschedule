@@ -1,5 +1,6 @@
 package top.zzemy.youke.ui.exam
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,6 +59,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -73,7 +76,9 @@ import top.zzemy.youke.data.model.CourseColorAllocator
 import top.zzemy.youke.data.model.ScheduleGridStyle
 import top.zzemy.youke.data.model.schedule_style.CourseTextColorModeProto
 import top.zzemy.youke.data.nlp.SmartScheduleParser
+import top.zzemy.youke.ui.components.StatusPlaceholder
 import top.zzemy.youke.ui.theme.LocalIsDarkTheme
+import top.zzemy.youke.ui.theme.YouKeRadius
 import top.zzemy.youke.ui.theme.rememberCourseTextColors
 import kotlin.uuid.Uuid
 import org.jetbrains.compose.resources.painterResource
@@ -515,29 +520,11 @@ internal fun layoutJwglxtScheduleWeek(
  */
 @Composable
 internal fun ScheduleLoginGuideCard() {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-        ),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = "登录后查看教务课表",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "请在上方输入学号和密码登录教务系统，登录后将自动同步个人课表并支持切换学期查看。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
+    StatusPlaceholder(
+        icon = vectorResource(Res.drawable.calendar_today_24px),
+        title = "登录后查看教务课表",
+        message = "请在上方输入学号和密码登录教务系统，登录后将自动同步个人课表并支持切换学期查看。"
+    )
 }
 
 /**
@@ -573,7 +560,14 @@ internal fun ScheduleOverviewCard(
     }
 
     OutlinedCard(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(YouKeRadius.card),
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -776,10 +770,11 @@ internal fun ScheduleOverviewCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    OutlinedButton(
+                    FilledTonalButton(
                         onClick = onImportClick,
                         enabled = canImport,
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(YouKeRadius.control),
+                        modifier = Modifier.defaultMinSize(minHeight = 44.dp)
                     ) {
                         if (importing) {
                             CircularProgressIndicator(
@@ -862,13 +857,20 @@ internal fun ScheduleWeekSwitcherCard(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         OutlinedCard(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(YouKeRadius.card),
+            colors = CardDefaults.outlinedCardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            ),
+            border = BorderStroke(
+                width = 0.75.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            ),
             modifier = Modifier.weight(1f)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
@@ -887,6 +889,7 @@ internal fun ScheduleWeekSwitcherCard(
                 Column(
                     modifier = Modifier
                         .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .clickable(onClick = onOpenWeekPicker)
                         .padding(vertical = 4.dp),
@@ -950,8 +953,9 @@ internal fun ScheduleWeekSwitcherCard(
             FilledTonalButton(
                 onClick = { onSelectWeek(currentTeachingWeek.coerceIn(1, totalWeeks)) },
                 enabled = !isOnCurrentWeek,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(YouKeRadius.button),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 colors = ButtonDefaults.filledTonalButtonColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -1056,34 +1060,11 @@ internal fun NextCourseReminderCard(
  */
 @Composable
 internal fun ScheduleEmptyWeekCard(selectedWeek: Int) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-        ),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = "本周没有课程",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = "第 $selectedWeek 周暂无排课，可点击上方切换其他周次查看",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-        }
-    }
+    StatusPlaceholder(
+        icon = vectorResource(Res.drawable.calendar_today_24px),
+        title = "本周没有课程",
+        message = "第 $selectedWeek 周暂无排课，可点击上方切换其他周次查看"
+    )
 }
 
 /**
@@ -1116,7 +1097,14 @@ internal fun JwglxtScheduleWeekGrid(
     val accentDotRadiusPx = with(density) { 3.dp.toPx() }
 
     OutlinedCard(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(YouKeRadius.card),
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -1391,7 +1379,10 @@ private fun JwglxtScheduleCourseBlock(
                 color = textColors.primary,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
-                style = TextStyle(lineHeight = 1.15.em)
+                style = TextStyle(
+                    lineHeight = 1.15.em,
+                    lineBreak = LineBreak.Heading
+                )
             )
             entry.classroom?.takeIf { it.isNotBlank() }?.let { room ->
                 Text(

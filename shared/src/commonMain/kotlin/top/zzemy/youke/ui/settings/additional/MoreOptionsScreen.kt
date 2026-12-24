@@ -1,22 +1,30 @@
 package top.zzemy.youke.ui.settings.additional
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,19 +36,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import top.zzemy.youke.Destination
-import top.zzemy.youke.tool.UpdateChecker
-import top.zzemy.youke.tool.UpdatePlatform
-import top.zzemy.youke.tool.UpdateStatus
-import top.zzemy.youke.ui.settings.SettingsViewModel
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.vectorResource
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.qualifier.named
+import top.zzemy.youke.Destination
+import top.zzemy.youke.tool.UpdateChecker
+import top.zzemy.youke.tool.UpdatePlatform
+import top.zzemy.youke.tool.UpdateStatus
+import top.zzemy.youke.ui.components.StatusBadge
+import top.zzemy.youke.ui.settings.SettingsViewModel
+import top.zzemy.youke.ui.theme.YouKeRadius
 import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.a11y_back
 import youke.shared.generated.resources.app_name
@@ -48,6 +57,7 @@ import youke.shared.generated.resources.arrow_back_24px
 import youke.shared.generated.resources.code_24px
 import youke.shared.generated.resources.home_24px
 import youke.shared.generated.resources.item_check_software_update
+import youke.shared.generated.resources.item_developer_options
 import youke.shared.generated.resources.item_github_repo
 import youke.shared.generated.resources.item_language_settings
 import youke.shared.generated.resources.item_open_source_licenses
@@ -75,21 +85,15 @@ fun MoreOptionsScreen(
     val scrollState = rememberScrollState()
     val uriHandler = LocalUriHandler.current
 
-    // 从 Koin 动态获取注入的版本号
     val appVersionName: String = koinInject(named("AppVersionName"))
 
-    // 状态观察
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val isDeveloperModeEnabled = uiState.appSettings.developerModeEnabled
 
-    // 更新逻辑相关状态
     var updateStatus by remember { mutableStateOf<UpdateStatus>(UpdateStatus.Idle) }
-
-    // 弹窗可见性控制
     var showUpdateDialog by remember { mutableStateOf(false) }
     var showStartScreenDialog by remember { mutableStateOf(false) }
 
-    // 逻辑：直接检查 GitHub 官方更新
     val startUpdateCheck: () -> Unit = {
         updateStatus = UpdateStatus.Checking
         showUpdateDialog = true
@@ -100,8 +104,14 @@ fun MoreOptionsScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(text = stringResource(Res.string.title_more_options)) },
+            CenterAlignedTopAppBar(
+                title = {
+                    Text(
+                        text = stringResource(Res.string.title_more_options),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -109,7 +119,10 @@ fun MoreOptionsScreen(
                             contentDescription = stringResource(Res.string.a11y_back)
                         )
                     }
-                }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                )
             )
         }
     ) { innerPadding ->
@@ -117,6 +130,7 @@ fun MoreOptionsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .navigationBarsPadding()
                 .verticalScroll(scrollState),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -124,25 +138,44 @@ fun MoreOptionsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .padding(top = 24.dp, bottom = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 DynamicAppIconHeader(
                     isDeveloperModeEnabled = isDeveloperModeEnabled,
                     onTriggerDeveloperMode = { viewModel.onDeveloperModeChanged(true) }
                 )
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = stringResource(Res.string.app_name),
                     style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 24.sp
+                    fontWeight = FontWeight.Bold
                 )
-                Text(
-                    text = stringResource(Res.string.label_version_prefix, appVersionName),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.label_version_prefix, appVersionName),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
+                    if (isDeveloperModeEnabled) {
+                        StatusBadge(
+                            text = stringResource(Res.string.item_developer_options),
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            shape = CircleShape
+                        )
+                    }
+                }
             }
 
             // 设置列表卡片
@@ -151,42 +184,33 @@ fun MoreOptionsScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
                 colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                 ),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                shape = MaterialTheme.shapes.medium
+                border = BorderStroke(
+                    width = 0.75.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                ),
+                shape = RoundedCornerShape(YouKeRadius.cardLarge)
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-
-                    // 开发者模式设置项
-                    DeveloperModeSettingItem(
-                        isDeveloperModeEnabled = isDeveloperModeEnabled,
-                        onDeveloperModeChanged = { viewModel.onDeveloperModeChanged(it) }
-                    )
-
-                    // 检查更新
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     SettingListItem(
                         icon = vectorResource(Res.drawable.update_24px),
                         title = stringResource(Res.string.item_check_software_update),
                         onClick = startUpdateCheck
                     )
 
-                    // 语言切换 (导航至独立页面)
                     SettingListItem(
                         icon = vectorResource(Res.drawable.language_24px),
                         title = stringResource(Res.string.item_language_settings),
                         onClick = { onNavigate(Destination.LanguageSettings) }
                     )
 
-                    // 主题设置
                     SettingListItem(
                         icon = vectorResource(Res.drawable.palette_24px),
                         title = stringResource(Res.string.theme_settings_title),
                         onClick = { onNavigate(Destination.ThemeSettings) }
                     )
 
-                    // 启动页面设置
                     SettingListItem(
                         icon = vectorResource(Res.drawable.home_24px),
                         title = stringResource(Res.string.item_start_screen_settings),
@@ -194,27 +218,24 @@ fun MoreOptionsScreen(
                         trailingContent = {
                             Text(
                                 text = stringResource(uiState.appSettings.startScreen.labelRes),
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
                     )
 
-                    // GitHub 仓库
                     SettingListItem(
                         icon = vectorResource(Res.drawable.code_24px),
                         title = stringResource(Res.string.item_github_repo),
                         onClick = { uriHandler.openUri(GITHUB_REPO_URL) }
                     )
 
-                    // 开源许可证
                     SettingListItem(
                         icon = vectorResource(Res.drawable.list_alt_24px),
                         title = stringResource(Res.string.item_open_source_licenses),
                         onClick = { onNavigate(Destination.OpenSourceLicenses) }
                     )
 
-                    // 更新适配仓库
                     SettingListItem(
                         icon = vectorResource(Res.drawable.update_24px),
                         title = stringResource(Res.string.item_update_repo),
@@ -222,17 +243,19 @@ fun MoreOptionsScreen(
                         showDivider = false
                     )
 
-                    // 鸣谢内容
+                    // 开发者模式收拢在次要区域
+                    DeveloperModeSettingItem(
+                        isDeveloperModeEnabled = isDeveloperModeEnabled,
+                        onDeveloperModeChanged = { viewModel.onDeveloperModeChanged(it) }
+                    )
+
                     AcknowledgmentContent()
                 }
             }
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 
-    // --- 弹窗逻辑 ---
-
-    // 启动页切换弹窗
     StartScreenSelectionDialog(
         showDialog = showStartScreenDialog,
         currentSelected = uiState.appSettings.startScreen,
@@ -243,7 +266,6 @@ fun MoreOptionsScreen(
         }
     )
 
-    // 检查更新结果弹窗
     UpdateResultDialog(
         showDialog = showUpdateDialog,
         updateStatus = updateStatus,

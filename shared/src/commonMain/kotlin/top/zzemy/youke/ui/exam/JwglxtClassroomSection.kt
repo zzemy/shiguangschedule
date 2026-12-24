@@ -1,13 +1,17 @@
 package top.zzemy.youke.ui.exam
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -61,6 +65,8 @@ import top.zzemy.youke.data.api.exam.JwglxtSchedule
 import top.zzemy.youke.data.api.exam.JwglxtScheduleEntry
 import top.zzemy.youke.data.db.main.TimeSlot
 import top.zzemy.youke.data.nlp.SmartScheduleParser
+import top.zzemy.youke.ui.components.StatusPlaceholder
+import top.zzemy.youke.ui.theme.YouKeRadius
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.vectorResource
 import youke.shared.generated.resources.Res
@@ -304,29 +310,11 @@ internal fun aggregateClassroomCategories(classrooms: List<JwglxtClassroom>): Li
  */
 @Composable
 internal fun ClassroomLoginGuideCard() {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-        ),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = "登录后查询空教室与可借用场地",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "请在上方输入学号和密码登录教务系统，登录后可按校区、教学楼、类别与座位数筛选可借用场地。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
+    StatusPlaceholder(
+        icon = vectorResource(Res.drawable.location_on_24px),
+        title = "登录后查询空教室与可借用场地",
+        message = "请在上方输入学号和密码登录教务系统，登录后可按校区、教学楼、类别与座位数筛选可借用场地。"
+    )
 }
 
 /**
@@ -420,6 +408,7 @@ internal fun ClassroomSourceNoticeText() {
 /**
  * 空教室顶部可折叠筛选卡片：支持校区、教学楼、类别、最少座位数、只看可借用与场地名搜索。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ClassroomFilterCard(
     query: JwglxtClassroomQuery,
@@ -463,7 +452,14 @@ internal fun ClassroomFilterCard(
         onlyFavorites
 
     OutlinedCard(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(YouKeRadius.card),
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -548,10 +544,10 @@ internal fun ClassroomFilterCard(
                 ) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         JwglxtClient.CAMPUS_OPTIONS.forEach { (campusId, label) ->
                             FilterChip(
@@ -567,7 +563,7 @@ internal fun ClassroomFilterCard(
                                         )
                                     }
                                 },
-                                label = { Text(label) }
+                                label = { Text(label, maxLines = 1, softWrap = false) }
                             )
                         }
                     }
@@ -659,6 +655,7 @@ internal fun ClassroomFilterCard(
                         Row(
                             modifier = Modifier
                                 .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable { onOnlyBorrowableChange(!onlyBorrowable) }
                                 .padding(horizontal = 4.dp, vertical = 2.dp),
@@ -679,6 +676,7 @@ internal fun ClassroomFilterCard(
                         Row(
                             modifier = Modifier
                                 .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable { onOnlyFavoritesChange(!onlyFavorites) }
                                 .padding(horizontal = 4.dp, vertical = 2.dp),
@@ -812,7 +810,14 @@ internal fun ClassroomItemCard(
 
     OutlinedCard(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(YouKeRadius.card),
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -909,32 +914,13 @@ internal fun ClassroomEmptyCard(
     hasCachedData: Boolean,
     onResetFilters: () -> Unit
 ) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-        ),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "没有符合条件的场地",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (hasCachedData) {
-                TextButton(onClick = onResetFilters) {
-                    Text("重置筛选")
-                }
-            }
-        }
-    }
+    StatusPlaceholder(
+        icon = vectorResource(Res.drawable.search_24px),
+        title = "没有符合条件的场地",
+        message = if (hasCachedData) "可尝试放宽校区、教学楼或座位数条件" else null,
+        primaryActionLabel = if (hasCachedData) "重置筛选" else null,
+        onPrimaryAction = if (hasCachedData) onResetFilters else null
+    )
 }
 
 /**
