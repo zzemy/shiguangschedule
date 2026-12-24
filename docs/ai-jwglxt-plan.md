@@ -1,3 +1,5 @@
+> 历史规划文档，部分内容已过时，以 [README.md](../README.md) 为准。
+
 # 拾光南邮 AI 日程识别与教务系统演进规划
 
 > 仓库：`D:\Folders\demo\shiguangschedule`  

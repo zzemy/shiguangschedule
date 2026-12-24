@@ -73,7 +73,7 @@ import youke.shared.generated.resources.theme_settings_title
 import youke.shared.generated.resources.title_more_options
 import youke.shared.generated.resources.update_24px
 
-private const val GITHUB_REPO_URL = "https://github.com/zzemy/shiguangschedule"
+private const val GITHUB_REPO_URL = "https://github.com/zzemy/youke"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

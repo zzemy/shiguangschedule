@@ -1,3 +1,5 @@
+> 历史规划文档，部分内容已过时，以 [README.md](../README.md) 为准。
+
 # shiguangschedule 南邮教务系统集成产品与技术规划
 
 ## 核心结论（TL;DR）

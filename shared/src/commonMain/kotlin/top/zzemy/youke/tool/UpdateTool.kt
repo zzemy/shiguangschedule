@@ -64,7 +64,7 @@ class UpdateChecker(
     private val httpClient: HttpClient = defaultHttpClient
 ) {
     companion object {
-        private const val GITHUB_REPO = "zzemy/shiguangschedule"
+        private const val GITHUB_REPO = "zzemy/youke"
         private const val USER_AGENT = "YouKe-Android"
 
         private val GITHUB_API_URL =

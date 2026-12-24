@@ -80,7 +80,7 @@ nucleus.application {
         packageName = "top.zzemy.youke"
         packageVersion = appVersion
 
-        homepage = "https://github.com/zzemy/shiguangschedule"
+        homepage = "https://github.com/zzemy/youke"
         artifactName = "\${name}-v\${version}-\${os}-\${arch}.\${ext}"
 
         modules(
