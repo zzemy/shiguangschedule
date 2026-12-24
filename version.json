@@ -1,20 +1,20 @@
 {
-  "tag_name": "v3.0.6",
-  "version_name": "3.0.6",
-  "body": "**Full Changelog**: https://github.com/zzemy/shiguangschedule/compare/v3.0.5...v3.0.6",
-  "html_url": "https://github.com/zzemy/shiguangschedule/releases/tag/v3.0.6",
+  "tag_name": "v3.0.7",
+  "version_name": "3.0.7",
+  "body": "**Full Changelog**: https://github.com/zzemy/shiguangschedule/compare/v3.0.6...v3.0.7",
+  "html_url": "https://github.com/zzemy/shiguangschedule/releases/tag/v3.0.7",
   "assets": [
     {
-      "name": "youke-v3.0.6-arm64-v8a-release.apk",
-      "browser_download_url": "https://github.com/zzemy/shiguangschedule/releases/download/v3.0.6/youke-v3.0.6-arm64-v8a-release.apk"
+      "name": "youke-v3.0.7-arm64-v8a-release.apk",
+      "browser_download_url": "https://github.com/zzemy/shiguangschedule/releases/download/v3.0.7/youke-v3.0.7-arm64-v8a-release.apk"
     },
     {
-      "name": "youke-v3.0.6-armeabi-v7a-release.apk",
-      "browser_download_url": "https://github.com/zzemy/shiguangschedule/releases/download/v3.0.6/youke-v3.0.6-armeabi-v7a-release.apk"
+      "name": "youke-v3.0.7-armeabi-v7a-release.apk",
+      "browser_download_url": "https://github.com/zzemy/shiguangschedule/releases/download/v3.0.7/youke-v3.0.7-armeabi-v7a-release.apk"
     },
     {
-      "name": "youke-v3.0.6-x86_64-release.apk",
-      "browser_download_url": "https://github.com/zzemy/shiguangschedule/releases/download/v3.0.6/youke-v3.0.6-x86_64-release.apk"
+      "name": "youke-v3.0.7-x86_64-release.apk",
+      "browser_download_url": "https://github.com/zzemy/shiguangschedule/releases/download/v3.0.7/youke-v3.0.7-x86_64-release.apk"
     }
   ]
 }
