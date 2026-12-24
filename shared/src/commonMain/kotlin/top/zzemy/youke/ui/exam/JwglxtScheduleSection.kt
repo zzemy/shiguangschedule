@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -34,6 +35,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -79,6 +81,7 @@ import top.zzemy.youke.data.model.ScheduleGridStyle
 import top.zzemy.youke.data.model.schedule_style.CourseTextColorModeProto
 import top.zzemy.youke.data.nlp.SmartScheduleParser
 import top.zzemy.youke.ui.components.StatusPlaceholder
+import top.zzemy.youke.ui.schedule.components.rememberCourseBlockTextPlan
 import top.zzemy.youke.ui.theme.LocalIsDarkTheme
 import top.zzemy.youke.ui.theme.YouKeRadius
 import top.zzemy.youke.ui.theme.rememberCourseTextColors
@@ -1035,7 +1038,7 @@ internal fun NextCourseReminderCard(
                         text = nextCourse.entry.courseName,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -1361,7 +1364,7 @@ private fun JwglxtScheduleCourseBlock(
     )
 
     val shape = RoundedCornerShape(6.dp)
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .padding(1.5.dp)
@@ -1369,6 +1372,54 @@ private fun JwglxtScheduleCourseBlock(
             .background(blockColor)
             .clickable(onClick = onClick)
     ) {
+        val density = LocalDensity.current
+        val baseTextStyle = LocalTextStyle.current
+
+        val courseNameStyle = baseTextStyle.merge(
+            TextStyle(
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                lineHeight = 1.15.em,
+                lineBreak = LineBreak.Simple
+            )
+        )
+        val roomStyle = baseTextStyle.merge(
+            TextStyle(
+                fontSize = 9.5.sp,
+                lineHeight = 1.1.em
+            )
+        )
+        val teacherStyle = baseTextStyle.merge(
+            TextStyle(
+                fontSize = 9.sp,
+                lineHeight = 1.1.em
+            )
+        )
+
+        val horizontalPaddingPx = with(density) { 3.dp.roundToPx() * 2 }
+        val verticalPaddingPx = with(density) { 4.dp.roundToPx() * 2 }
+        val contentWidthPx = (constraints.maxWidth - horizontalPaddingPx).coerceAtLeast(1)
+        val contentHeightPx = (constraints.maxHeight - verticalPaddingPx).coerceAtLeast(0)
+        val contentWidthDp = with(density) { contentWidthPx.toDp() }
+        val allowSecondary = maxHeight >= 40.dp && maxWidth >= 26.dp && contentWidthDp >= 18.dp
+        val itemSpacingPx = with(density) { 2.dp.toPx() }
+
+        val roomCandidate = entry.classroom?.takeIf { it.isNotBlank() }
+        val teacherCandidate = entry.teacher?.takeIf { it.isNotBlank() }
+
+        val textPlan = rememberCourseBlockTextPlan(
+            courseName = entry.courseName,
+            courseNameStyle = courseNameStyle,
+            contentWidthPx = contentWidthPx,
+            contentHeightPx = contentHeightPx.toFloat(),
+            allowSecondary = allowSecondary,
+            locationStyle = roomStyle,
+            hasLocation = roomCandidate != null,
+            teacherStyle = teacherStyle,
+            hasTeacher = teacherCandidate != null,
+            itemSpacingPx = itemSpacingPx
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1377,34 +1428,30 @@ private fun JwglxtScheduleCourseBlock(
         ) {
             Text(
                 text = entry.courseName,
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Bold,
                 color = textColors.primary,
-                maxLines = 3,
+                maxLines = textPlan.courseNameMaxLines,
                 overflow = TextOverflow.Ellipsis,
-                style = TextStyle(
-                    lineHeight = 1.15.em,
-                    lineBreak = LineBreak.Heading
-                )
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false),
+                style = courseNameStyle
             )
-            entry.classroom?.takeIf { it.isNotBlank() }?.let { room ->
+            if (textPlan.showLocation && roomCandidate != null) {
                 Text(
-                    text = room,
-                    fontSize = 9.5.sp,
+                    text = roomCandidate,
                     color = textColors.primary,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(lineHeight = 1.1.em)
+                    style = roomStyle
                 )
             }
-            entry.teacher?.takeIf { it.isNotBlank() }?.let { teacher ->
+            if (textPlan.showTeacher && teacherCandidate != null) {
                 Text(
-                    text = teacher,
-                    fontSize = 9.sp,
+                    text = teacherCandidate,
                     color = textColors.secondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(lineHeight = 1.1.em)
+                    style = teacherStyle
                 )
             }
         }
