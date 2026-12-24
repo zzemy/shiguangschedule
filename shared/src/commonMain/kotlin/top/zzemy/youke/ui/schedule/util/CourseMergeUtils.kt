@@ -197,17 +197,22 @@ object CourseMergeUtils {
                     itemToColumnIndex[item] = assignedIndex
                 }
 
-                val sortedClusterCourses = cluster.sortedWith(
-                    compareBy<NormalizedCourse> { it.start }
-                        .thenBy { itemToColumnIndex[it] ?: 0 }
-                ).map { it.raw }
-
                 val totalSubColumns = columnEnds.size
 
                 for (item in cluster) {
                     val cw = item.raw
                     val isCurrentWeekActive = cw.weeks.any { it.weekNumber == currentWeek }
                     val myColumnIndex = itemToColumnIndex[item] ?: 0
+                    val directOverlapCourses = cluster
+                        .filter { other ->
+                            item.start < other.end - 0.01f && item.end > other.start + 0.01f
+                        }
+                        .sortedWith(
+                            compareBy<NormalizedCourse> { it.start }
+                                .thenBy { itemToColumnIndex[it] ?: 0 }
+                        )
+                        .map { it.raw }
+                        .ifEmpty { listOf(cw) }
 
                     result.add(
                         MergedCourseBlock(
@@ -218,7 +223,7 @@ object CourseMergeUtils {
                             needsProportionalRendering = (mode == ScheduleModeProto.TIME_24H_MODE) || cw.course.isCustomTime,
                             isVisualDemoted = !isCurrentWeekActive,
                             nonActiveRanges = listOf(myColumnIndex.toFloat() to totalSubColumns.toFloat()),
-                            clusterCourses = sortedClusterCourses
+                            clusterCourses = directOverlapCourses
                         )
                     )
                 }

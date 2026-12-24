@@ -148,20 +148,12 @@ fun CourseBlock(
     val textAlign = if (style.textAlignCenterHorizontal) TextAlign.Center else TextAlign.Start
 
     val showStackBadge = isStackTop && conflictCount > 1
-    val showCourseContent = stackCount <= 1 || isStackTop || isFloating
     // 角标只占用顶部横带，避免压缩文字宽度导致窄列逐字竖排
-    val badgeTopPadding = if (showStackBadge) 16.dp else 0.dp
+    val badgeTopPadding = if (showStackBadge) 18.dp else 0.dp
 
     // 选中捏起时，增加三维物理阴影
     val floatingShadowModifier = if (isFloating) {
         Modifier.shadow(elevation = 8.dp, shape = shape, clip = false)
-    } else {
-        Modifier
-    }
-
-    // 堆叠格先铺一层不透明底色，避免课程块透明度把下层课程透出来
-    val stackOpacityBacking = if (stackCount > 1 && (isStackTop || isFloating)) {
-        Modifier.background(MaterialTheme.colorScheme.surface)
     } else {
         Modifier
     }
@@ -172,56 +164,53 @@ fun CourseBlock(
             .fillMaxSize()
             .then(borderModifier)
             .clip(shape)
-            .then(stackOpacityBacking)
             .background(color = blockColor)
     ) {
-        if (showCourseContent) {
-            // 课程文字内容容器
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(style.courseBlockInnerPadding)
-                    .padding(top = badgeTopPadding),
-                horizontalAlignment = horizontalAlignment,
-                verticalArrangement = verticalArrangement
-            ) {
-                if (timeTextToShow != null) {
-                    Text(
-                        text = timeTextToShow,
-                        fontSize = s10,
-                        color = secondaryTextColor,
-                        fontWeight = FontWeight.SemiBold,
-                        textAlign = textAlign,
-                        style = TextStyle(lineHeight = 1.em)
-                    )
-                }
-
+        // 课程文字内容容器
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(style.courseBlockInnerPadding)
+                .padding(top = badgeTopPadding),
+            horizontalAlignment = horizontalAlignment,
+            verticalArrangement = verticalArrangement
+        ) {
+            if (timeTextToShow != null) {
                 Text(
-                    text = course.name,
-                    fontSize = s13,
-                    fontWeight = FontWeight.Bold,
-                    color = textColor,
-                    overflow = TextOverflow.Ellipsis,
+                    text = timeTextToShow,
+                    fontSize = s10,
+                    color = secondaryTextColor,
+                    fontWeight = FontWeight.SemiBold,
                     textAlign = textAlign,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false),
-                    style = TextStyle(lineHeight = 1.2.em)
+                    style = TextStyle(lineHeight = 1.em)
                 )
+            }
 
-                if (!style.hideTeacher) {
-                    val teacher = course.teacher
-                    if (teacher.isNotBlank()) {
-                        Text(text = teacher, fontSize = s10, color = textColor, textAlign = textAlign, overflow = TextOverflow.Ellipsis, style = TextStyle(lineHeight = 1.em))
-                    }
+            Text(
+                text = course.name,
+                fontSize = s13,
+                fontWeight = FontWeight.Bold,
+                color = textColor,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = textAlign,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false),
+                style = TextStyle(lineHeight = 1.2.em)
+            )
+
+            if (!style.hideTeacher) {
+                val teacher = course.teacher
+                if (teacher.isNotBlank()) {
+                    Text(text = teacher, fontSize = s10, color = textColor, textAlign = textAlign, overflow = TextOverflow.Ellipsis, style = TextStyle(lineHeight = 1.em))
                 }
+            }
 
-                if (!style.hideLocation) {
-                    val position = course.position
-                    if (position.isNotBlank()) {
-                        val prefix = if (style.removeLocationAt) "" else "@"
-                        Text(text = "$prefix$position", fontSize = s10, color = textColor, textAlign = textAlign, overflow = TextOverflow.Ellipsis, style = TextStyle(lineHeight = 1.em))
-                    }
+            if (!style.hideLocation) {
+                val position = course.position
+                if (position.isNotBlank()) {
+                    val prefix = if (style.removeLocationAt) "" else "@"
+                    Text(text = "$prefix$position", fontSize = s10, color = textColor, textAlign = textAlign, overflow = TextOverflow.Ellipsis, style = TextStyle(lineHeight = 1.em))
                 }
             }
         }
@@ -267,8 +256,8 @@ private fun BoxScope.StackBadge(
     Box(
         modifier = Modifier
             .align(Alignment.TopEnd)
-            .padding(top = 3.dp, end = 3.dp)
-            .size(20.dp)
+            .padding(top = 2.dp, end = 2.dp)
+            .size(24.dp)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -281,12 +270,14 @@ private fun BoxScope.StackBadge(
     ) {
         Text(
             text = "+$hiddenCount",
-            fontSize = 8.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = textColor.copy(alpha = 0.78f),
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Bold,
+            color = textColor,
             style = TextStyle(lineHeight = 1.em),
             modifier = Modifier
-                .padding(top = 3.dp, end = 3.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(textColor.copy(alpha = 0.14f))
+                .padding(horizontal = 4.dp, vertical = 1.5.dp)
                 .clearAndSetSemantics {}
         )
     }

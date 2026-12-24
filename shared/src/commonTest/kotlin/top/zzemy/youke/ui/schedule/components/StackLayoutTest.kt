@@ -1,19 +1,32 @@
 package top.zzemy.youke.ui.schedule.components
 
+import androidx.compose.ui.graphics.Color
 import top.zzemy.youke.data.db.main.Course
 import top.zzemy.youke.data.db.main.CourseWeek
 import top.zzemy.youke.data.db.main.CourseWithWeeks
 import top.zzemy.youke.data.model.StackClusterOrder
+import top.zzemy.youke.ui.components.toStackOrderEntry
 import top.zzemy.youke.ui.schedule.model.MergedCourseBlock
 import top.zzemy.youke.ui.schedule.util.StackOrderUtils
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class StackLayoutTest {
 
-    private fun courseWithWeeks(id: String, name: String, weeks: List<Int>): CourseWithWeeks {
+    private fun courseWithWeeks(
+        id: String,
+        name: String,
+        weeks: List<Int>,
+        day: Int = 1,
+        startSection: Int? = 1,
+        endSection: Int? = 2,
+        isCustomTime: Boolean = false,
+        customStartTime: String? = null,
+        customEndTime: String? = null
+    ): CourseWithWeeks {
         return CourseWithWeeks(
             course = Course(
                 id = id,
@@ -21,11 +34,12 @@ class StackLayoutTest {
                 name = name,
                 teacher = "老师",
                 position = "教室",
-                day = 1,
-                startSection = 1,
-                endSection = 2,
-                customStartTime = null,
-                customEndTime = null,
+                day = day,
+                startSection = startSection,
+                endSection = endSection,
+                isCustomTime = isCustomTime,
+                customStartTime = customStartTime,
+                customEndTime = customEndTime,
                 colorInt = 0
             ),
             weeks = weeks.map { CourseWeek(courseId = id, weekNumber = it) }
@@ -35,15 +49,20 @@ class StackLayoutTest {
     private fun block(
         course: CourseWithWeeks,
         isDemoted: Boolean,
-        cluster: List<CourseWithWeeks>
+        cluster: List<CourseWithWeeks>,
+        day: Int = 1,
+        startSection: Float = 0f,
+        endSection: Float = 1f,
+        subColumn: Float = 0f,
+        totalColumns: Float = 1f
     ): MergedCourseBlock {
         return MergedCourseBlock(
-            day = 1,
-            startSection = 0f,
-            endSection = 1f,
+            day = day,
+            startSection = startSection,
+            endSection = endSection,
             courses = listOf(course),
             isVisualDemoted = isDemoted,
-            nonActiveRanges = listOf(0f to 1f),
+            nonActiveRanges = listOf(subColumn to totalColumns),
             clusterCourses = cluster
         )
     }
@@ -107,5 +126,163 @@ class StackLayoutTest {
         assertEquals(1, firstItem.stackRank)
         assertEquals(2, secondItem.conflictCount)
         assertEquals(2, secondItem.stackCount)
+    }
+
+    @Test
+    fun transitiveOverlapDoesNotMergeNonOverlappingCoursesIntoSameStack() {
+        val math = courseWithWeeks("math", "高等数学", listOf(10), day = 3, startSection = 3, endSection = 4)
+        val ai = courseWithWeeks("ai", "人工智能", listOf(10), day = 3, startSection = 3, endSection = 5)
+        val exam = courseWithWeeks(
+            id = "exam",
+            name = "[考试] C语言阶段考试",
+            weeks = listOf(10),
+            day = 3,
+            startSection = null,
+            endSection = null,
+            isCustomTime = true,
+            customStartTime = "12:00",
+            customEndTime = "13:15"
+        )
+        // 即使上游传入了包含三者的传递 cluster，堆叠布局也只把真正互叠的 math+ai 分为一组
+        val transitiveCluster = listOf(math, ai, exam)
+        val merged = listOf(
+            block(math, isDemoted = false, cluster = transitiveCluster, day = 3, startSection = 2f, endSection = 4f, subColumn = 0f, totalColumns = 2f),
+            block(ai, isDemoted = false, cluster = transitiveCluster, day = 3, startSection = 2f, endSection = 5f, subColumn = 1f, totalColumns = 2f),
+            block(exam, isDemoted = false, cluster = transitiveCluster, day = 3, startSection = 4.667f, endSection = 5f, subColumn = 0f, totalColumns = 2f)
+        )
+
+        val defaultStacked = calculateSingleSchedulables(
+            mergedCourses = merged,
+            firstDayOfWeek = 1,
+            showWeekends = true,
+            stackConflictCourses = true
+        )
+        val mathDefault = defaultStacked.single { it.courseWrapper.course.id == "math" }
+        val aiDefault = defaultStacked.single { it.courseWrapper.course.id == "ai" }
+        val examDefault = defaultStacked.single { it.courseWrapper.course.id == "exam" }
+
+        assertEquals(2, mathDefault.stackCount)
+        assertEquals(2, mathDefault.conflictCount)
+        assertEquals(mathDefault.stackClusterKey, aiDefault.stackClusterKey)
+        assertEquals(setOf("math", "ai"), mathDefault.parentBlock.clusterCourses.map { it.course.id }.toSet())
+
+        // 考试仅与 ai 第 5 节尾重叠，不应被串进 math 的堆叠组或徽标
+        assertEquals(1, examDefault.stackCount)
+        assertEquals(1, examDefault.conflictCount)
+        assertFalse(examDefault.isStackTop)
+        assertEquals("", examDefault.stackClusterKey)
+        assertEquals(listOf("exam"), examDefault.parentBlock.clusterCourses.map { it.course.id })
+        // 默认 top 为 math(3-4)，不与 exam 重叠，因此各自独占全宽
+        assertEquals(1, mathDefault.subColumnCount)
+        assertEquals(1, examDefault.subColumnCount)
+
+        // 若用户把 ai(3-5) 置顶，ai 与 exam 在第 5 节重叠，二者应并排分列显示而非堆叠混组
+        val aiTopOrder = StackClusterOrder(
+            clusterKey = StackOrderUtils.clusterKey(3, listOf("math", "ai")),
+            courseIds = listOf("ai", "math")
+        )
+        val aiTopStacked = calculateSingleSchedulables(
+            mergedCourses = merged,
+            firstDayOfWeek = 1,
+            showWeekends = true,
+            stackConflictCourses = true,
+            stackClusterOrders = listOf(aiTopOrder)
+        )
+        val aiTopItem = aiTopStacked.single { it.courseWrapper.course.id == "ai" }
+        val examSideItem = aiTopStacked.single { it.courseWrapper.course.id == "exam" }
+
+        assertTrue(aiTopItem.isStackTop)
+        assertEquals(2, aiTopItem.conflictCount)
+        assertEquals(2, aiTopItem.subColumnCount)
+        assertEquals(2, examSideItem.subColumnCount)
+        assertNotEquals(aiTopItem.subColumnIndex, examSideItem.subColumnIndex)
+    }
+
+    @Test
+    fun nonStackedSideBySideLayoutIsPreserved() {
+        val math = courseWithWeeks("math", "高等数学", listOf(10), day = 3, startSection = 3, endSection = 4)
+        val ai = courseWithWeeks("ai", "人工智能", listOf(10), day = 3, startSection = 3, endSection = 5)
+        val exam = courseWithWeeks("exam", "[考试] C语言阶段考试", listOf(10), day = 3, startSection = null, endSection = null, isCustomTime = true, customStartTime = "12:00", customEndTime = "13:15")
+        val merged = listOf(
+            block(math, isDemoted = false, cluster = listOf(math, ai), day = 3, startSection = 2f, endSection = 4f, subColumn = 0f, totalColumns = 2f),
+            block(ai, isDemoted = false, cluster = listOf(math, ai, exam), day = 3, startSection = 2f, endSection = 5f, subColumn = 1f, totalColumns = 2f),
+            block(exam, isDemoted = false, cluster = listOf(ai, exam), day = 3, startSection = 4.667f, endSection = 5f, subColumn = 0f, totalColumns = 2f)
+        )
+
+        val items = calculateSingleSchedulables(
+            mergedCourses = merged,
+            firstDayOfWeek = 1,
+            showWeekends = true,
+            stackConflictCourses = false
+        )
+        val mathItem = items.single { it.courseWrapper.course.id == "math" }
+        val aiItem = items.single { it.courseWrapper.course.id == "ai" }
+        val examItem = items.single { it.courseWrapper.course.id == "exam" }
+
+        assertEquals(0, mathItem.subColumnIndex)
+        assertEquals(2, mathItem.subColumnCount)
+        assertEquals(1, aiItem.subColumnIndex)
+        assertEquals(2, aiItem.subColumnCount)
+        assertEquals(0, examItem.subColumnIndex)
+        assertEquals(2, examItem.subColumnCount)
+        assertTrue(items.all { it.stackCount == 1 && !it.isStackTop })
+    }
+
+    @Test
+    fun directOverlapWithScheduleEventProducesConflictBadgeAndCleanPopupEntries() {
+        val ai = courseWithWeeks("ai", "人工智能", listOf(10), day = 3, startSection = 3, endSection = 5)
+        val exam = courseWithWeeks(
+            id = "exam",
+            name = "[考试] C语言阶段考试",
+            weeks = listOf(10),
+            day = 3,
+            startSection = null,
+            endSection = null,
+            isCustomTime = true,
+            customStartTime = "12:00",
+            customEndTime = "13:15"
+        )
+        val items = calculateSingleSchedulables(
+            mergedCourses = listOf(
+                block(ai, isDemoted = false, cluster = listOf(ai, exam), day = 3, startSection = 2f, endSection = 5f),
+                block(exam, isDemoted = false, cluster = listOf(ai, exam), day = 3, startSection = 4.667f, endSection = 5f)
+            ),
+            firstDayOfWeek = 1,
+            showWeekends = true,
+            stackConflictCourses = true
+        )
+
+        val top = items.single { it.isStackTop }
+        assertEquals(2, top.stackCount)
+        assertEquals(2, top.conflictCount)
+
+        val popupEntries = top.parentBlock.clusterCourses.map { wrapper ->
+            wrapper.course.toStackOrderEntry(dayText = "周三", sectionSuffix = "节", color = Color.Gray)
+        }
+        assertEquals(listOf("ai", "exam"), popupEntries.map { it.courseId })
+        assertEquals(listOf("周三 · 3-5节", "周三 · 12:00 - 13:15"), popupEntries.map { it.subtitle })
+    }
+
+    @Test
+    fun separateTimeSlotsWithSameCourseIdsDoNotMergeIntoOneStack() {
+        val morningA = courseWithWeeks("a", "课程A", listOf(1), day = 1, startSection = 1, endSection = 2)
+        val morningB = courseWithWeeks("b", "课程B", listOf(1), day = 1, startSection = 1, endSection = 2)
+        val afternoonA = courseWithWeeks("a", "课程A", listOf(1), day = 1, startSection = 6, endSection = 7)
+        val afternoonB = courseWithWeeks("b", "课程B", listOf(1), day = 1, startSection = 6, endSection = 7)
+
+        val items = calculateSingleSchedulables(
+            mergedCourses = listOf(
+                block(morningA, isDemoted = false, cluster = listOf(morningA, morningB), day = 1, startSection = 0f, endSection = 2f),
+                block(morningB, isDemoted = false, cluster = listOf(morningA, morningB), day = 1, startSection = 0f, endSection = 2f),
+                block(afternoonA, isDemoted = false, cluster = listOf(afternoonA, afternoonB), day = 1, startSection = 5f, endSection = 7f),
+                block(afternoonB, isDemoted = false, cluster = listOf(afternoonA, afternoonB), day = 1, startSection = 5f, endSection = 7f)
+            ),
+            firstDayOfWeek = 1,
+            showWeekends = true,
+            stackConflictCourses = true
+        )
+
+        assertTrue(items.all { it.stackCount == 2 && it.conflictCount == 2 })
+        assertEquals(2, items.count { it.isStackTop })
     }
 }

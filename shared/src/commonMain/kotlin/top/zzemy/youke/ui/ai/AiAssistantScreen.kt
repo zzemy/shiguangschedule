@@ -88,7 +88,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -103,6 +102,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -215,6 +215,7 @@ fun AiAssistantScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val inputFocusRequester = remember { FocusRequester() }
     @Suppress("DEPRECATION")
     val clipboardManager = LocalClipboardManager.current
@@ -231,8 +232,6 @@ fun AiAssistantScreen(
     var editingEventCandidateId by rememberSaveable { mutableStateOf<String?>(null) }
     var editingChangeMessageId by rememberSaveable { mutableStateOf<String?>(null) }
     var editingChangeItemId by rememberSaveable { mutableStateOf<String?>(null) }
-    var hasInputFocus by remember { mutableStateOf(false) }
-    var restoreFocusAfterSend by remember { mutableStateOf(false) }
     var previousMessageCount by remember { mutableIntStateOf(uiState.messages.size) }
     var previousIsSending by remember { mutableStateOf(uiState.isSending) }
     val todayDate = remember { Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date }
@@ -335,7 +334,6 @@ fun AiAssistantScreen(
     LaunchedEffect(uiState.messages.size, uiState.isSending, isImeVisible, showSettings) {
         val msgCount = uiState.messages.size
         val startedSending = uiState.isSending && !previousIsSending
-        val finishedSending = previousIsSending && !uiState.isSending
         val userSentNew = msgCount > previousMessageCount &&
             uiState.messages.lastOrNull()?.sender == ChatSender.USER
         val assistantAddedNew = msgCount > previousMessageCount &&
@@ -348,20 +346,15 @@ fun AiAssistantScreen(
                     listState.animateScrollToItem(totalItems - 1)
                 }
             }
-            if (finishedSending &&
-                restoreFocusAfterSend &&
-                !showPrivacyDialog &&
-                !showClearConfirmDialog &&
-                editingEventTarget == null &&
-                editingCourseChangeTarget == null
-            ) {
-                restoreFocusAfterSend = false
-                runCatching { inputFocusRequester.requestFocus() }
-            }
         }
 
         previousMessageCount = msgCount
         previousIsSending = uiState.isSending
+    }
+
+    val dismissInputKeyboard: () -> Unit = {
+        focusManager.clearFocus()
+        keyboardController?.hide()
     }
 
     val dispatchSend: (String?) -> Unit = { overrideText ->
@@ -369,9 +362,7 @@ fun AiAssistantScreen(
             val textToSend = (overrideText ?: uiState.inputText).trim()
             val hasImageToSend = overrideText == null && uiState.pendingImage != null
             if (textToSend.isNotEmpty() || hasImageToSend) {
-                if (overrideText == null && hasInputFocus) {
-                    restoreFocusAfterSend = true
-                }
+                dismissInputKeyboard()
                 if (!aiAvailability.privacyAcknowledged) {
                     pendingActionType = "SEND"
                     pendingActionMessageId = null
@@ -387,6 +378,7 @@ fun AiAssistantScreen(
 
     val dispatchRetryMessage: (String) -> Unit = { messageId ->
         if (!uiState.isSending) {
+            dismissInputKeyboard()
             if (!aiAvailability.privacyAcknowledged) {
                 pendingActionType = "RETRY"
                 pendingActionMessageId = messageId
@@ -401,6 +393,7 @@ fun AiAssistantScreen(
 
     val dispatchReRecognizeMessage: (String) -> Unit = { messageId ->
         if (!uiState.isSending) {
+            dismissInputKeyboard()
             if (!aiAvailability.privacyAcknowledged) {
                 pendingActionType = "RERECOGNIZE"
                 pendingActionMessageId = messageId
@@ -676,6 +669,7 @@ fun AiAssistantScreen(
                             } else {
                                 viewModel.fillPrompt(item.prompt)
                                 runCatching { inputFocusRequester.requestFocus() }
+                                keyboardController?.show()
                             }
                         }
                     )
@@ -687,7 +681,6 @@ fun AiAssistantScreen(
                         pendingImage = uiState.pendingImage,
                         isSending = uiState.isSending,
                         focusRequester = inputFocusRequester,
-                        onFocusChanged = { hasInputFocus = it },
                         onInputTextChanged = viewModel::onInputTextChanged,
                         onPickImage = {
                             if (aiImagePicker.isSupported) {
@@ -1071,7 +1064,6 @@ private fun ChatInputBar(
     pendingImage: AiPickedImage?,
     isSending: Boolean,
     focusRequester: FocusRequester,
-    onFocusChanged: (Boolean) -> Unit,
     onInputTextChanged: (String) -> Unit,
     onPickImage: () -> Unit,
     onClearPendingImage: () -> Unit,
@@ -1227,7 +1219,6 @@ private fun ChatInputBar(
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(focusRequester)
-                            .onFocusChanged { onFocusChanged(it.isFocused) }
                             .onPreviewKeyEvent { event ->
                                 val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
                                 if (isEnter && event.type == KeyEventType.KeyDown) {

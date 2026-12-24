@@ -514,15 +514,23 @@ fun calculateSingleSchedulables(
                 val stackRank = stackLayout?.rank ?: 0
                 val isStacked = stackCount > 1
                 val stackClusterKey = stackLayout?.clusterKey.orEmpty()
+                val effectiveParentBlock = if (stackLayout != null) {
+                    block.copy(
+                        courses = listOf(course),
+                        clusterCourses = stackLayout.groupCourses
+                    )
+                } else {
+                    block.copy(courses = listOf(course))
+                }
 
                 list.add(object : ISingleSchedulable {
                     override val columnIndex = displayIdx
-                    override val subColumnIndex = if (isStacked) 0 else layoutInfo.first.toInt()
-                    override val subColumnCount = if (isStacked) 1 else layoutInfo.second.toInt()
+                    override val subColumnIndex = stackLayout?.subColumnIndex ?: layoutInfo.first.toInt()
+                    override val subColumnCount = stackLayout?.subColumnCount ?: layoutInfo.second.toInt()
                     override val startSection = block.startSection
                     override val endSection = block.endSection
                     override val courseWrapper = course
-                    override val parentBlock = block.copy(courses = listOf(course))
+                    override val parentBlock = effectiveParentBlock
                     override val stackRank = stackRank
                     override val stackCount = stackCount
                     override val conflictCount = conflictCount
@@ -535,50 +543,206 @@ fun calculateSingleSchedulables(
     return list
 }
 
+private const val OVERLAP_EPSILON = 0.01f
+
 private data class StackLayout(
     val rank: Int,
     val totalCount: Int,
     val conflictCount: Int,
+    val clusterKey: String,
+    val subColumnIndex: Int,
+    val subColumnCount: Int,
+    val groupCourses: List<CourseWithWeeks>
+)
+
+private data class StackGroup(
+    val ordered: List<IndexedValue<MergedCourseBlock>>,
     val clusterKey: String
 )
 
+private fun blocksOverlap(a: MergedCourseBlock, b: MergedCourseBlock): Boolean {
+    return a.startSection < b.endSection - OVERLAP_EPSILON &&
+        a.endSection > b.startSection + OVERLAP_EPSILON
+}
+
 /**
- * 冲突簇按 “课程 ID 集合 + 星期” 分组，再按本周是否生效与用户顺序分配层级。
- *
- * - 本周生效的课程永远排在非本周课程之上，置顶也不能让非本周课程覆盖本周课程；
- * - 角标只统计本周真正同时生效的课程，单双周不同地点的课程不会误判为冲突；
- * - 使用块下标作为 key，避免同一课程 ID 对应多个时间段时被覆盖。
+ * 启用冲突堆叠时，按单日内的“两两直接重叠团（clique）”划分堆叠组，避免传递重叠把不交叠的课程串进同一堆叠：
+ * 1. 通过扫描线端点集合寻找最大互叠子集（优先成员更多、重叠区间更长、本周生效课程更多者）；
+ * 2. 组内按“本周生效优先 + 用户显式顺序 + 原始顺序”决定顶层课程；
+ * 3. 若某堆叠组的顶层课程仍与其他组（未堆叠到一起的部分重叠课程）在时间上重叠，再为这些组分配并排子列。
  */
 private fun buildStackLayouts(
     mergedCourses: List<MergedCourseBlock>,
     stackClusterOrders: List<StackClusterOrder>
 ): Map<Int, StackLayout> {
-    val grouped = mergedCourses.withIndex().groupBy { (_, block) ->
-        val clusterIds = block.clusterCourses
-            .map { it.course.id }
-            .ifEmpty { listOfNotNull(block.courses.firstOrNull()?.course?.id) }
-        StackOrderUtils.clusterKey(block.day, clusterIds)
-    }
-
     val result = mutableMapOf<Int, StackLayout>()
-    grouped.forEach { (clusterKey, cluster) ->
-        if (cluster.size <= 1) return@forEach
 
+    mergedCourses.withIndex()
+        .filter { (_, block) -> block.courses.isNotEmpty() }
+        .groupBy { (_, block) -> block.day }
+        .forEach { (day, dailyBlocks) ->
+            val groups = partitionMutualOverlapCliques(day, dailyBlocks, stackClusterOrders)
+            val subColumnMap = assignGroupSubColumns(groups)
+
+            groups.forEachIndexed { groupIndex, group ->
+                val (subColIdx, subColCount) = subColumnMap[groupIndex] ?: (0 to 1)
+                val conflictCount = group.ordered.count { (_, block) -> !block.isVisualDemoted }
+                val groupCourses = group.ordered.mapNotNull { (_, block) -> block.courses.firstOrNull() }
+                val clusterKey = if (group.ordered.size > 1) group.clusterKey else ""
+
+                group.ordered.forEachIndexed { rank, (blockIndex, _) ->
+                    result[blockIndex] = StackLayout(
+                        rank = rank,
+                        totalCount = group.ordered.size,
+                        conflictCount = conflictCount,
+                        clusterKey = clusterKey,
+                        subColumnIndex = subColIdx,
+                        subColumnCount = subColCount,
+                        groupCourses = groupCourses
+                    )
+                }
+            }
+        }
+
+    return result
+}
+
+private fun partitionMutualOverlapCliques(
+    day: Int,
+    dailyBlocks: List<IndexedValue<MergedCourseBlock>>,
+    stackClusterOrders: List<StackClusterOrder>
+): List<StackGroup> {
+    val remaining = dailyBlocks.toMutableList()
+    val groups = mutableListOf<StackGroup>()
+
+    while (remaining.isNotEmpty()) {
+        val isolated = remaining.filter { candidate ->
+            remaining.none { other ->
+                other.index != candidate.index && blocksOverlap(candidate.value, other.value)
+            }
+        }
+        if (isolated.isNotEmpty()) {
+            isolated.forEach { item ->
+                val id = item.value.courses.firstOrNull()?.course?.id.orEmpty()
+                groups.add(
+                    StackGroup(
+                        ordered = listOf(item),
+                        clusterKey = StackOrderUtils.clusterKey(day, listOf(id))
+                    )
+                )
+            }
+            remaining.removeAll(isolated.toSet())
+            continue
+        }
+
+        val candidateCliques = remaining
+            .map { anchor ->
+                val point = anchor.value.startSection
+                remaining.filter { item ->
+                    item.value.startSection <= point &&
+                        item.value.endSection > point + OVERLAP_EPSILON
+                }
+            }
+            .filter { it.size >= 2 }
+
+        if (candidateCliques.isEmpty()) {
+            remaining.forEach { item ->
+                val id = item.value.courses.firstOrNull()?.course?.id.orEmpty()
+                groups.add(
+                    StackGroup(
+                        ordered = listOf(item),
+                        clusterKey = StackOrderUtils.clusterKey(day, listOf(id))
+                    )
+                )
+            }
+            break
+        }
+
+        val bestClique = candidateCliques.maxWith(
+            compareBy<List<IndexedValue<MergedCourseBlock>>> { it.size }
+                .thenBy { clique ->
+                    val maxStart = clique.maxOf { it.value.startSection }
+                    val minEnd = clique.minOf { it.value.endSection }
+                    (minEnd - maxStart).coerceAtLeast(0f)
+                }
+                .thenBy { clique -> clique.count { !it.value.isVisualDemoted } }
+                .thenByDescending { clique -> clique.minOf { it.value.startSection } }
+                .thenByDescending { clique -> clique.minOf { it.index } }
+        )
+
+        val defaultSorted = bestClique.sortedWith(
+            compareBy<IndexedValue<MergedCourseBlock>> { it.value.startSection }
+                .thenBy { it.value.nonActiveRanges.firstOrNull()?.first ?: 0f }
+                .thenBy { it.index }
+        )
+        val clusterIds = defaultSorted.mapNotNull { it.value.courses.firstOrNull()?.course?.id }
+        val clusterKey = StackOrderUtils.clusterKey(day, clusterIds)
         val ordered = StackOrderUtils.sortByStackOrder(
-            items = cluster,
+            items = defaultSorted,
             explicitOrderIds = StackOrderUtils.findClusterOrder(stackClusterOrders, clusterKey),
             idOf = { (_, block) -> block.courses.firstOrNull()?.course?.id.orEmpty() },
             isDemoted = { (_, block) -> block.isVisualDemoted }
         )
-        val conflictCount = cluster.count { (_, block) -> !block.isVisualDemoted }
 
-        ordered.forEachIndexed { index, (blockIndex, _) ->
-            result[blockIndex] = StackLayout(
-                rank = index,
-                totalCount = ordered.size,
-                conflictCount = conflictCount,
-                clusterKey = clusterKey
-            )
+        groups.add(StackGroup(ordered = ordered, clusterKey = clusterKey))
+        remaining.removeAll(bestClique.toSet())
+    }
+
+    return groups
+}
+
+private fun assignGroupSubColumns(groups: List<StackGroup>): Map<Int, Pair<Int, Int>> {
+    if (groups.isEmpty()) return emptyMap()
+
+    val indexedGroups = groups.withIndex().sortedWith(
+        compareBy<IndexedValue<StackGroup>> { it.value.ordered.first().value.startSection }
+            .thenByDescending {
+                val top = it.value.ordered.first().value
+                top.endSection - top.startSection
+            }
+            .thenBy { it.index }
+    )
+
+    val components = mutableListOf<MutableList<IndexedValue<StackGroup>>>()
+    for (entry in indexedGroups) {
+        val topBlock = entry.value.ordered.first().value
+        val targetComponent = components.find { component ->
+            component.any { existing ->
+                blocksOverlap(topBlock, existing.value.ordered.first().value)
+            }
+        }
+        if (targetComponent != null) {
+            targetComponent.add(entry)
+        } else {
+            components.add(mutableListOf(entry))
+        }
+    }
+
+    val result = mutableMapOf<Int, Pair<Int, Int>>()
+    for (component in components) {
+        val columnEnds = mutableListOf<Float>()
+        val assignedColumns = mutableMapOf<Int, Int>()
+
+        for (entry in component) {
+            val topBlock = entry.value.ordered.first().value
+            var colIdx = -1
+            for (i in columnEnds.indices) {
+                if (columnEnds[i] <= topBlock.startSection + OVERLAP_EPSILON) {
+                    colIdx = i
+                    columnEnds[i] = topBlock.endSection
+                    break
+                }
+            }
+            if (colIdx == -1) {
+                columnEnds.add(topBlock.endSection)
+                colIdx = columnEnds.size - 1
+            }
+            assignedColumns[entry.index] = colIdx
+        }
+
+        val totalColumns = columnEnds.size.coerceAtLeast(1)
+        for (entry in component) {
+            result[entry.index] = (assignedColumns[entry.index] ?: 0) to totalColumns
         }
     }
     return result

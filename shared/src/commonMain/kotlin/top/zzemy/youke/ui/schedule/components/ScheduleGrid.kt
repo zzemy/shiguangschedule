@@ -20,7 +20,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
@@ -52,7 +51,7 @@ fun ScheduleGrid(
     Box(modifier.fillMaxSize()) {
         val density = LocalDensity.current
 
-        LaunchedEffect(viewState.mergedCourses) {
+        LaunchedEffect(viewState.mergedCourses, style.stackConflictCourses) {
             state.resetAllStates()
             actions.onHoldStateChanged(false)
         }
@@ -86,12 +85,17 @@ fun ScheduleGrid(
                 stackClusterOrders = style.stackClusterOrders
             )
         }
+        val visibleSchedulables = remember(singleSchedulables, style.stackConflictCourses) {
+            if (style.stackConflictCourses) {
+                singleSchedulables.filter { it.stackCount <= 1 || it.isStackTop }
+            } else {
+                singleSchedulables
+            }
+        }
         val sectionHeightPx = with(density) { style.sectionHeight.toPx() }
 
         var activeDragHour by remember { mutableStateOf<Int?>(null) }
         var activeDragMinuteStr by remember { mutableStateOf<String?>(null) }
-
-        val expandedStackKey = state.expandedItem?.stackClusterKey.orEmpty()
 
         if (is24HourMode && state.expandedItem != null) {
             val currentTargetSection = when {
@@ -209,26 +213,20 @@ fun ScheduleGrid(
 
                     Layout(
                     content = {
-                        singleSchedulables.forEach { item ->
+                        visibleSchedulables.forEach { item ->
                             val isExpanded = state.expandedItem != null && state.expandedItem?.parentBlock === item.parentBlock
-
-                            val hideStackBackCard = expandedStackKey.isNotEmpty() &&
-                                item.stackClusterKey == expandedStackKey &&
-                                item !== state.expandedItem
 
                             Box(
                                 modifier = Modifier
                                     .padding(style.courseBlockOuterPadding)
-                                    .alpha(if (hideStackBackCard) 0f else 1f)
                                     .zIndex(
                                         if (isExpanded) 100f
                                         else if (item.stackCount > 1) (item.stackCount - item.stackRank).toFloat()
                                         else 0f
                                     )
                                     .then(
-                                        when {
-                                            hideStackBackCard -> Modifier
-                                            !isExpanded -> Modifier.pointerInput(item) {
+                                        if (!isExpanded) {
+                                            Modifier.pointerInput(item) {
                                                 detectTapGestures(
                                                     onTap = { actions.onCourseBlockClicked(item.parentBlock) },
                                                     onLongPress = {
@@ -237,7 +235,8 @@ fun ScheduleGrid(
                                                     }
                                                 )
                                             }
-                                            else -> Modifier.pointerInput(item) {
+                                        } else {
+                                            Modifier.pointerInput(item) {
                                                 detectTapGestures(onTap = { state.expandedItem = null; actions.onHoldStateChanged(false) })
                                             }
                                         }
@@ -426,7 +425,7 @@ fun ScheduleGrid(
                     val minGapPx = if (is24HourMode) 0f else with(density) { 30.dp.toPx() }
 
                     val placeables = measurables.mapIndexed { index, measurable ->
-                        val item = singleSchedulables[index]
+                        val item = visibleSchedulables[index]
                         val isExpanded = state.expandedItem != null && state.expandedItem?.parentBlock === item.parentBlock
 
                         val originalHeightPx = ((item.endSection - item.startSection) * sectionHeightPx).toInt()
@@ -450,7 +449,7 @@ fun ScheduleGrid(
 
                     layout(constraints.maxWidth, constraints.maxHeight) {
                         placeables.forEachIndexed { index, placeable ->
-                            val item = singleSchedulables[index]
+                            val item = visibleSchedulables[index]
                             val isExpanded = state.expandedItem != null && state.expandedItem?.parentBlock === item.parentBlock
                             val isMoving = state.activeMoveIntent != null && state.activeMoveIntent?.parentBlock === item.parentBlock
 
