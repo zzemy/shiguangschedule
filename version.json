@@ -1,20 +1,20 @@
 {
-  "tag_name": "v3.0.8",
-  "version_name": "3.0.8",
-  "body": "**Full Changelog**: https://github.com/zzemy/youke/compare/v3.0.7...v3.0.8",
-  "html_url": "https://github.com/zzemy/youke/releases/tag/v3.0.8",
+  "tag_name": "v3.0.9",
+  "version_name": "3.0.9",
+  "body": "**Full Changelog**: https://github.com/zzemy/youke/compare/v3.0.8...v3.0.9",
+  "html_url": "https://github.com/zzemy/youke/releases/tag/v3.0.9",
   "assets": [
     {
-      "name": "youke-v3.0.8-arm64-v8a-release.apk",
-      "browser_download_url": "https://github.com/zzemy/youke/releases/download/v3.0.8/youke-v3.0.8-arm64-v8a-release.apk"
+      "name": "youke-v3.0.9-arm64-v8a-release.apk",
+      "browser_download_url": "https://github.com/zzemy/youke/releases/download/v3.0.9/youke-v3.0.9-arm64-v8a-release.apk"
     },
     {
-      "name": "youke-v3.0.8-armeabi-v7a-release.apk",
-      "browser_download_url": "https://github.com/zzemy/youke/releases/download/v3.0.8/youke-v3.0.8-armeabi-v7a-release.apk"
+      "name": "youke-v3.0.9-armeabi-v7a-release.apk",
+      "browser_download_url": "https://github.com/zzemy/youke/releases/download/v3.0.9/youke-v3.0.9-armeabi-v7a-release.apk"
     },
     {
-      "name": "youke-v3.0.8-x86_64-release.apk",
-      "browser_download_url": "https://github.com/zzemy/youke/releases/download/v3.0.8/youke-v3.0.8-x86_64-release.apk"
+      "name": "youke-v3.0.9-x86_64-release.apk",
+      "browser_download_url": "https://github.com/zzemy/youke/releases/download/v3.0.9/youke-v3.0.9-x86_64-release.apk"
     }
   ]
 }
