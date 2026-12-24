@@ -106,7 +106,8 @@ object CourseImportExport {
         val customEndTime: String? = null,
         val color: Int? = null,
         val remark: String? = null,
-        val credit: Float? = null
+        val credit: Float? = null,
+        val courseCode: String? = null
     )
 
     // 导出时使用的 JSON 模型
@@ -132,7 +133,8 @@ object CourseImportExport {
         val customEndTime: String? = null,
         val color: Int,
         val remark: String? = null,
-        val credit: Float? = null
+        val credit: Float? = null,
+        val courseCode: String? = null
     )
 
     // 导入和导出都通用的时间段模型

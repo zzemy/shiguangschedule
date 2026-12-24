@@ -1922,7 +1922,13 @@ class ExamCenterViewModel(
         if (tableId.isBlank()) return emptyList()
         return courseTableRepository.getCoursesWithWeeksByTableId(tableId)
             .first()
-            .map { ExamMatcher.MyCourse(name = it.course.name, teacher = it.course.teacher) }
+            .map {
+                ExamMatcher.MyCourse(
+                    name = it.course.name,
+                    teacher = it.course.teacher,
+                    courseCode = it.course.courseCode
+                )
+            }
             .distinct()
     }
 

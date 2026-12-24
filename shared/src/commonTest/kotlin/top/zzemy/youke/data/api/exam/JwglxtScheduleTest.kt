@@ -636,4 +636,103 @@ class JwglxtScheduleTest {
         assertEquals(2, mathCourses.size)
         assertEquals(mathCourses[0].course.colorInt, mathCourses[1].course.colorInt)
     }
+
+    @Test
+    fun planJwglxtScheduleImport_writesCourseCodeAndBackfillsLegacyNullCourseWithoutDuplicates() {
+        val legacyWithoutCode = CourseWithWeeks(
+            course = Course(
+                id = "c-legacy-no-code",
+                courseTableId = "table-1",
+                name = "大学英语",
+                teacher = "张老师",
+                position = "教2-101",
+                day = 1,
+                startSection = 1,
+                endSection = 2,
+                isCustomTime = false,
+                customStartTime = null,
+                customEndTime = null,
+                colorInt = 2,
+                courseCode = null
+            ),
+            weeks = (1..16).map { CourseWeek("c-legacy-no-code", it) }
+        )
+        val existingWithSameCode = CourseWithWeeks(
+            course = Course(
+                id = "c-has-code",
+                courseTableId = "table-1",
+                name = "线性代数",
+                teacher = "李老师",
+                position = "教3-201",
+                day = 2,
+                startSection = 3,
+                endSection = 4,
+                isCustomTime = false,
+                customStartTime = null,
+                customEndTime = null,
+                colorInt = 4,
+                courseCode = "MA1002"
+            ),
+            weeks = (1..16).map { CourseWeek("c-has-code", it) }
+        )
+
+        val entries = listOf(
+            // 其它字段完全一致，仅旧课程 courseCode = null -> 应走更新补齐 courseCode 且不新建
+            JwglxtScheduleEntry(
+                courseName = "大学英语",
+                teacher = "张老师",
+                classroom = "教2-101",
+                weekday = 1,
+                startSection = 1,
+                endSection = 2,
+                weeks = (1..16).toSet(),
+                weekText = "1-16周",
+                courseCode = "  LX1021F6S  "
+            ),
+            // 已有相同 courseCode 且其余一致 -> 跳过
+            JwglxtScheduleEntry(
+                courseName = "线性代数",
+                teacher = "李老师",
+                classroom = "教3-201",
+                weekday = 2,
+                startSection = 3,
+                endSection = 4,
+                weeks = (1..16).toSet(),
+                weekText = "1-16周",
+                courseCode = "MA1002"
+            ),
+            // 新课程 -> 写入 trim 后的 courseCode
+            JwglxtScheduleEntry(
+                courseName = "数据结构",
+                teacher = "王老师",
+                classroom = "教4-105",
+                weekday = 4,
+                startSection = 5,
+                endSection = 6,
+                weeks = (1..16).toSet(),
+                weekText = "1-16周",
+                courseCode = " B080010 "
+            )
+        )
+
+        var seq = 0
+        val plan = planJwglxtScheduleImport(
+            entries = entries,
+            existingCourses = listOf(legacyWithoutCode, existingWithSameCode),
+            courseTableId = "table-1",
+            idGenerator = { "new-${++seq}" }
+        )
+
+        assertEquals(1, plan.skippedCount)
+        assertEquals(1, plan.updatedCount)
+        assertEquals(1, plan.insertedCount)
+
+        val backfilled = plan.toUpdate.single()
+        assertEquals("c-legacy-no-code", backfilled.course.id)
+        assertEquals("LX1021F6S", backfilled.course.courseCode)
+
+        val inserted = plan.toInsert.single()
+        assertEquals("new-1", inserted.course.id)
+        assertEquals("B080010", inserted.course.courseCode)
+    }
 }

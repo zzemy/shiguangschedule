@@ -40,4 +40,5 @@ data class Course(
     val colorInt: Int, // 课程卡片的颜色索引
     val remark: String? = null, // 课程备注信息，限 300 字以内
     val credit: Float? = null, // 课程学分
+    val courseCode: String? = null, // 课程代码，例如 "LX1021F6S"
 )

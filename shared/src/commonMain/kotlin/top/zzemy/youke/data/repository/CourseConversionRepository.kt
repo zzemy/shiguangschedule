@@ -186,7 +186,8 @@ class CourseConversionRepository(
                     customEndTime = jsonCourse.customEndTime,
                     colorInt = courseIndex,
                     remark = jsonCourse.remark?.take(300),
-                    credit = jsonCourse.credit
+                    credit = jsonCourse.credit,
+                    courseCode = jsonCourse.courseCode?.trim()?.takeIf { it.isNotEmpty() }
                 )
             )
 
@@ -393,7 +394,8 @@ class CourseConversionRepository(
                 customStartTime = course.customStartTime,
                 customEndTime = course.customEndTime,
                 remark = course.remark,
-                credit = course.credit
+                credit = course.credit,
+                courseCode = course.courseCode
             )
         }
 

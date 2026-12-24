@@ -44,7 +44,8 @@ data class CourseScheme(
     val customStartTime: String = "08:00",
     val customEndTime: String = "09:35",
     val weeks: Set<Int> = emptySet(),
-    val colorIndex: Int = 0
+    val colorIndex: Int = 0,
+    val courseCode: String? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -170,7 +171,8 @@ class AddEditCourseViewModel(
                                     customStartTime = cw.course.customStartTime.orEmpty(),
                                     customEndTime = cw.course.customEndTime.orEmpty(),
                                     weeks = cw.weeks.map { it.weekNumber }.toSet(),
-                                    colorIndex = cw.course.colorInt.coerceIn(0, currentColorMaps.size - 1)
+                                    colorIndex = cw.course.colorInt.coerceIn(0, currentColorMaps.size - 1),
+                                    courseCode = cw.course.courseCode
                                 )
                             }.sortedWith(schemeComparator())
                         }
@@ -317,7 +319,8 @@ class AddEditCourseViewModel(
                     isCustomTime = scheme.isCustomTime,
                     customStartTime = if (scheme.isCustomTime) scheme.customStartTime else null,
                     customEndTime = if (scheme.isCustomTime) scheme.customEndTime else null,
-                    colorInt = scheme.colorIndex
+                    colorInt = scheme.colorIndex,
+                    courseCode = scheme.courseCode
                 )
                 courseTableRepository.upsertCourse(course, scheme.weeks.toList())
             }

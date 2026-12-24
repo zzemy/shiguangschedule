@@ -254,6 +254,7 @@ internal fun planJwglxtScheduleImport(
         val newWeeks = entry.weeks.filter { it > 0 }.distinct().sorted()
         val newWeeksSet = newWeeks.toSet()
         val newCredit = entry.credit?.trim()?.toFloatOrNull()
+        val newCourseCode = entry.courseCode?.trim()?.takeIf { it.isNotEmpty() }
         val newRemark: String? = null
 
         val existing = existingByKey[key]
@@ -265,6 +266,8 @@ internal fun planJwglxtScheduleImport(
             val sameSections = !existing.course.isCustomTime &&
                 existing.course.startSection == startSec &&
                 existing.course.endSection == endSec
+            val resolvedCourseCode = newCourseCode ?: existing.course.courseCode
+            val sameCourseCode = existing.course.courseCode == resolvedCourseCode
             val existingRemark = existing.course.remark?.trim()?.takeIf { it.isNotEmpty() }
             val legacyRemarkForEntry = listOfNotNull(
                 entry.campus?.trim()?.takeIf { it.isNotEmpty() },
@@ -288,7 +291,7 @@ internal fun planJwglxtScheduleImport(
                 }
             }
 
-            if (samePosition && sameTeacher && sameWeeks && sameSections && !hasLegacyRemark && existingColorValid) {
+            if (samePosition && sameTeacher && sameWeeks && sameSections && sameCourseCode && !hasLegacyRemark && existingColorValid) {
                 skippedCount++
             } else {
                 val resolvedRemark = newRemark ?: if (hasLegacyRemark) null else existing.course.remark
@@ -305,7 +308,8 @@ internal fun planJwglxtScheduleImport(
                     customEndTime = null,
                     colorInt = resolvedExistingColor,
                     remark = resolvedRemark,
-                    credit = newCredit ?: existing.course.credit
+                    credit = newCredit ?: existing.course.credit,
+                    courseCode = resolvedCourseCode
                 )
                 val updatedPlan = PlannedCourseUpsert(course = updatedCourse, weeks = newWeeks)
                 if (key in toInsertMap) {
@@ -340,7 +344,8 @@ internal fun planJwglxtScheduleImport(
                 customEndTime = null,
                 colorInt = assignedColor,
                 remark = newRemark,
-                credit = newCredit
+                credit = newCredit,
+                courseCode = newCourseCode
             )
             val insertPlan = PlannedCourseUpsert(course = newCourse, weeks = newWeeks)
             toInsertMap[key] = insertPlan
