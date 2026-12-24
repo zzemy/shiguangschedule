@@ -28,8 +28,8 @@ android {
         applicationId = "top.zzemy.youke"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 109
-        versionName = "3.0.9"
+        versionCode = 110
+        versionName = "3.0.10"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
