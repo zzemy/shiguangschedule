@@ -15,6 +15,7 @@ import top.zzemy.youke.data.db.main.ScheduleEvent
 import top.zzemy.youke.data.db.main.TimeSlot
 import top.zzemy.youke.data.nlp.AiAssistantIntent
 import top.zzemy.youke.data.nlp.AiEventEditDraft
+import top.zzemy.youke.data.nlp.AiLocalScheduleResponder
 import top.zzemy.youke.data.nlp.AiParsedCourseChange
 import top.zzemy.youke.data.nlp.AiPreviewEditor
 import top.zzemy.youke.data.nlp.AiScheduleApplier
@@ -24,7 +25,9 @@ import top.zzemy.youke.data.nlp.AiScheduleParseException
 import top.zzemy.youke.data.nlp.AiSchedulePromptBuilder
 import top.zzemy.youke.data.nlp.CourseChangePlanner
 import top.zzemy.youke.data.nlp.CourseChangePreviewItem
+import top.zzemy.youke.data.nlp.DayScheduleContext
 import top.zzemy.youke.data.nlp.EmptyClassroomIntentParser
+import top.zzemy.youke.data.nlp.LocalScheduleQueryType
 import top.zzemy.youke.data.nlp.ResolvedEmptyClassroomQuery
 import top.zzemy.youke.data.nlp.SmartScheduleParser
 import top.zzemy.youke.data.repository.AiConfigRepository
@@ -50,6 +53,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.isoDayNumber
@@ -471,15 +475,7 @@ class AiAssistantViewModel(
         attachedImage: AiPickedImage?,
         clearInput: Boolean
     ) {
-        val rawHistory = _uiState.value.messages
-            .filter { !it.isError && (it.text.isNotBlank() || it.imageBitmap != null) }
-            .map { msg ->
-                val msgText = msg.text.ifBlank { "[用户发送了一张图片]" }
-                when (msg.sender) {
-                    ChatSender.USER -> AiChatMessage.user(msgText)
-                    ChatSender.ASSISTANT -> AiChatMessage.assistant(msgText)
-                }
-            }
+        val rawHistory = buildHistoryMessages(_uiState.value.messages)
         val historySnapshot = AiScheduleRecognizer.trimConversationHistory(
             history = rawHistory,
             maxMessages = HISTORY_MESSAGE_LIMIT
@@ -524,11 +520,6 @@ class AiAssistantViewModel(
                 }
                 val tableName = table?.name
                 val hasCourseTable = tableId.isNotBlank() && table != null
-                val allCourses = if (hasCourseTable) {
-                    courseTableRepository.getCoursesWithWeeksByTableId(tableId).first()
-                } else {
-                    emptyList()
-                }
                 val isHoliday = settings.holidays.any { it.isHoliday && it.dates.contains(today) }
                 val todayCourses = if (hasCourseTable && currentWeek != null && !isHoliday) {
                     courseTableRepository.getCoursesForDay(tableId, currentWeek, today.dayOfWeek.isoDayNumber).first()
@@ -540,14 +531,108 @@ class AiAssistantViewModel(
                 } else {
                     emptyList()
                 }
-                val allExams = if (hasCourseTable) {
-                    scheduleEventRepository.getAllExams(tableId)
-                } else {
-                    emptyList()
-                }
                 val todayStr = today.toString()
                 val todayEvents = if (hasCourseTable) {
                     scheduleEventRepository.getEventsForDateFlow(tableId, todayStr).first()
+                } else {
+                    emptyList()
+                }
+
+                val localQueryType = if (attachedImage == null) {
+                    AiLocalScheduleResponder.classifyQuery(trimmed)
+                } else {
+                    null
+                }
+                if (localQueryType != null) {
+                    val aiSnapshot = aiConfigRepository.getSnapshot()
+                    if (aiSnapshot.decryptionError) {
+                        throw AiClientException.InvalidConfig("本地保存的 API Key 解密失败，请前往 AI 设置重新保存")
+                    }
+                    if (!aiSnapshot.config.enabled) {
+                        throw AiClientException.InvalidConfig("AI 智能识别未开启，请先前往 AI 设置启用")
+                    }
+                    val todayContext = DayScheduleContext(
+                        date = today,
+                        week = currentWeek,
+                        courses = todayCourses,
+                        events = todayEvents,
+                        timeSlots = timeSlots,
+                        hasCourseTable = hasCourseTable,
+                        isHoliday = isHoliday,
+                        semesterStartDate = semesterStartDate
+                    )
+                    val tomorrowContext = if (localQueryType == LocalScheduleQueryType.TOMORROW_SCHEDULE ||
+                        localQueryType == LocalScheduleQueryType.TOMORROW_CONFLICT
+                    ) {
+                        val tomorrow = LocalDate.fromEpochDays(today.toEpochDays() + 1)
+                        val totalWeeks = config?.semesterTotalWeeks ?: 20
+                        val firstDayOfWeek = config?.firstDayOfWeek ?: DayOfWeek.MONDAY.isoDayNumber
+                        val tomorrowWeek = appSettingsRepository.getWeekIndexAtDate(
+                            targetDate = tomorrow,
+                            startDateStr = config?.semesterStartDate,
+                            firstDayOfWeekInt = firstDayOfWeek
+                        )?.takeIf { it in 1..totalWeeks }
+                        val isTomorrowHoliday = settings.holidays.any { it.isHoliday && it.dates.contains(tomorrow) }
+                        val tomorrowCourses = if (hasCourseTable && tomorrowWeek != null && !isTomorrowHoliday) {
+                            courseTableRepository.getCoursesForDay(tableId, tomorrowWeek, tomorrow.dayOfWeek.isoDayNumber).first()
+                        } else {
+                            emptyList()
+                        }
+                        val tomorrowEvents = if (hasCourseTable) {
+                            scheduleEventRepository.getEventsForDateFlow(tableId, tomorrow.toString()).first()
+                        } else {
+                            emptyList()
+                        }
+                        val tomorrowSlots = if (hasCourseTable) {
+                            timeScheduleRepository.observeEffectiveTimeSlots(tableId, tomorrow).first()
+                        } else {
+                            emptyList()
+                        }
+                        DayScheduleContext(
+                            date = tomorrow,
+                            week = tomorrowWeek,
+                            courses = tomorrowCourses,
+                            events = tomorrowEvents,
+                            timeSlots = tomorrowSlots,
+                            hasCourseTable = hasCourseTable,
+                            isHoliday = isTomorrowHoliday,
+                            semesterStartDate = semesterStartDate
+                        )
+                    } else {
+                        null
+                    }
+                    val localReply = AiLocalScheduleResponder.tryAnswer(
+                        input = trimmed,
+                        todayContext = todayContext,
+                        tomorrowContext = tomorrowContext
+                    )
+                    if (localReply != null) {
+                        if (activeSendToken != requestToken || conversationEpoch != capturedEpoch) {
+                            return@launch
+                        }
+                        val assistantMessage = AssistantChatMessage(
+                            id = Uuid.random().toString(),
+                            sender = ChatSender.ASSISTANT,
+                            text = localReply,
+                            timestamp = currentTimeHHmm()
+                        )
+                        _uiState.update { state ->
+                            state.copy(
+                                messages = state.messages + assistantMessage,
+                                isSending = false
+                            )
+                        }
+                        return@launch
+                    }
+                }
+
+                val allCourses = if (hasCourseTable) {
+                    courseTableRepository.getCoursesWithWeeksByTableId(tableId).first()
+                } else {
+                    emptyList()
+                }
+                val allExams = if (hasCourseTable) {
+                    scheduleEventRepository.getAllExams(tableId)
                 } else {
                     emptyList()
                 }
@@ -1145,6 +1230,47 @@ class AiAssistantViewModel(
     private fun currentTimeHHmm(): String {
         val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).time
         return "${now.hour.toString().padStart(2, '0')}:${now.minute.toString().padStart(2, '0')}"
+    }
+
+    internal fun buildHistoryMessages(messages: List<AssistantChatMessage>): List<AiChatMessage> {
+        val pairs = mutableListOf<AiChatMessage>()
+        var pendingUser: AssistantChatMessage? = null
+        for (msg in messages) {
+            if (msg.isError) {
+                pendingUser = null
+                continue
+            }
+            when (msg.sender) {
+                ChatSender.USER -> {
+                    if (msg.text.isNotBlank() || msg.imageBitmap != null) {
+                        pendingUser = msg
+                    } else {
+                        pendingUser = null
+                    }
+                }
+                ChatSender.ASSISTANT -> {
+                    val user = pendingUser
+                    pendingUser = null
+                    val replyText = msg.text.trim()
+                    if (user != null && replyText.isNotEmpty()) {
+                        val userText = user.text.trim().ifBlank { "[用户发送了一张图片]" }
+                        val intent = when {
+                            msg.classroomQuery != null -> "EMPTY_CLASSROOM"
+                            msg.events.isNotEmpty() || msg.courseChanges.isNotEmpty() -> "SCHEDULE_OR_CHANGE"
+                            else -> "CHAT"
+                        }
+                        pairs += AiChatMessage.user(userText)
+                        pairs += AiChatMessage.assistant(
+                            AiScheduleRecognizer.formatAssistantHistoryJson(
+                                reply = replyText,
+                                intent = intent
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        return pairs
     }
 
     private data class SummarySnapshot(

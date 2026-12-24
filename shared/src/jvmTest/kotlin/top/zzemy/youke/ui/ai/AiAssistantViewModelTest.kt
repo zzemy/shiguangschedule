@@ -287,7 +287,7 @@ class AiAssistantViewModelTest {
         }
         try {
             val vm = harness.viewModel
-            vm.sendMessage("今天有什么课？")
+            vm.sendMessage("下周以及近期有什么考试安排？")
             waitUntil { !vm.uiState.value.isSending && vm.uiState.value.messages.size == 2 }
 
             val errMsg = vm.uiState.value.messages.last()
@@ -296,7 +296,7 @@ class AiAssistantViewModelTest {
             assertTrue(errMsg.text.contains("模型名"))
 
             mode.set(1)
-            vm.sendMessage("今天有什么课？")
+            vm.sendMessage("下周以及近期有什么考试安排？")
             waitUntil { !vm.uiState.value.isSending && vm.uiState.value.messages.size == 4 }
             val okMsg = vm.uiState.value.messages.last()
             assertFalse(okMsg.isError)
@@ -509,6 +509,74 @@ class AiAssistantViewModelTest {
                 val retriedReply = vm.uiState.value.messages[3]
                 assertFalse(retriedReply.isError)
                 assertEquals("图片重试识别成功", retriedReply.text)
+            } finally {
+                harness.close()
+            }
+        }
+
+    @Test
+    fun localFastPathAndMultiTurnHistory_answersLocallyEvenWhenApiDownAndFormatsHistoryAsJson(): Unit =
+        runBlocking {
+            val capturedBodies = mutableListOf<String>()
+            val mode = AtomicInteger(0)
+            val harness = createHarness { reqBody, _ ->
+                capturedBodies.add(reqBody)
+                if (mode.get() == 0) {
+                    500 to """{"error":{"message":"upstream down"}}"""
+                } else {
+                    200 to """{"choices":[{"message":{"content":"{\"intent\":\"CHAT\",\"reply\":\"今天常规课表里没有 Python，晚上补课有 Python 实验课。\",\"events\":[],\"courseChanges\":[]}"}}]}"""
+                }
+            }
+            try {
+                val vm = harness.viewModel
+                // 即使远端模型 500 不可用，今天课程/冲突查询仍走本地确定性回答（不发 HTTP）
+                vm.sendMessage("今天有什么课？")
+                waitUntil { !vm.uiState.value.isSending && vm.uiState.value.messages.size == 2 }
+                val todayReply = vm.uiState.value.messages.last()
+                assertFalse(todayReply.isError)
+                assertEquals(0, capturedBodies.size)
+
+                vm.sendMessage("今天有没有冲突？")
+                waitUntil { !vm.uiState.value.isSending && vm.uiState.value.messages.size == 4 }
+                val conflictReply = vm.uiState.value.messages.last()
+                assertFalse(conflictReply.isError)
+                assertTrue(conflictReply.text.contains("没有时间冲突"))
+                assertEquals(0, capturedBodies.size)
+
+                // 模拟一次失败的 AI 请求（不得混入后续对话历史）
+                mode.set(0)
+                vm.sendMessage("失败的问题")
+                waitUntil { !vm.uiState.value.isSending && vm.uiState.value.messages.size == 6 }
+                assertTrue(vm.uiState.value.messages.last().isError)
+
+                // 后续发送非快路径追问，历史应只包含有效对话且 assistant 为规范 JSON 摘要，当前消息最后且完整
+                mode.set(1)
+                capturedBodies.clear()
+                vm.sendMessage("常规课今天没有 py 吧")
+                waitUntil { !vm.uiState.value.isSending && vm.uiState.value.messages.size == 8 }
+                val followUpReply = vm.uiState.value.messages.last()
+                assertFalse(followUpReply.isError)
+                assertTrue(followUpReply.text.contains("没有 Python"))
+                assertEquals(1, capturedBodies.size)
+                val reqJson = capturedBodies.single()
+                assertFalse(reqJson.contains("失败的问题"))
+                assertTrue(reqJson.contains("\\\"intent\\\":\\\"CHAT\\\""))
+                assertTrue(reqJson.endsWith("\"content\":\"常规课今天没有 py 吧\"}],\"response_format\":{\"type\":\"json_object\"},\"temperature\":0.2}"))
+
+                // AI 未开启时，快路径仍遵守开启校验提示前往设置
+                harness.aiConfigRepository.saveConfig(
+                    enabled = false,
+                    baseUrl = "https://api.deepseek.com",
+                    model = "deepseek-chat",
+                    newApiKey = null,
+                    wifiOnly = false,
+                    timeoutSeconds = 30
+                )
+                vm.sendMessage("今天有什么课？")
+                waitUntil { !vm.uiState.value.isSending && vm.uiState.value.messages.size == 10 }
+                val disabledMsg = vm.uiState.value.messages.last()
+                assertTrue(disabledMsg.isError)
+                assertTrue(disabledMsg.showConfigureAiAction)
             } finally {
                 harness.close()
             }

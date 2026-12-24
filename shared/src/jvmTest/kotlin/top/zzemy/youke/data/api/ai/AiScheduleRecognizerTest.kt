@@ -186,9 +186,206 @@ class AiScheduleRecognizerTest {
         assertTrue(trimmed.sumOf { it.text.orEmpty().length } <= 2_050)
         assertTrue(trimmed.none { it.role == AiChatMessage.ROLE_SYSTEM })
         assertTrue(trimmed.all { it.imageUrls.isEmpty() })
+        assertEquals(AiChatMessage.ROLE_USER, trimmed.first().role)
         assertTrue(trimmed.last().text!!.startsWith("消息12:"))
         assertTrue(trimmed.last().text!!.endsWith("…"))
+
+        // JSON 摘要形式的历史 assistant 消息截断后仍应保持合法 JSON
+        val longAssistantJson = AiScheduleRecognizer.formatAssistantHistoryJson(
+            reply = "课程安排：" + "高数".repeat(400),
+            intent = "CHAT",
+            maxTotalChars = 1_200
+        )
+        val trimmedJsonHistory = AiScheduleRecognizer.trimConversationHistory(
+            history = listOf(
+                AiChatMessage.user("今天有什么课"),
+                AiChatMessage.assistant(longAssistantJson)
+            ),
+            maxItemChars = 200
+        )
+        assertEquals(2, trimmedJsonHistory.size)
+        val assistantMsgText = trimmedJsonHistory[1].text!!
+        assertTrue(assistantMsgText.length <= 200)
+        assertTrue(assistantMsgText.startsWith("{") && assistantMsgText.endsWith("}"))
+        assertTrue(AiScheduleRecognizer.extractAssistantReplyFromHistory(assistantMsgText).endsWith("…"))
     }
+
+    @Test
+    fun isRepeatedReply_detectsRepeatsWithoutFalsePositivesOnGreetingsOrFollowUps() {
+        val prev = "[补课] Python 实验课 18:30-20:10（第10-11节）@计算机学科楼108；今天日程：12:30 年级大会。"
+        assertTrue(AiScheduleRecognizer.isRepeatedReply(prev, prev))
+        assertTrue(
+            AiScheduleRecognizer.isRepeatedReply(
+                prev,
+                "好的，[补课] Python 实验课 18:30-20:10（第10-11节）@计算机学科楼108，今天日程 12:30 年级大会"
+            )
+        )
+        assertFalse(AiScheduleRecognizer.isRepeatedReply(prev, "你好！请问有什么可以帮您？"))
+        assertFalse(
+            AiScheduleRecognizer.isRepeatedReply(
+                "今天（12月24日）共3节课：线性代数（1-2节）、计算机图形学（3-4节）、C语言（8-9节）。",
+                "明天（12月25日）共2节课：操作系统（3-4节）、大学物理（6-7节）。"
+            )
+        )
+        assertFalse(
+            AiScheduleRecognizer.isRepeatedReply(
+                "今天第16周没有Python课。",
+                "明天第16周没有Python课。"
+            )
+        )
+        assertFalse(
+            AiScheduleRecognizer.isRepeatedReply(
+                prev,
+                "今天常规课表里没有 Python 课程，晚上 10-11 节是补课的 Python 实验课。"
+            )
+        )
+    }
+
+    @Test
+    fun chatWithAssistant_retriesOnceOnRepeatAndFallsBackLocallyIfStillRepeating(): Unit =
+        runBlocking {
+            val mode = AtomicInteger(0)
+            val requestCount = AtomicInteger(0)
+            val capturedBodies = mutableListOf<String>()
+
+            val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+            server.createContext("/") { exchange ->
+                val reqBody = exchange.requestBody.use { it.readBytes().toString(Charsets.UTF_8) }
+                capturedBodies.add(reqBody)
+                val callNum = requestCount.incrementAndGet()
+
+                val replyText = when (mode.get()) {
+                    // 0: 第一次复读，第二次恢复正常回答
+                    0 -> if (callNum == 1) {
+                        "[补课] Python 实验课 18:30-20:10（第10-11节）@计算机学科楼108；今天日程：12:30 年级大会。"
+                    } else {
+                        "今天常规课表里没有 Python 课程，晚上 10-11 节是补课的 Python 实验课。"
+                    }
+                    // 1: 两次都复读 -> 不得无限重试，切换为本地确定性澄清
+                    1 -> "[补课] Python 实验课 18:30-20:10（第10-11节）@计算机学科楼108；今天日程：12:30 年级大会。"
+                    // 2: 正常追问“那明天呢” -> 不误判重复，仅请求 1 次
+                    else -> "明天（12月25日）第3-4节有操作系统。"
+                }
+                val escaped = replyText.replace("\"", "\\\"")
+                val body = """{"choices":[{"message":{"content":"{\"intent\":\"CHAT\",\"reply\":\"$escaped\",\"events\":[],\"courseChanges\":[]}"}}]}"""
+                    .toByteArray(Charsets.UTF_8)
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(200, body.size.toLong())
+                exchange.responseBody.use { it.write(body) }
+            }
+            server.start()
+
+            val httpClient = HttpClient {
+                expectSuccess = false
+                install(HttpTimeout) {
+                    requestTimeoutMillis = 5_000
+                    connectTimeoutMillis = 5_000
+                    socketTimeoutMillis = 5_000
+                }
+            }
+            try {
+                val port = server.address.port
+                val config = AiConfig(
+                    enabled = true,
+                    baseUrl = "http://127.0.0.1:$port",
+                    model = "test-model",
+                    apiKey = "test-key",
+                    wifiOnly = false,
+                    timeoutSeconds = 10
+                )
+                val recognizer = AiScheduleRecognizer(
+                    aiConfigRepository = AiConfigRepository(FakePreferencesDataStore(), SecureCrypto()),
+                    openAiCompatibleClient = OpenAiCompatibleClient(
+                        networkPolicyChecker = NetworkPolicyChecker(),
+                        httpClient = httpClient
+                    )
+                )
+                val prevReply = "[补课] Python 实验课 18:30-20:10（第10-11节）@计算机学科楼108；今天日程：12:30 年级大会。"
+                val history = listOf(
+                    AiChatMessage.user("今天有什么课？"),
+                    AiChatMessage.assistant(AiScheduleRecognizer.formatAssistantHistoryJson(prevReply))
+                )
+                val regularCourse = top.zzemy.youke.data.db.main.CourseWithWeeks(
+                    course = top.zzemy.youke.data.db.main.Course(
+                        id = "c-1",
+                        courseTableId = "t-1",
+                        name = "线性代数",
+                        teacher = "李老师",
+                        position = "教2-101",
+                        day = 4,
+                        startSection = 1,
+                        endSection = 2,
+                        isCustomTime = false,
+                        customStartTime = null,
+                        customEndTime = null,
+                        colorInt = 1
+                    ),
+                    weeks = listOf(top.zzemy.youke.data.db.main.CourseWeek("c-1", 17))
+                )
+                val makeup = ScheduleEvent(
+                    id = "m-1",
+                    courseTableId = "t-1",
+                    title = "Python 实验课",
+                    type = "MAKEUP",
+                    date = "2026-12-24",
+                    startTime = "18:30",
+                    endTime = "20:10",
+                    location = "计算机学科楼108"
+                )
+
+                // 0: 复读自动重试一次成功
+                mode.set(0)
+                requestCount.set(0)
+                capturedBodies.clear()
+                val recovered = recognizer.chatWithAssistantWithConfig(
+                    config = config,
+                    userMessage = "常规课今天没有 py 吧",
+                    conversationHistory = history,
+                    today = LocalDate(2026, 12, 24),
+                    currentWeek = 17,
+                    todayCourses = listOf(regularCourse),
+                    todayEvents = listOf(makeup)
+                )
+                assertEquals(2, requestCount.get())
+                assertTrue(capturedBodies[1].contains("不要重复上一条回答"))
+                assertTrue(recovered.reply.contains("没有 Python 课程"))
+
+                // 1: 连续两次复读 -> 最多重试 1 次（总计 2 次请求），并用本地数据替代复读文本
+                mode.set(1)
+                requestCount.set(0)
+                val fallback = recognizer.chatWithAssistantWithConfig(
+                    config = config,
+                    userMessage = "我是说今天没有常规课的 Python 课吧",
+                    conversationHistory = history,
+                    today = LocalDate(2026, 12, 24),
+                    currentWeek = 17,
+                    todayCourses = listOf(regularCourse),
+                    todayEvents = listOf(makeup)
+                )
+                assertEquals(2, requestCount.get())
+                assertFalse(AiScheduleRecognizer.isRepeatedReply(prevReply, fallback.reply))
+                assertTrue(fallback.reply.contains("今天常规课表里没有 Python 相关课程"))
+                assertTrue(fallback.reply.contains("[补课] Python 实验课"))
+
+                // 2: 正常追问不误判，仅请求 1 次
+                mode.set(2)
+                requestCount.set(0)
+                val followUp = recognizer.chatWithAssistantWithConfig(
+                    config = config,
+                    userMessage = "那明天呢",
+                    conversationHistory = history,
+                    today = LocalDate(2026, 12, 24),
+                    currentWeek = 17,
+                    todayCourses = listOf(regularCourse),
+                    todayEvents = listOf(makeup)
+                )
+                assertEquals(1, requestCount.get())
+                assertEquals("明天（12月25日）第3-4节有操作系统。", followUp.reply)
+            } finally {
+                httpClient.close()
+                server.stop(0)
+            }
+        }
 
     @Test
     fun openAiClient_handlesErrorMappingsFallbackOversizedAndRedactsSecrets(): Unit = runBlocking {

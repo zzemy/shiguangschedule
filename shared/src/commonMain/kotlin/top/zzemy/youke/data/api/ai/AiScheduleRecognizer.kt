@@ -17,7 +17,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
 import org.koin.core.annotation.Single
+import top.zzemy.youke.data.nlp.AiAssistantIntent
+import top.zzemy.youke.data.nlp.AiLocalScheduleResponder
+import top.zzemy.youke.data.nlp.DayScheduleContext
 import kotlin.time.Clock
 
 /**
@@ -213,7 +222,7 @@ class AiScheduleRecognizer(
         }
 
         val examsForMatching = if (allExams.isNotEmpty()) allExams else upcomingExams
-        val refined = AiSchedulePostProcessor.refineAssistant(
+        var refined = AiSchedulePostProcessor.refineAssistant(
             parsed = parsed,
             inputText = trimmedInput,
             today = today,
@@ -223,10 +232,78 @@ class AiScheduleRecognizer(
             existingExams = examsForMatching
         )
 
+        val previousUserText = trimmedHistory.lastOrNull { it.role == AiChatMessage.ROLE_USER }?.text
+        val previousAssistantReply = trimmedHistory.lastOrNull { it.role == AiChatMessage.ROLE_ASSISTANT }
+            ?.text
+            ?.let { extractAssistantReplyFromHistory(it) }
+
+        val userChanged = previousUserText != null &&
+            normalizeForRepeatCheck(previousUserText) != normalizeForRepeatCheck(trimmedInput)
+        val shouldCheckRepeat = trimmedInput.isNotBlank() &&
+            userChanged &&
+            previousAssistantReply != null &&
+            refined.events.isEmpty() &&
+            refined.courseChanges.isEmpty() &&
+            refined.intent != AiAssistantIntent.EMPTY_CLASSROOM
+
+        if (shouldCheckRepeat && isRepeatedReply(previousAssistantReply, refined.reply)) {
+            val antiRepeatMessages = messages + listOf(
+                AiChatMessage.assistant(formatAssistantHistoryJson(refined.reply, refined.intent.name)),
+                AiChatMessage.user(
+                    "不要重复上一条回答，请只回答用户最新问题：「$trimmedInput」。" +
+                        "请严格仅输出一个合法的 JSON 对象（包含 intent、reply、emptyClassroomQuery、events、courseChanges）。"
+                )
+            )
+            val retriedCandidate = runCatching {
+                val retryRaw = openAiCompatibleClient.complete(
+                    config = config,
+                    messages = antiRepeatMessages,
+                    jsonMode = true,
+                    temperature = 0.2
+                )
+                val retryParsed = AiAssistantResponseParser.parse(retryRaw).getOrThrow()
+                AiSchedulePostProcessor.refineAssistant(
+                    parsed = retryParsed,
+                    inputText = trimmedInput,
+                    today = today,
+                    semesterStartDate = semesterStartDate,
+                    currentWeek = currentWeek,
+                    coursesWithWeeks = allCourses,
+                    existingExams = examsForMatching
+                )
+            }.getOrNull()
+
+            refined = if (retriedCandidate != null && !isRepeatedReply(previousAssistantReply, retriedCandidate.reply)) {
+                retriedCandidate
+            } else {
+                val localFallbackReply = AiLocalScheduleResponder.buildAntiRepeatLocalFallback(
+                    userMessage = trimmedInput,
+                    todayContext = DayScheduleContext(
+                        date = today,
+                        week = currentWeek,
+                        courses = todayCourses,
+                        events = todayEvents,
+                        timeSlots = timeSlots,
+                        hasCourseTable = hasCourseTable,
+                        isHoliday = isHoliday,
+                        semesterStartDate = semesterStartDate
+                    )
+                )
+                val base = retriedCandidate ?: refined
+                base.copy(
+                    intent = AiAssistantIntent.CHAT,
+                    reply = localFallbackReply,
+                    events = emptyList(),
+                    courseChanges = emptyList(),
+                    emptyClassroomParams = null
+                )
+            }
+        }
+
         if (refined.isPlainTextFallback &&
             refined.events.isEmpty() &&
             refined.courseChanges.isEmpty() &&
-            refined.intent != top.zzemy.youke.data.nlp.AiAssistantIntent.EMPTY_CLASSROOM &&
+            refined.intent != AiAssistantIntent.EMPTY_CLASSROOM &&
             (validImages.isNotEmpty() || looksLikeScheduleEditRequest(trimmedInput))
         ) {
             val softHint = "（未识别到可直接应用的课表变更或日程条目；如需修改课表或添加日程，请补充明确课程名、日期/周次与节次后重试。）"
@@ -352,6 +429,171 @@ class AiScheduleRecognizer(
         const val MAX_HISTORY_TOTAL_CHARS = 4_000
         const val MAX_HISTORY_ITEM_CHARS = 800
 
+        private val historyJson = Json {
+            ignoreUnknownKeys = true
+            isLenient = true
+        }
+
+        /**
+         * 将历史助手回复格式化为规范 JSON 摘要（`{"intent":"...","reply":"..."}`），
+         * 与系统要求的 JSON 输出格式保持一致，避免模型把纯文本历史当成可续写正文。
+         */
+        fun formatAssistantHistoryJson(
+            reply: String,
+            intent: String = "CHAT",
+            maxTotalChars: Int = MAX_HISTORY_ITEM_CHARS
+        ): String {
+            val normalizedIntent = intent.trim().ifEmpty { "CHAT" }
+            val cleanReply = reply.trim()
+            if (maxTotalChars <= 32) {
+                return buildJsonObject {
+                    put("intent", normalizedIntent)
+                    put("reply", "")
+                }.toString()
+            }
+
+            var candidateReply = cleanReply
+            var serialized = buildJsonObject {
+                put("intent", normalizedIntent)
+                put("reply", candidateReply)
+            }.toString()
+
+            if (serialized.length <= maxTotalChars) {
+                return serialized
+            }
+
+            val overhead = serialized.length - candidateReply.length
+            var maxReplyLen = (maxTotalChars - overhead - 1).coerceAtLeast(16)
+            while (maxReplyLen > 0) {
+                val clipped = candidateReply.take(maxReplyLen).trimEnd() + "…"
+                serialized = buildJsonObject {
+                    put("intent", normalizedIntent)
+                    put("reply", clipped)
+                }.toString()
+                if (serialized.length <= maxTotalChars) {
+                    return serialized
+                }
+                maxReplyLen = (maxReplyLen - (serialized.length - maxTotalChars).coerceAtLeast(8)).coerceAtLeast(0)
+            }
+            return buildJsonObject {
+                put("intent", normalizedIntent)
+                put("reply", "…")
+            }.toString()
+        }
+
+        /**
+         * 从历史 assistant 消息中提取实际文本回复（支持 JSON 摘要格式与纯文本格式）。
+         */
+        fun extractAssistantReplyFromHistory(rawText: String): String {
+            val trimmed = rawText.trim()
+            if (trimmed.startsWith("{")) {
+                val obj = runCatching { historyJson.parseToJsonElement(trimmed) as? JsonObject }.getOrNull()
+                val reply = (obj?.get("reply") as? JsonPrimitive)?.contentOrNull?.trim()
+                if (!reply.isNullOrEmpty()) return reply
+            }
+            return trimmed
+        }
+
+        /**
+         * 判断模型新回复是否复读了上一条 assistant 回复。
+         *
+         * 规范化空白与标点后：
+         * - 完全相同返回 true；
+         * - 一方包含另一方且长度接近（比例 >= 0.72 且短串 >= 12 字）返回 true；
+         * - 较长文本（>= 12 字）在字符二元组 Dice 相似度与编辑距离相似度均高时返回 true；
+         * - 对“今天 -> 明天”等日期切换追问与短寒暄避免误判。
+         */
+        fun isRepeatedReply(previousReply: String?, newReply: String?): Boolean {
+            if (previousReply.isNullOrBlank() || newReply.isNullOrBlank()) return false
+            val prevNorm = normalizeForRepeatCheck(previousReply)
+            val newNorm = normalizeForRepeatCheck(newReply)
+            if (prevNorm.isEmpty() || newNorm.isEmpty()) return false
+            if (prevNorm == newNorm) return true
+
+            val (shorter, longer) = if (prevNorm.length <= newNorm.length) {
+                prevNorm to newNorm
+            } else {
+                newNorm to prevNorm
+            }
+
+            if (shorter.length >= 12 &&
+                longer.contains(shorter) &&
+                shorter.length.toDouble() / longer.length >= 0.72
+            ) {
+                return true
+            }
+
+            // 保护“今天 -> 明天”的正常追问回答（如“那明天呢”）
+            val prevTodayOnly = (prevNorm.contains("今天") || prevNorm.contains("今日")) &&
+                !prevNorm.contains("明天") && !prevNorm.contains("明日")
+            val newTomorrowOnly = (newNorm.contains("明天") || newNorm.contains("明日")) &&
+                !newNorm.contains("今天") && !newNorm.contains("今日")
+            if (prevTodayOnly && newTomorrowOnly) {
+                return false
+            }
+
+            if (shorter.length >= 12) {
+                val dice = bigramDiceSimilarity(prevNorm, newNorm)
+                if (dice >= 0.88) return true
+                if (dice >= 0.82 && levenshteinSimilarity(prevNorm, newNorm) >= 0.78) return true
+            }
+
+            return false
+        }
+
+        private fun normalizeForRepeatCheck(text: String): String {
+            return buildString(text.length) {
+                for (ch in text) {
+                    if (ch.isLetterOrDigit()) {
+                        append(ch.lowercaseChar())
+                    }
+                }
+            }
+        }
+
+        private fun bigramDiceSimilarity(a: String, b: String): Double {
+            if (a.length < 2 || b.length < 2) return if (a == b) 1.0 else 0.0
+            val aBigrams = HashMap<String, Int>()
+            for (i in 0 until a.length - 1) {
+                val bg = a.substring(i, i + 2)
+                aBigrams[bg] = (aBigrams[bg] ?: 0) + 1
+            }
+            var intersection = 0
+            for (i in 0 until b.length - 1) {
+                val bg = b.substring(i, i + 2)
+                val count = aBigrams[bg] ?: 0
+                if (count > 0) {
+                    intersection++
+                    aBigrams[bg] = count - 1
+                }
+            }
+            val totalBigrams = (a.length - 1) + (b.length - 1)
+            return if (totalBigrams == 0) 0.0 else (2.0 * intersection) / totalBigrams
+        }
+
+        private fun levenshteinSimilarity(a: String, b: String): Double {
+            val maxLen = maxOf(a.length, b.length)
+            if (maxLen == 0) return 1.0
+            if (a == b) return 1.0
+            val prev = IntArray(b.length + 1) { it }
+            val curr = IntArray(b.length + 1)
+            for (i in 1..a.length) {
+                curr[0] = i
+                val ca = a[i - 1]
+                for (j in 1..b.length) {
+                    val cost = if (ca == b[j - 1]) 0 else 1
+                    curr[j] = minOf(
+                        curr[j - 1] + 1,
+                        prev[j] + 1,
+                        prev[j - 1] + cost
+                    )
+                }
+                curr.copyInto(prev)
+            }
+            val dist = prev[b.length]
+            return 1.0 - dist.toDouble() / maxLen
+        }
+
         /**
          * 裁剪对话历史以控制上下文长度：保留最近 [maxMessages] 条且总字符数不超过 [maxTotalChars]，
          * 单条超过 [maxItemChars] 自动截断；始终保持时间顺序，且绝不影响 system 上下文与当前用户消息。
@@ -375,17 +617,21 @@ class AiScheduleRecognizer(
             for (msg in filtered.asReversed()) {
                 if (keptReversed.size >= maxMessages) break
                 val rawText = msg.text.orEmpty().trim()
-                val cappedText = if (rawText.length > maxItemChars) {
-                    rawText.take(maxItemChars).trimEnd() + "…"
-                } else {
-                    rawText
-                }
+                val cappedText = capHistoryMessageText(
+                    role = msg.role,
+                    rawText = rawText,
+                    maxChars = maxItemChars
+                )
                 val cost = cappedText.length.coerceAtLeast(1)
                 if (keptReversed.isNotEmpty() && cost > remainingBudget) {
                     break
                 }
                 val finalText = if (cost > remainingBudget && remainingBudget > 1) {
-                    cappedText.take(remainingBudget - 1).trimEnd() + "…"
+                    capHistoryMessageText(
+                        role = msg.role,
+                        rawText = cappedText,
+                        maxChars = remainingBudget
+                    )
                 } else {
                     cappedText
                 }
@@ -395,7 +641,39 @@ class AiScheduleRecognizer(
                 if (remainingBudget <= 0) break
             }
 
-            return keptReversed.asReversed()
+            val chronological = keptReversed.asReversed().toMutableList()
+            while (chronological.size > 1 &&
+                chronological.first().role == AiChatMessage.ROLE_ASSISTANT &&
+                chronological.any { it.role == AiChatMessage.ROLE_USER }
+            ) {
+                chronological.removeAt(0)
+            }
+            return chronological
+        }
+
+        private fun capHistoryMessageText(
+            role: String,
+            rawText: String,
+            maxChars: Int
+        ): String {
+            if (rawText.length <= maxChars) return rawText
+            if (role == AiChatMessage.ROLE_ASSISTANT && rawText.startsWith("{")) {
+                val obj = runCatching { historyJson.parseToJsonElement(rawText) as? JsonObject }.getOrNull()
+                val replyText = (obj?.get("reply") as? JsonPrimitive)?.contentOrNull
+                val intentText = (obj?.get("intent") as? JsonPrimitive)?.contentOrNull ?: "CHAT"
+                if (replyText != null) {
+                    return formatAssistantHistoryJson(
+                        reply = replyText,
+                        intent = intentText,
+                        maxTotalChars = maxChars
+                    )
+                }
+            }
+            return if (maxChars > 1) {
+                rawText.take(maxChars - 1).trimEnd() + "…"
+            } else {
+                rawText.take(maxChars)
+            }
         }
     }
 }

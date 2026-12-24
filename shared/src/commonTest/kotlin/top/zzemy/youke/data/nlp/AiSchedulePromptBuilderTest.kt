@@ -171,6 +171,8 @@ class AiSchedulePromptBuilderTest {
         assertTrue(prompt.contains("C语言阶段考试"))
         assertTrue(prompt.contains("\"date\":\"2026-12-30\""))
         assertTrue(prompt.contains("weeks 必须填 null"))
+        assertTrue(prompt.contains("严禁重复、照抄或复述上一条 assistant 的回答原文"))
+        assertTrue(prompt.contains("今天常规课表里没有 Python 课程"))
         assertFalse(prompt.contains("学号："))
         assertFalse(prompt.contains("密码："))
         assertFalse(prompt.contains("sk-"))
