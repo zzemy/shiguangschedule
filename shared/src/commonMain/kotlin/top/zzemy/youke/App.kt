@@ -31,6 +31,8 @@ import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import top.zzemy.youke.data.model.StartScreen
 import top.zzemy.youke.tool.ExternalFileManager
+import top.zzemy.youke.ui.ai.AiAssistantScreen
+import top.zzemy.youke.ui.ai.AiAssistantViewModel
 import top.zzemy.youke.ui.components.AdaptiveNavigationScaffold
 import top.zzemy.youke.ui.exam.ExamCenterScreen
 import top.zzemy.youke.ui.exam.ExamCenterViewModel
@@ -79,6 +81,7 @@ fun App() {
                 when (state.appSettings.startScreen) {
                     StartScreen.COURSE_SCHEDULE -> Destination.CourseSchedule
                     StartScreen.TODAY_SCHEDULE -> Destination.TodaySchedule
+                    StartScreen.AI_ASSISTANT -> Destination.AiAssistant
                 }
             }
             AppNavigation(startDestination = startDest)
@@ -99,6 +102,7 @@ fun AppNavigation(startDestination: Destination) {
 
     var navHideFraction by remember { mutableFloatStateOf(0f) }
     val examCenterViewModel: ExamCenterViewModel = koinViewModel()
+    val aiAssistantViewModel: AiAssistantViewModel = koinViewModel()
 
     val pendingFile by ExternalFileManager.pendingFile.collectAsState()
 
@@ -199,8 +203,16 @@ fun AppNavigation(startDestination: Destination) {
                         targetDest = destination,
                         onNavigate = onNavigate,
                         onBack = onBack,
+                        onAiAssistantBack = {
+                            if (backStack.size > 1) {
+                                onBack()
+                            } else {
+                                onNavigate(Destination.CourseSchedule)
+                            }
+                        },
                         onNavHideFractionChanged = { navHideFraction = it },
                         examCenterViewModel = examCenterViewModel,
+                        aiAssistantViewModel = aiAssistantViewModel,
                         onWebVpnSyncCompleted = {
                             if (backStack.lastOrNull() == Destination.JwglxtWebVpn) {
                                 onBack()
@@ -230,8 +242,10 @@ fun ScreenContent(
     targetDest: Destination,
     onNavigate: (Destination) -> Unit,
     onBack: () -> Unit,
+    onAiAssistantBack: () -> Unit = onBack,
     onNavHideFractionChanged: (Float) -> Unit,
     examCenterViewModel: ExamCenterViewModel,
+    aiAssistantViewModel: AiAssistantViewModel,
     onWebVpnSyncCompleted: () -> Unit = {}
 ) {
     when (targetDest) {
@@ -242,6 +256,11 @@ fun ScreenContent(
         )
         Destination.Settings -> SettingsScreen(onNavigate, onBack)
         Destination.TodaySchedule -> TodayScheduleScreen(onNavigate, onBack)
+        Destination.AiAssistant -> AiAssistantScreen(
+            onNavigate = onNavigate,
+            onBack = onAiAssistantBack,
+            viewModel = aiAssistantViewModel
+        )
         Destination.ExamCenter -> ExamCenterScreen(
             onNavigate = onNavigate,
             onBack = onBack,
@@ -265,7 +284,10 @@ fun ScreenContent(
         Destination.LanguageSettings -> LanguageSettingScreen(onBack)
         Destination.WidgetStyleSettings -> WidgetStyleSettingsScreen(onBack)
         Destination.HolidayManagement -> HolidayManagementScreen(onBack = onBack)
-        Destination.AiSettings -> AiSettingsScreen(onBack = onBack)
+        Destination.AiSettings -> AiSettingsScreen(
+            onBack = onBack,
+            onOpenAssistant = { onNavigate(Destination.AiAssistant) }
+        )
         Destination.JwglxtWebVpn -> WebVpnScreen(
             onBack = onBack,
             onSyncCompleted = onWebVpnSyncCompleted,

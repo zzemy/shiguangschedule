@@ -9,6 +9,7 @@ import top.zzemy.youke.data.db.main.CourseWithWeeks
 import top.zzemy.youke.data.db.main.ScheduleEvent
 import top.zzemy.youke.data.db.main.TimeSlot
 import top.zzemy.youke.data.model.ScheduleGridStyle
+import top.zzemy.youke.data.nlp.AiScheduleApplier
 import top.zzemy.youke.data.nlp.AiScheduleCandidate
 import top.zzemy.youke.data.nlp.AiScheduleEventConverter
 import top.zzemy.youke.data.nlp.CourseChangePlanner
@@ -51,7 +52,8 @@ class TodayScheduleViewModel(
     private val timeScheduleRepository: TimeScheduleRepository,
     private val scheduleEventRepository: ScheduleEventRepository,
     private val aiConfigRepository: AiConfigRepository,
-    private val aiScheduleRecognizer: AiScheduleRecognizer
+    private val aiScheduleRecognizer: AiScheduleRecognizer,
+    private val aiScheduleApplier: AiScheduleApplier
 ) : ViewModel() {
 
     companion object {
@@ -359,19 +361,20 @@ class TodayScheduleViewModel(
         val selectedCandidates = current.candidates.filter { it.id in current.selectedIds }
         if (selectedCandidates.isEmpty()) return
 
-        val events = createEventsFromCandidates(selectedCandidates)
-        batchAddEvents(events)
-        val hasRemainingChanges = current.courseChanges.isNotEmpty()
-        if (hasRemainingChanges) {
-            _aiRecognitionState.value = current.copy(
-                candidates = emptyList(),
-                selectedIds = emptySet()
-            )
-        } else {
-            _aiRecognitionState.value = AiRecognitionState.Idle
-            _addDraft.value = null
+        viewModelScope.launch {
+            val appliedCount = aiScheduleApplier.applyEvents(selectedCandidates)
+            val hasRemainingChanges = current.courseChanges.isNotEmpty()
+            if (hasRemainingChanges) {
+                _aiRecognitionState.value = current.copy(
+                    candidates = emptyList(),
+                    selectedIds = emptySet()
+                )
+            } else {
+                _aiRecognitionState.value = AiRecognitionState.Idle
+                _addDraft.value = null
+            }
+            onApplied(appliedCount, hasRemainingChanges)
         }
-        onApplied(events.size, hasRemainingChanges)
     }
 
     /**
@@ -442,23 +445,12 @@ class TodayScheduleViewModel(
         if (selectedItems.isEmpty()) return
 
         viewModelScope.launch {
-            val tableId = appSettingsRepository.getAppSettings().first().currentCourseTableId
-            val latestCourses = if (tableId.isNotBlank()) {
-                courseTableRepository.getCoursesWithWeeksByTableId(tableId).first()
-            } else {
-                emptyList()
-            }
-            val plan = CourseChangePlanner.planCourseChanges(
-                coursesWithWeeks = latestCourses,
-                changes = selectedItems.map { it.change },
-                courseTableId = tableId
+            val result = aiScheduleApplier.applyCourseChanges(
+                selectedChanges = selectedItems.map { it.change },
+                allPreviewChanges = current.courseChanges.map { it.change }
             )
-            if (plan.operations.isEmpty()) {
-                val refreshed = CourseChangePlanner.previewChanges(
-                    coursesWithWeeks = latestCourses,
-                    changes = current.courseChanges.map { it.change },
-                    courseTableId = tableId
-                )
+            val refreshed = result.refreshedCourseChanges
+            if (refreshed != null) {
                 _aiRecognitionState.value = current.copy(
                     courseChanges = refreshed,
                     selectedCourseChangeIds = refreshed.filter { it.canApply }.map { it.id }.toSet()
@@ -466,8 +458,6 @@ class TodayScheduleViewModel(
                 onApplied(0, current.candidates.isNotEmpty())
                 return@launch
             }
-
-            courseTableRepository.applyCourseChangeOperations(plan.operations)
 
             val hasRemainingCandidates = current.candidates.isNotEmpty()
             if (hasRemainingCandidates) {
@@ -479,7 +469,7 @@ class TodayScheduleViewModel(
                 _aiRecognitionState.value = AiRecognitionState.Idle
                 _addDraft.value = null
             }
-            onApplied(plan.appliedCount, hasRemainingCandidates)
+            onApplied(result.appliedChangesCount, hasRemainingCandidates)
         }
     }
 

@@ -40,8 +40,10 @@
     <!-- 主界面及今日课表 -->
     <string name="nav_today_schedule">今日课表</string>
     <string name="nav_course_schedule">课表</string>
+    <string name="nav_ai">AI</string>
     <string name="nav_exam_center">教务</string>
     <string name="nav_settings">我的</string>
+    <string name="title_ai_assistant">AI 助手</string>
     <string name="title_today_schedule">今日课表</string>
     <string name="text_no_courses_today">今天没有课程</string>
     <string name="title_vacation_until_start">假期中（距离开学还有%1$s天）</string>

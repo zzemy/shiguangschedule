@@ -1,0 +1,125 @@
+package top.zzemy.youke.data.nlp
+
+import top.zzemy.youke.data.db.main.Course
+import top.zzemy.youke.data.db.main.CourseWeek
+import top.zzemy.youke.data.db.main.CourseWithWeeks
+import kotlinx.datetime.LocalDate
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class AiScheduleApplierTest {
+
+    private fun sampleCourses(): List<CourseWithWeeks> {
+        val course = Course(
+            id = "course-1",
+            courseTableId = "table-1",
+            name = "计算机图形学",
+            teacher = "张老师",
+            position = "教4-415",
+            day = 4,
+            startSection = 3,
+            endSection = 4,
+            isCustomTime = false,
+            customStartTime = null,
+            customEndTime = null,
+            colorInt = 2,
+            remark = null,
+            credit = 3f
+        )
+        return listOf(
+            CourseWithWeeks(
+                course = course,
+                weeks = listOf(16, 17).map { CourseWeek(course.id, it) }
+            )
+        )
+    }
+
+    private fun sampleCandidate(): AiScheduleCandidate = AiScheduleCandidate(
+        id = "cand-1",
+        title = "实验报告提交",
+        type = SmartScheduleParser.TYPE_DAILY,
+        date = LocalDate(2026, 12, 25),
+        startTime = "20:00",
+        endTime = null,
+        isAllDay = false,
+        location = null,
+        teacher = null,
+        detail = null
+    )
+
+    @Test
+    fun plansSelectedEventsAndCourseChangesTogether() {
+        val change = AiParsedCourseChange(
+            action = CourseChangeAction.CANCEL,
+            courseName = "计算机图形学",
+            fromWeek = 16,
+            fromDay = 4,
+            fromStartSection = 3,
+            fromEndSection = 4
+        )
+
+        val plan = AiScheduleApplier.planApply(
+            tableId = "table-1",
+            selectedCandidates = listOf(sampleCandidate()),
+            selectedCourseChanges = listOf(change),
+            allCourseChanges = listOf(change),
+            latestCourses = sampleCourses()
+        )
+
+        assertEquals(1, plan.eventsToInsert.size)
+        assertEquals("table-1", plan.eventsToInsert.single().courseTableId)
+        assertEquals("实验报告提交", plan.eventsToInsert.single().title)
+        assertEquals(1, plan.appliedChangesCount)
+        assertTrue(plan.courseOperations.isNotEmpty())
+        assertNull(plan.errorMessage)
+        assertNull(plan.refreshedCourseChanges)
+    }
+
+    @Test
+    fun handlesStaleCourseChangeWithoutDroppingSelectedEvents() {
+        val staleChange = AiParsedCourseChange(
+            action = CourseChangeAction.CANCEL,
+            courseName = "不存在的课程",
+            fromWeek = 16,
+            fromDay = 4,
+            fromStartSection = 3,
+            fromEndSection = 4
+        )
+
+        val plan = AiScheduleApplier.planApply(
+            tableId = "table-1",
+            selectedCandidates = listOf(sampleCandidate()),
+            selectedCourseChanges = listOf(staleChange),
+            allCourseChanges = listOf(staleChange),
+            latestCourses = sampleCourses()
+        )
+
+        assertEquals(1, plan.eventsToInsert.size)
+        assertEquals(0, plan.appliedChangesCount)
+        assertTrue(plan.courseOperations.isEmpty())
+        assertNotNull(plan.errorMessage)
+        assertTrue(plan.errorMessage!!.contains("失效"))
+        assertNotNull(plan.refreshedCourseChanges)
+        assertEquals(1, plan.refreshedCourseChanges!!.size)
+        assertEquals(false, plan.refreshedCourseChanges!!.single().canApply)
+    }
+
+    @Test
+    fun returnsEmptyPlanWhenNothingSelected() {
+        val plan = AiScheduleApplier.planApply(
+            tableId = "table-1",
+            selectedCandidates = emptyList(),
+            selectedCourseChanges = emptyList(),
+            allCourseChanges = emptyList(),
+            latestCourses = emptyList()
+        )
+
+        assertTrue(plan.eventsToInsert.isEmpty())
+        assertTrue(plan.courseOperations.isEmpty())
+        assertEquals(0, plan.appliedChangesCount)
+        assertNull(plan.errorMessage)
+    }
+}

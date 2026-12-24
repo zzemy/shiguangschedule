@@ -186,7 +186,7 @@ object AiScheduleResponseParser {
         }
     }
 
-    private fun normalizeEvent(obj: JsonObject): AiParsedEvent? {
+    internal fun normalizeEvent(obj: JsonObject): AiParsedEvent? {
         val title = obj["title"].asTrimmedStringOrNull() ?: return null
         val date = obj["date"].asIsoLocalDateOrNull() ?: return null
 
@@ -221,7 +221,7 @@ object AiScheduleResponseParser {
         )
     }
 
-    private fun normalizeCourseChange(obj: JsonObject): AiParsedCourseChange? {
+    internal fun normalizeCourseChange(obj: JsonObject): AiParsedCourseChange? {
         val rawAction = obj["action"].asTrimmedStringOrNull()?.uppercase() ?: return null
         val action = runCatching { CourseChangeAction.valueOf(rawAction) }.getOrNull() ?: return null
         val rawName = obj["courseName"].asTrimmedStringOrNull() ?: return null

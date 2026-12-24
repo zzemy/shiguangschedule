@@ -17,6 +17,7 @@ import youke.shared.generated.resources.nav_today_schedule
 import youke.shared.generated.resources.theme_dark
 import youke.shared.generated.resources.theme_follow_system
 import youke.shared.generated.resources.theme_light
+import youke.shared.generated.resources.title_ai_assistant
 
 /**
  * 通用的深浅色配置包装类
@@ -72,7 +73,10 @@ enum class StartScreen(val value: String, val labelRes: StringResource) {
     COURSE_SCHEDULE("COURSE_SCHEDULE", Res.string.nav_course_schedule),
 
     /** 今日课表 */
-    TODAY_SCHEDULE("TODAY_SCHEDULE", Res.string.nav_today_schedule);
+    TODAY_SCHEDULE("TODAY_SCHEDULE", Res.string.nav_today_schedule),
+
+    /** AI 助手 */
+    AI_ASSISTANT("AI_ASSISTANT", Res.string.title_ai_assistant);
 
     companion object {
         fun fromString(value: String?): StartScreen {

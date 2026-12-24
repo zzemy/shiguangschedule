@@ -1,6 +1,10 @@
 package top.zzemy.youke.data.api.ai
 
 import top.zzemy.youke.data.db.main.CourseWithWeeks
+import top.zzemy.youke.data.db.main.ScheduleEvent
+import top.zzemy.youke.data.db.main.TimeSlot
+import top.zzemy.youke.data.nlp.AiAssistantParsedResponse
+import top.zzemy.youke.data.nlp.AiAssistantResponseParser
 import top.zzemy.youke.data.nlp.AiParsedEvent
 import top.zzemy.youke.data.nlp.AiParsedScheduleResult
 import top.zzemy.youke.data.nlp.AiScheduleParseException
@@ -82,6 +86,76 @@ class AiScheduleRecognizer(
     }
 
     /**
+     * 在 AI 助手对话模式下发起一次多轮问答/通知解析，返回结构化的回复、日程与课程变更提案。
+     */
+    suspend fun chatWithAssistant(
+        userMessage: String,
+        conversationHistory: List<AiChatMessage> = emptyList(),
+        semesterStartDate: LocalDate? = null,
+        currentWeek: Int? = null,
+        today: LocalDate = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date,
+        courseTableName: String? = null,
+        todayCourses: List<CourseWithWeeks> = emptyList(),
+        upcomingExams: List<ScheduleEvent> = emptyList(),
+        allCourses: List<CourseWithWeeks> = emptyList(),
+        timeSlots: List<TimeSlot> = emptyList()
+    ): AiAssistantParsedResponse {
+        val trimmedInput = userMessage.trim()
+        if (trimmedInput.isEmpty()) {
+            throw AiClientException.InvalidConfig("请输入问题或需要解析的通知内容")
+        }
+
+        val config = requireReadyConfig()
+        val systemPrompt = AiSchedulePromptBuilder.buildAssistantSystemPrompt(
+            today = today,
+            currentWeek = currentWeek,
+            semesterStartDate = semesterStartDate,
+            courseTableName = courseTableName,
+            todayCourses = todayCourses,
+            upcomingExams = upcomingExams,
+            allCourses = allCourses,
+            timeSlots = timeSlots
+        )
+
+        val messages = buildList {
+            add(AiChatMessage.system(systemPrompt))
+            addAll(conversationHistory.filter { it.role != AiChatMessage.ROLE_SYSTEM })
+            add(AiChatMessage.user(trimmedInput))
+        }
+
+        val rawContent = openAiCompatibleClient.complete(
+            config = config,
+            messages = messages,
+            jsonMode = true,
+            temperature = 0.2
+        )
+
+        val parsed = AiAssistantResponseParser.parseOrThrow(rawContent)
+        return AiSchedulePostProcessor.refineAssistant(
+            parsed = parsed,
+            inputText = trimmedInput,
+            today = today,
+            semesterStartDate = semesterStartDate,
+            currentWeek = currentWeek,
+            coursesWithWeeks = allCourses
+        )
+    }
+
+    private suspend fun requireReadyConfig() = aiConfigRepository.getSnapshot().let { snapshot ->
+        val config = snapshot.config
+        if (snapshot.decryptionError) {
+            throw AiClientException.InvalidConfig("本地保存的 API Key 解密失败，请前往 AI 设置重新保存")
+        }
+        if (!config.enabled) {
+            throw AiClientException.InvalidConfig("AI 智能识别未开启，请先前往 AI 设置启用")
+        }
+        if (!config.isReady) {
+            throw AiClientException.InvalidConfig("AI 配置不完整，请先填写接口地址、模型名称与 API Key")
+        }
+        config
+    }
+
+    /**
      * 识别自然语言日程文本，返回解析后的 [AiParsedEvent] 列表。
      *
      * 失败时抛出 [AiClientException]（包含未开启/未配置、仅 Wi-Fi 拦截、鉴权失败、限流、网络异常等）
@@ -104,7 +178,7 @@ class AiScheduleRecognizer(
     /**
      * 将识别过程中抛出的异常转换为适合展示给用户的中文提示。
      */
-    fun toUserMessage(error: Throwable): String {
+    fun toUserMessage(error: Throwable, forAssistant: Boolean = false): String {
         if (error is CancellationException) throw error
         return when (error) {
             is AiClientException.WifiRequired ->
@@ -120,11 +194,23 @@ class AiScheduleRecognizer(
             is AiClientException.NetworkError ->
                 error.message ?: "网络连接失败或超时，请稍后重试"
             is AiClientException.ResponseFormatError ->
-                error.message ?: "AI 返回格式异常，请重试或使用本地识别"
+                error.message ?: if (forAssistant) {
+                    "AI 返回格式异常，请重试或换一种表述"
+                } else {
+                    "AI 返回格式异常，请重试或使用本地识别"
+                }
             is AiScheduleParseException ->
-                "${error.message ?: "未解析出有效日程"}，可使用下方本地识别或手动填写"
+                if (forAssistant) {
+                    "${error.message ?: "AI 返回格式异常"}，请重试或换一种表述"
+                } else {
+                    "${error.message ?: "未解析出有效日程"}，可使用下方本地识别或手动填写"
+                }
             else ->
-                error.message?.takeIf { it.isNotBlank() } ?: "AI 识别失败，请稍后重试"
+                error.message?.takeIf { it.isNotBlank() } ?: if (forAssistant) {
+                    "AI 回复失败，请稍后重试"
+                } else {
+                    "AI 识别失败，请稍后重试"
+                }
         }
     }
 }

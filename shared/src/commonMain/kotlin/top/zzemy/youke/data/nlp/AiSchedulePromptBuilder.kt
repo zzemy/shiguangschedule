@@ -1,6 +1,8 @@
 package top.zzemy.youke.data.nlp
 
 import top.zzemy.youke.data.db.main.CourseWithWeeks
+import top.zzemy.youke.data.db.main.ScheduleEvent
+import top.zzemy.youke.data.db.main.TimeSlot
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.isoDayNumber
@@ -147,6 +149,150 @@ object AiSchedulePromptBuilder {
             val locText = course.position.trim().takeIf { it.isNotEmpty() } ?: "未知地点"
             "  - ${course.name} | 教师:$teacherText | $dayText $timeText | $weeksText | 地点:$locText"
         }
+    }
+
+    /**
+     * 生成“AI 助手”对话模式的 system prompt，注入当前日期/教学周、作息表、今日课程、未来约30天考试与当前课表上下文。
+     * 严格排除任何学号、密码、Cookie 或 API Key 等敏感信息。
+     */
+    fun buildAssistantSystemPrompt(
+        today: LocalDate,
+        currentWeek: Int? = null,
+        semesterStartDate: LocalDate? = null,
+        courseTableName: String? = null,
+        todayCourses: List<CourseWithWeeks> = emptyList(),
+        upcomingExams: List<ScheduleEvent> = emptyList(),
+        allCourses: List<CourseWithWeeks> = emptyList(),
+        timeSlots: List<TimeSlot> = emptyList()
+    ): String {
+        val weekdayCn = weekdayNameCn(today.dayOfWeek)
+        val semesterStartText = semesterStartDate?.toString() ?: "未设置"
+        val currentWeekText = currentWeek?.let { "第${it}周" } ?: "未知"
+        val tableNameText = courseTableName?.trim()?.takeIf { it.isNotEmpty() } ?: "当前课表"
+        val sectionTable = formatSectionTimeTable()
+        val todayCoursesText = formatTodayCoursesContext(todayCourses, timeSlots)
+        val upcomingExamsText = formatUpcomingExamsContext(upcomingExams)
+        val allCoursesText = formatCoursesContext(allCourses)
+
+        return buildString {
+            appendLine("你是“邮课”校园 AI 助手，负责回答南京邮电大学课程/考试咨询，并将用户粘贴的调课、停课、补课、改教室或校园日程通知解析为可勾选预览的 JSON。")
+            appendLine("严禁输出 JSON 之外的多余解释或 Markdown 代码块，必须严格返回单个 JSON 对象。")
+            appendLine()
+            appendLine("当前上下文：")
+            appendLine("- 今天日期：$today（$weekdayCn）")
+            appendLine("- 学期开学日期（第1周周一）：$semesterStartText")
+            appendLine("- 当前教学周：$currentWeekText")
+            appendLine("- 当前课表名称：$tableNameText")
+            appendLine("- 南邮标准节次作息：$sectionTable")
+            appendLine("- 今日课程列表：")
+            appendLine(todayCoursesText)
+            appendLine("- 未来约30天已导入/已同步的考试：")
+            appendLine(upcomingExamsText)
+            appendLine("- 当前课表课程总览（用于匹配调课/停课/补课/改教室）：")
+            appendLine(allCoursesText)
+            appendLine()
+            appendLine("输出 JSON 必须严格遵循以下结构：")
+            appendLine(
+                """
+                {
+                  "reply": "简洁清晰的中文回复",
+                  "events": [
+                    {
+                      "type": "DAILY|EXAM|MAKEUP",
+                      "title": "简短清晰的事件标题（必填）",
+                      "date": "YYYY-MM-DD",
+                      "isAllDay": false,
+                      "startTime": "HH:MM 或 null",
+                      "endTime": "HH:MM 或 null",
+                      "location": "地点/教室/考场 或 null",
+                      "teacher": "教师姓名 或 null",
+                      "detail": "座位号/备注/作业要求 或 null",
+                      "weeks": [1, 2]
+                    }
+                  ],
+                  "courseChanges": [
+                    {
+                      "action": "RESCHEDULE|CANCEL|ADD|CHANGE_LOCATION",
+                      "courseName": "课程名称（优先使用上方课表中的准确名称）",
+                      "fromWeek": 16,
+                      "fromDay": 4,
+                      "fromStartSection": 3,
+                      "fromEndSection": 4,
+                      "toWeek": 17,
+                      "toDay": 5,
+                      "toStartSection": 10,
+                      "toEndSection": 11,
+                      "location": "地点/教室 或 null",
+                      "reason": "变更原因或备注 或 null"
+                    }
+                  ]
+                }
+                """.trimIndent()
+            )
+            appendLine()
+            appendLine("对话与解析规则：")
+            appendLine("1. 若用户在提问或闲聊（如“今天有什么课？”“下周有什么考试？”），请严格依据上方注入上下文在 reply 中直接给出简洁中文回答，events 和 courseChanges 均返回 []。")
+            appendLine("2. 严禁编造上方上下文与用户输入中未出现的课程、考试、教室、教师、时间或座位号；上下文没有时如实说明暂无记录。")
+            appendLine("3. 若用户粘贴了日程或调课/停课/补课/改教室通知，在 reply 中简要说明识别结果与注意事项（提示确认预览后应用），并把结构化提案放入 events / courseChanges；没有对应项时返回 []。")
+            appendLine("4. 相对日期必须依据“今天日期：$today（$weekdayCn）”与教学周上下文换算为 YYYY-MM-DD；原文明确写出周次（如“本周（16周）…调到下周（17周）周五”）时以明确写出的周次为准。")
+            appendLine("5. 节次时间必须严格按南邮标准节次作息换算（例如 10-11节=18:30-20:05，3-4节=09:50-11:25）；全天或无具体钟点设 isAllDay=true、startTime=null、endTime=null。")
+            appendLine("6. 没有任何日期、周次、星期或时间线索的作业/提醒（如“完成作业2”“讨论大作业”）不要硬塞成今天全天 events。")
+            appendLine("7. courseChanges 规则：action 仅允许 RESCHEDULE/CANCEL/ADD/CHANGE_LOCATION；RESCHEDULE 原时间填 from*、新时间填 to*；CANCEL/CHANGE_LOCATION 填 from*、to* 填 null；ADD 填 to*、from* 填 null；若能匹配课表课程，不要在 events 中重复生成同一调课的 MAKEUP 事件。")
+            append("8. 地点中的全角横线统一规范为半角“-”（如“教4-415”）。")
+        }
+    }
+
+    internal fun formatTodayCoursesContext(
+        courses: List<CourseWithWeeks>,
+        timeSlots: List<TimeSlot> = emptyList()
+    ): String {
+        if (courses.isEmpty()) return "  （今日无课程）"
+        val slotMap = timeSlots.associateBy { it.number }
+        return courses.joinToString("\n") { item ->
+            val course = item.course
+            val sectionText = if (!course.isCustomTime && course.startSection != null && course.endSection != null) {
+                "第${course.startSection}-${course.endSection}节"
+            } else {
+                "自定义时段"
+            }
+            val startTime = course.customStartTime
+                ?: course.startSection?.let { slotMap[it]?.startTime ?: defaultSectionStart(it) }
+            val endTime = course.customEndTime
+                ?: course.endSection?.let { slotMap[it]?.endTime ?: defaultSectionEnd(it) }
+            val clockText = if (!startTime.isNullOrBlank() && !endTime.isNullOrBlank()) {
+                " ($startTime-$endTime)"
+            } else if (!startTime.isNullOrBlank()) {
+                " ($startTime)"
+            } else {
+                ""
+            }
+            val locText = course.position.trim().takeIf { it.isNotEmpty() } ?: "未填写地点"
+            val teacherText = course.teacher.trim().takeIf { it.isNotEmpty() } ?: "未填写教师"
+            "  - ${course.name} | $sectionText$clockText | 地点:$locText | 教师:$teacherText"
+        }
+    }
+
+    internal fun formatUpcomingExamsContext(exams: List<ScheduleEvent>): String {
+        if (exams.isEmpty()) return "  （未来30天暂无已导入/已同步的考试）"
+        return exams.joinToString("\n") { exam ->
+            val timeText = when {
+                !exam.startTime.isNullOrBlank() && !exam.endTime.isNullOrBlank() -> "${exam.startTime}-${exam.endTime}"
+                !exam.startTime.isNullOrBlank() -> exam.startTime
+                else -> "时间待定"
+            }
+            val locText = exam.location?.trim()?.takeIf { it.isNotEmpty() } ?: "地点待定"
+            "  - ${exam.title} | ${exam.date} $timeText | 地点:$locText"
+        }
+    }
+
+    private fun defaultSectionStart(section: Int): String? {
+        val pair = SmartScheduleParser.SECTION_TIME_RANGES.getOrNull(section - 1) ?: return null
+        return formatMinutes(pair.first)
+    }
+
+    private fun defaultSectionEnd(section: Int): String? {
+        val pair = SmartScheduleParser.SECTION_TIME_RANGES.getOrNull(section - 1) ?: return null
+        return formatMinutes(pair.second)
     }
 
     /**

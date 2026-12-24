@@ -33,6 +33,7 @@ sealed interface Destination : NavKey {
     @Serializable data object CourseSchedule : MainDestination
     @Serializable data object Settings : MainDestination
     @Serializable data object TodaySchedule : MainDestination
+    @Serializable data object AiAssistant : MainDestination
     @Serializable data object ExamCenter : MainDestination
 
     // --- 二级功能页面 ---
@@ -109,6 +110,7 @@ val navSerializersModule = SerializersModule {
         subclass(Destination.CourseSchedule::class)
         subclass(Destination.Settings::class)
         subclass(Destination.TodaySchedule::class)
+        subclass(Destination.AiAssistant::class)
         subclass(Destination.ExamCenter::class)
 
         // 普通功能页面

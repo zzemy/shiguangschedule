@@ -63,6 +63,8 @@ import org.jetbrains.compose.resources.vectorResource
 import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.account_circle_24px
 import youke.shared.generated.resources.account_circle_filled_24px
+import youke.shared.generated.resources.auto_awesome_24px
+import youke.shared.generated.resources.nav_ai
 import youke.shared.generated.resources.nav_course_schedule
 import youke.shared.generated.resources.nav_exam_center
 import youke.shared.generated.resources.nav_settings
@@ -78,7 +80,8 @@ private data class NavItemData(
     val label: String,
     val destination: Destination,
     val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector
+    val unselectedIcon: ImageVector,
+    val isAccent: Boolean = false
 )
 
 /**
@@ -94,27 +97,36 @@ fun AdaptiveNavigationScaffold(
     navigationModifier: Modifier = Modifier,
     content: @Composable (PaddingValues) -> Unit
 ) {
-    val todayLabel = stringResource(Res.string.nav_today_schedule)
     val courseLabel = stringResource(Res.string.nav_course_schedule)
+    val todayLabel = stringResource(Res.string.nav_today_schedule)
+    val aiLabel = stringResource(Res.string.nav_ai)
     val examLabel = stringResource(Res.string.nav_exam_center)
     val settingsLabel = stringResource(Res.string.nav_settings)
 
-    val todaySelectedIcon = vectorResource(Res.drawable.view_agenda_filled_24px)
-    val todayUnselectedIcon = vectorResource(Res.drawable.view_agenda_24px)
     val courseSelectedIcon = vectorResource(Res.drawable.view_week_filled_24px)
     val courseUnselectedIcon = vectorResource(Res.drawable.view_week_24px)
+    val todaySelectedIcon = vectorResource(Res.drawable.view_agenda_filled_24px)
+    val todayUnselectedIcon = vectorResource(Res.drawable.view_agenda_24px)
+    val aiIcon = vectorResource(Res.drawable.auto_awesome_24px)
     val examIcon = vectorResource(Res.drawable.school_24px)
     val settingsSelectedIcon = vectorResource(Res.drawable.account_circle_filled_24px)
     val settingsUnselectedIcon = vectorResource(Res.drawable.account_circle_24px)
 
     val navItems = remember(
-        todayLabel, courseLabel, examLabel, settingsLabel,
-        todaySelectedIcon, todayUnselectedIcon,
+        courseLabel, todayLabel, aiLabel, examLabel, settingsLabel,
         courseSelectedIcon, courseUnselectedIcon,
+        todaySelectedIcon, todayUnselectedIcon,
+        aiIcon,
         examIcon,
         settingsSelectedIcon, settingsUnselectedIcon
     ) {
         listOf(
+            NavItemData(
+                label = courseLabel,
+                destination = Destination.CourseSchedule,
+                selectedIcon = courseSelectedIcon,
+                unselectedIcon = courseUnselectedIcon
+            ),
             NavItemData(
                 label = todayLabel,
                 destination = Destination.TodaySchedule,
@@ -122,10 +134,11 @@ fun AdaptiveNavigationScaffold(
                 unselectedIcon = todayUnselectedIcon
             ),
             NavItemData(
-                label = courseLabel,
-                destination = Destination.CourseSchedule,
-                selectedIcon = courseSelectedIcon,
-                unselectedIcon = courseUnselectedIcon
+                label = aiLabel,
+                destination = Destination.AiAssistant,
+                selectedIcon = aiIcon,
+                unselectedIcon = aiIcon,
+                isAccent = true
             ),
             NavItemData(
                 label = examLabel,
@@ -167,6 +180,11 @@ fun AdaptiveNavigationScaffold(
                                             Icon(
                                                 imageVector = if (isSelected) item.selectedIcon else item.unselectedIcon,
                                                 contentDescription = item.label,
+                                                tint = if (!isSelected && item.isAccent) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    androidx.compose.material3.LocalContentColor.current
+                                                },
                                                 modifier = Modifier.size(24.dp)
                                             )
                                         },
@@ -208,7 +226,7 @@ fun AdaptiveNavigationScaffold(
                                     alpha = (1f - fraction).coerceIn(0f, 1f)
                                 }
                                 .windowInsetsPadding(WindowInsets.navigationBars)
-                                .padding(vertical = 12.dp),
+                                .padding(horizontal = 8.dp, vertical = 12.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Surface(
@@ -221,8 +239,8 @@ fun AdaptiveNavigationScaffold(
                                     navItems = navItems,
                                     currentDestination = currentDestination,
                                     onTabSelected = onTabSelected,
-                                    minSpacing = 8.dp,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                                    minSpacing = 4.dp,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp)
                                 )
                             }
                         }
@@ -339,7 +357,11 @@ private fun AnimatedTabItem(
         if (isSelected) 1f else 0f
     }
 
-    val pillBgColor = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
+    val pillBgColor = when {
+        isSelected && item.isAccent -> MaterialTheme.colorScheme.primaryContainer
+        isSelected -> MaterialTheme.colorScheme.secondaryContainer
+        else -> Color.Transparent
+    }
 
     Box(
         modifier = Modifier
@@ -370,14 +392,15 @@ private fun TabContent(
     isSelected: Boolean,
     textAlpha: Float
 ) {
-    val contentColor = if (isSelected) {
-        MaterialTheme.colorScheme.onSecondaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
+    val contentColor = when {
+        isSelected && item.isAccent -> MaterialTheme.colorScheme.onPrimaryContainer
+        isSelected -> MaterialTheme.colorScheme.onSecondaryContainer
+        item.isAccent -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     Row(
-        modifier = Modifier.padding(horizontal = 12.dp),
+        modifier = Modifier.padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Start
     ) {
@@ -386,18 +409,18 @@ private fun TabContent(
             contentDescription = item.label,
             tint = Color.Unspecified,
             modifier = Modifier
-                .size(24.dp)
+                .size(22.dp)
                 .graphicsLayer {
                     colorFilter = ColorFilter.tint(contentColor)
                 }
         )
 
         if (textAlpha > 0f) {
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = item.label,
                 color = contentColor,
-                fontSize = 13.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,

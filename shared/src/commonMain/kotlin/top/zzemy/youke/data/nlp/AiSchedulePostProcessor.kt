@@ -196,6 +196,34 @@ internal object AiSchedulePostProcessor {
         )
     }
 
+    /**
+     * 对 AI 助手返回的结构化结果做事件与课程变更协调，保留助手的 reply 文案。
+     */
+    fun refineAssistant(
+        parsed: AiAssistantParsedResponse,
+        inputText: String,
+        today: LocalDate,
+        semesterStartDate: LocalDate?,
+        currentWeek: Int?,
+        coursesWithWeeks: List<CourseWithWeeks>
+    ): AiAssistantParsedResponse {
+        val refinedSchedule = refineSchedule(
+            parsed = AiParsedScheduleResult(
+                events = parsed.events,
+                courseChanges = parsed.courseChanges
+            ),
+            inputText = inputText,
+            today = today,
+            semesterStartDate = semesterStartDate,
+            currentWeek = currentWeek,
+            coursesWithWeeks = coursesWithWeeks
+        )
+        return parsed.copy(
+            events = refinedSchedule.events,
+            courseChanges = refinedSchedule.courseChanges
+        )
+    }
+
     private fun normalizeCourseChangeDirection(change: AiParsedCourseChange): AiParsedCourseChange {
         return when (change.action) {
             CourseChangeAction.CANCEL,

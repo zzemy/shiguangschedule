@@ -50,13 +50,17 @@ internal object AiCourseChangeExtractor {
         """^(?:@所有人|同学们(?:上午好|下午好|晚上好|好)?|各位同学|大家好|通知|提醒|因[^，,。；;]*|由于[^，,。；;]*|原定|关于|请将|现将|把)+\s*"""
     )
 
+    private val QUESTION_SENTENCE_REGEX = Regex(
+        """(?:[？?]\s*$|吗\s*[？?]?$|呢\s*[？?]?$|^(?:请问|帮我查|查一下|看看|今天有什么|明天有什么|下周有什么)|(?:有没有|是不是|什么时候|几点|在哪|哪里|哪节|哪些))"""
+    )
+
     fun extract(
         inputText: String,
         coursesWithWeeks: List<CourseWithWeeks> = emptyList()
     ): List<AiParsedCourseChange> {
         val normalized = normalizeDashes(inputText)
-        val sentences = normalized
-            .split(Regex("""[。！？；;\n]+"""))
+        val rawSentences = normalized
+            .split(Regex("""[。！；;\n]+"""))
             .map { it.trim() }
             .filter { it.isNotEmpty() }
 
@@ -67,7 +71,10 @@ internal object AiCourseChangeExtractor {
             .sortedByDescending { it.length }
 
         val results = mutableListOf<AiParsedCourseChange>()
-        for (sentence in sentences) {
+        for (rawSentence in rawSentences) {
+            if (QUESTION_SENTENCE_REGEX.containsMatchIn(rawSentence)) continue
+            val sentence = rawSentence.trimEnd('？', '?', ' ').trim()
+            if (sentence.isEmpty()) continue
             extractFromSentence(sentence, knownNames)?.let { results.add(it) }
         }
         return results

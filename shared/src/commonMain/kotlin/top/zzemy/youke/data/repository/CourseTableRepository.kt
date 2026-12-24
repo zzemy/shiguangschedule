@@ -98,6 +98,14 @@ class CourseTableRepository(
     }
 
     /**
+     * 根据 ID 获取单个课表。
+     */
+    suspend fun getCourseTableById(tableId: String): CourseTable? {
+        if (tableId.isBlank()) return null
+        return courseTableDao.getCourseTableById(tableId)
+    }
+
+    /**
      * 获取指定课表ID的完整课程（包含周数）。
      */
     fun getCoursesWithWeeksByTableId(tableId: String): Flow<List<CourseWithWeeks>> {

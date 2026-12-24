@@ -63,6 +63,8 @@ import org.koin.compose.viewmodel.koinViewModel
 import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.a11y_back
 import youke.shared.generated.resources.arrow_back_24px
+import youke.shared.generated.resources.auto_awesome_24px
+import youke.shared.generated.resources.chevron_right_24px
 import youke.shared.generated.resources.visibility_24px
 import youke.shared.generated.resources.visibility_off_24px
 
@@ -72,6 +74,7 @@ private val TIMEOUT_OPTIONS = listOf(15, 25, 40, 60)
 @Composable
 fun AiSettingsScreen(
     onBack: () -> Unit,
+    onOpenAssistant: (() -> Unit)? = null,
     viewModel: AiSettingsViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -111,6 +114,50 @@ fun AiSettingsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Spacer(modifier = Modifier.height(4.dp))
+
+            // 1. 隐私与安全说明卡
+            if (onOpenAssistant != null) {
+                Card(
+                    onClick = onOpenAssistant,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(Res.drawable.auto_awesome_24px),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "打开 AI 助手",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                text = "在聊天窗口中直接提问课表/考试或解析调课通知",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                            )
+                        }
+                        Icon(
+                            painter = painterResource(Res.drawable.chevron_right_24px),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            }
 
             // 1. 隐私与安全说明卡
             Card(

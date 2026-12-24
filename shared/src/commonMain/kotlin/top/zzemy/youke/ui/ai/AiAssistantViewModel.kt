@@ -1,0 +1,495 @@
+package top.zzemy.youke.ui.ai
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import top.zzemy.youke.data.api.ai.AiChatMessage
+import top.zzemy.youke.data.api.ai.AiClientException
+import top.zzemy.youke.data.api.ai.AiScheduleRecognizer
+import top.zzemy.youke.data.nlp.AiScheduleApplier
+import top.zzemy.youke.data.nlp.AiScheduleCandidate
+import top.zzemy.youke.data.nlp.AiScheduleEventConverter
+import top.zzemy.youke.data.nlp.CourseChangePlanner
+import top.zzemy.youke.data.nlp.CourseChangePreviewItem
+import top.zzemy.youke.data.repository.AiConfigRepository
+import top.zzemy.youke.data.repository.AppSettingsRepository
+import top.zzemy.youke.data.repository.CourseTableRepository
+import top.zzemy.youke.data.repository.ScheduleEventRepository
+import top.zzemy.youke.data.repository.TimeScheduleRepository
+import top.zzemy.youke.ui.today.AiAvailabilityState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.isoDayNumber
+import kotlinx.datetime.toLocalDateTime
+import org.koin.core.annotation.KoinViewModel
+import kotlin.time.Clock
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
+
+enum class ChatSender {
+    USER,
+    ASSISTANT
+}
+
+data class AssistantChatMessage(
+    val id: String,
+    val sender: ChatSender,
+    val text: String,
+    val isError: Boolean = false,
+    val showConfigureAiAction: Boolean = false,
+    val retryPrompt: String? = null,
+    val courseChanges: List<CourseChangePreviewItem> = emptyList(),
+    val selectedCourseChangeIds: Set<String> = emptySet(),
+    val appliedCourseChangeIds: Set<String> = emptySet(),
+    val events: List<AiScheduleCandidate> = emptyList(),
+    val selectedEventIds: Set<String> = emptySet(),
+    val appliedEventIds: Set<String> = emptySet(),
+    val appliedCount: Int = 0,
+    val isApplying: Boolean = false,
+    val applyStatusMessage: String? = null,
+    val isApplyError: Boolean = false
+) {
+    val hasUnappliedApplicableItems: Boolean
+        get() = courseChanges.any { it.canApply && it.id !in appliedCourseChangeIds } ||
+            events.any { it.id !in appliedEventIds }
+
+    val selectedPendingCount: Int
+        get() = courseChanges.count {
+            it.canApply && it.id in selectedCourseChangeIds && it.id !in appliedCourseChangeIds
+        } + events.count {
+            it.id in selectedEventIds && it.id !in appliedEventIds
+        }
+
+    val allPendingApplicableSelected: Boolean
+        get() {
+            val pendingChangeIds = courseChanges
+                .filter { it.canApply && it.id !in appliedCourseChangeIds }
+                .map { it.id }
+            val pendingEventIds = events
+                .filter { it.id !in appliedEventIds }
+                .map { it.id }
+            val totalPending = pendingChangeIds.size + pendingEventIds.size
+            if (totalPending == 0) return false
+            return selectedCourseChangeIds.containsAll(pendingChangeIds) &&
+                selectedEventIds.containsAll(pendingEventIds)
+        }
+}
+
+data class AssistantContextSummary(
+    val tableName: String = "",
+    val currentWeek: Int? = null,
+    val todayCourseCount: Int = 0,
+    val upcomingExamCount: Int = 0
+)
+
+data class AiAssistantUiState(
+    val messages: List<AssistantChatMessage> = emptyList(),
+    val inputText: String = "",
+    val isSending: Boolean = false,
+    val feedbackMessage: String? = null
+)
+
+@OptIn(ExperimentalUuidApi::class, ExperimentalCoroutinesApi::class)
+@KoinViewModel
+class AiAssistantViewModel(
+    private val appSettingsRepository: AppSettingsRepository,
+    private val courseTableRepository: CourseTableRepository,
+    private val scheduleEventRepository: ScheduleEventRepository,
+    private val timeScheduleRepository: TimeScheduleRepository,
+    private val aiConfigRepository: AiConfigRepository,
+    private val aiScheduleRecognizer: AiScheduleRecognizer,
+    private val aiScheduleApplier: AiScheduleApplier
+) : ViewModel() {
+
+    companion object {
+        private const val HISTORY_MESSAGE_LIMIT = 8
+        private const val EXAM_LOOKAHEAD_DAYS = 30
+    }
+
+    val aiAvailability: StateFlow<AiAvailabilityState> = aiConfigRepository.snapshotFlow
+        .map { snapshot ->
+            AiAvailabilityState(
+                isEnabled = snapshot.config.enabled,
+                isConfigured = snapshot.config.isConfigured && !snapshot.decryptionError,
+                isReady = snapshot.config.isReady && !snapshot.decryptionError,
+                decryptionError = snapshot.decryptionError,
+                privacyAcknowledged = snapshot.privacyAcknowledged,
+                modelName = snapshot.config.model
+            )
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AiAvailabilityState())
+
+    val contextSummary: StateFlow<AssistantContextSummary> = appSettingsRepository.getAppSettings()
+        .flatMapLatest { settings ->
+            val tableId = settings.currentCourseTableId
+            if (tableId.isBlank()) {
+                return@flatMapLatest flowOf(AssistantContextSummary())
+            }
+            val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+            val endDateStr = LocalDate.fromEpochDays(today.toEpochDays() + EXAM_LOOKAHEAD_DAYS).toString()
+            val isHoliday = settings.holidays.any { it.isHoliday && it.dates.contains(today) }
+
+            combine(
+                courseTableRepository.getAllCourseTables(),
+                appSettingsRepository.calculateCurrentWeekFromDb(),
+                scheduleEventRepository.getUpcomingExamsFlow(tableId, today.toString())
+            ) { tables, week, exams ->
+                Triple(tables, week, exams)
+            }.flatMapLatest { (tables, week, exams) ->
+                val coursesFlow = if (week != null && !isHoliday) {
+                    courseTableRepository.getCoursesForDay(tableId, week, today.dayOfWeek.isoDayNumber)
+                } else {
+                    flowOf(emptyList())
+                }
+                coursesFlow.map { todayCourses ->
+                    val tableName = tables.firstOrNull { it.id == tableId }?.name.orEmpty()
+                    val upcomingExamsCount = exams.count { it.date <= endDateStr }
+                    AssistantContextSummary(
+                        tableName = tableName,
+                        currentWeek = week,
+                        todayCourseCount = todayCourses.size,
+                        upcomingExamCount = upcomingExamsCount
+                    )
+                }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AssistantContextSummary())
+
+    private val _uiState = MutableStateFlow(AiAssistantUiState())
+    val uiState: StateFlow<AiAssistantUiState> = _uiState.asStateFlow()
+
+    private var sendJob: Job? = null
+
+    fun onInputTextChanged(text: String) {
+        _uiState.update { it.copy(inputText = text) }
+    }
+
+    fun fillPrompt(text: String) {
+        _uiState.update { it.copy(inputText = text) }
+    }
+
+    fun acknowledgeAiPrivacy() {
+        viewModelScope.launch {
+            aiConfigRepository.acknowledgePrivacy()
+        }
+    }
+
+    fun consumeFeedbackMessage() {
+        _uiState.update { it.copy(feedbackMessage = null) }
+    }
+
+    fun clearConversation() {
+        sendJob?.cancel()
+        sendJob = null
+        _uiState.update {
+            it.copy(
+                messages = emptyList(),
+                isSending = false
+            )
+        }
+    }
+
+    fun sendMessage(overrideText: String? = null) {
+        if (_uiState.value.isSending) return
+        val rawText = overrideText ?: _uiState.value.inputText
+        val trimmed = rawText.trim()
+        if (trimmed.isEmpty()) return
+
+        val historySnapshot = _uiState.value.messages
+            .filter { !it.isError && it.text.isNotBlank() }
+            .takeLast(HISTORY_MESSAGE_LIMIT)
+            .map { msg ->
+                when (msg.sender) {
+                    ChatSender.USER -> AiChatMessage.user(msg.text)
+                    ChatSender.ASSISTANT -> AiChatMessage.assistant(msg.text)
+                }
+            }
+
+        val userMessage = AssistantChatMessage(
+            id = Uuid.random().toString(),
+            sender = ChatSender.USER,
+            text = trimmed
+        )
+
+        _uiState.update { state ->
+            state.copy(
+                messages = state.messages + userMessage,
+                inputText = if (overrideText == null) "" else state.inputText,
+                isSending = true
+            )
+        }
+
+        sendJob?.cancel()
+        sendJob = viewModelScope.launch {
+            try {
+                val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+                val settings = appSettingsRepository.getAppSettingsOnce()
+                val tableId = settings.currentCourseTableId
+                val config = if (tableId.isNotBlank()) appSettingsRepository.getCourseConfigOnce(tableId) else null
+                val semesterStartDate = config?.semesterStartDate?.let {
+                    runCatching { LocalDate.parse(it) }.getOrNull()
+                }
+                val currentWeek = appSettingsRepository.calculateCurrentWeekFromDb().first()
+                val tableName = if (tableId.isNotBlank()) {
+                    courseTableRepository.getCourseTableById(tableId)?.name
+                } else {
+                    null
+                }
+                val allCourses = if (tableId.isNotBlank()) {
+                    courseTableRepository.getCoursesWithWeeksByTableId(tableId).first()
+                } else {
+                    emptyList()
+                }
+                val isHoliday = settings.holidays.any { it.isHoliday && it.dates.contains(today) }
+                val todayCourses = if (tableId.isNotBlank() && currentWeek != null && !isHoliday) {
+                    courseTableRepository.getCoursesForDay(tableId, currentWeek, today.dayOfWeek.isoDayNumber).first()
+                } else {
+                    emptyList()
+                }
+                val timeSlots = if (tableId.isNotBlank()) {
+                    timeScheduleRepository.observeEffectiveTimeSlots(tableId, today).first()
+                } else {
+                    emptyList()
+                }
+                val endDateStr = LocalDate.fromEpochDays(today.toEpochDays() + EXAM_LOOKAHEAD_DAYS).toString()
+                val upcomingExams = if (tableId.isNotBlank()) {
+                    scheduleEventRepository.getUpcomingExamsFlow(tableId, today.toString())
+                        .first()
+                        .filter { it.date <= endDateStr }
+                } else {
+                    emptyList()
+                }
+
+                val parsed = aiScheduleRecognizer.chatWithAssistant(
+                    userMessage = trimmed,
+                    conversationHistory = historySnapshot,
+                    semesterStartDate = semesterStartDate,
+                    currentWeek = currentWeek,
+                    today = today,
+                    courseTableName = tableName,
+                    todayCourses = todayCourses,
+                    upcomingExams = upcomingExams,
+                    allCourses = allCourses,
+                    timeSlots = timeSlots
+                )
+
+                val candidates = AiScheduleEventConverter.expandEvents(
+                    parsedEvents = parsed.events,
+                    semesterStartDate = semesterStartDate,
+                    currentWeek = currentWeek,
+                    today = today
+                )
+                val courseChanges = CourseChangePlanner.previewChanges(
+                    coursesWithWeeks = allCourses,
+                    changes = parsed.courseChanges,
+                    courseTableId = tableId
+                )
+
+                val assistantMessage = AssistantChatMessage(
+                    id = Uuid.random().toString(),
+                    sender = ChatSender.ASSISTANT,
+                    text = parsed.reply,
+                    courseChanges = courseChanges,
+                    selectedCourseChangeIds = courseChanges.filter { it.canApply }.map { it.id }.toSet(),
+                    events = candidates,
+                    selectedEventIds = candidates.map { it.id }.toSet()
+                )
+
+                _uiState.update { state ->
+                    state.copy(
+                        messages = state.messages + assistantMessage,
+                        isSending = false
+                    )
+                }
+            } catch (e: CancellationException) {
+                _uiState.update { it.copy(isSending = false) }
+                throw e
+            } catch (e: Throwable) {
+                val errorText = aiScheduleRecognizer.toUserMessage(e, forAssistant = true)
+                val needsConfig = e is AiClientException.InvalidConfig ||
+                    e is AiClientException.AuthError ||
+                    !aiAvailability.value.isReady
+                val errorMessage = AssistantChatMessage(
+                    id = Uuid.random().toString(),
+                    sender = ChatSender.ASSISTANT,
+                    text = errorText,
+                    isError = true,
+                    showConfigureAiAction = needsConfig,
+                    retryPrompt = if (!needsConfig) trimmed else null
+                )
+                _uiState.update { state ->
+                    state.copy(
+                        messages = state.messages + errorMessage,
+                        isSending = false
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleCourseChangeSelected(messageId: String, previewId: String) {
+        updateMessage(messageId) { msg ->
+            if (msg.isApplying || previewId in msg.appliedCourseChangeIds) return@updateMessage msg
+            val target = msg.courseChanges.firstOrNull { it.id == previewId } ?: return@updateMessage msg
+            if (!target.canApply) return@updateMessage msg
+            val next = if (previewId in msg.selectedCourseChangeIds) {
+                msg.selectedCourseChangeIds - previewId
+            } else {
+                msg.selectedCourseChangeIds + previewId
+            }
+            msg.copy(selectedCourseChangeIds = next)
+        }
+    }
+
+    fun toggleEventSelected(messageId: String, eventId: String) {
+        updateMessage(messageId) { msg ->
+            if (msg.isApplying || eventId in msg.appliedEventIds) return@updateMessage msg
+            val next = if (eventId in msg.selectedEventIds) {
+                msg.selectedEventIds - eventId
+            } else {
+                msg.selectedEventIds + eventId
+            }
+            msg.copy(selectedEventIds = next)
+        }
+    }
+
+    fun toggleSelectAll(messageId: String) {
+        updateMessage(messageId) { msg ->
+            if (msg.isApplying) return@updateMessage msg
+            val pendingChangeIds = msg.courseChanges
+                .filter { it.canApply && it.id !in msg.appliedCourseChangeIds }
+                .map { it.id }
+                .toSet()
+            val pendingEventIds = msg.events
+                .filter { it.id !in msg.appliedEventIds }
+                .map { it.id }
+                .toSet()
+            if (msg.allPendingApplicableSelected) {
+                msg.copy(
+                    selectedCourseChangeIds = emptySet(),
+                    selectedEventIds = emptySet()
+                )
+            } else {
+                msg.copy(
+                    selectedCourseChangeIds = pendingChangeIds,
+                    selectedEventIds = pendingEventIds
+                )
+            }
+        }
+    }
+
+    fun applyMessageSelections(messageId: String) {
+        val message = _uiState.value.messages.firstOrNull { it.id == messageId } ?: return
+        if (message.isApplying) return
+
+        val selectedChanges = message.courseChanges.filter {
+            it.canApply && it.id in message.selectedCourseChangeIds && it.id !in message.appliedCourseChangeIds
+        }
+        val selectedEvents = message.events.filter {
+            it.id in message.selectedEventIds && it.id !in message.appliedEventIds
+        }
+        if (selectedChanges.isEmpty() && selectedEvents.isEmpty()) return
+
+        updateMessage(messageId) {
+            it.copy(isApplying = true, applyStatusMessage = null, isApplyError = false)
+        }
+
+        viewModelScope.launch {
+            try {
+                val result = aiScheduleApplier.applySelections(
+                    selectedCandidates = selectedEvents,
+                    selectedCourseChanges = selectedChanges.map { it.change },
+                    allCourseChanges = message.courseChanges.map { it.change }
+                )
+
+                updateMessage(messageId) { current ->
+                    val newAppliedEvents = if (result.appliedEventsCount > 0) {
+                        current.appliedEventIds + selectedEvents.map { it.id }
+                    } else {
+                        current.appliedEventIds
+                    }
+                    val newAppliedChanges = if (result.appliedChangesCount > 0) {
+                        current.appliedCourseChangeIds + selectedChanges.map { it.id }
+                    } else {
+                        current.appliedCourseChangeIds
+                    }
+                    val nextTotalApplied = current.appliedCount + result.totalAppliedCount
+
+                    val refreshed = result.refreshedCourseChanges
+                    val nextCourseChanges = refreshed ?: current.courseChanges
+                    val nextSelectedChanges = if (refreshed != null) {
+                        refreshed.filter { it.canApply }.map { it.id }.toSet()
+                    } else {
+                        current.selectedCourseChangeIds - newAppliedChanges
+                    }
+
+                    val statusText = when {
+                        result.errorMessage != null && result.appliedEventsCount > 0 ->
+                            "已应用 ${result.appliedEventsCount} 项日程；${result.errorMessage}"
+                        result.errorMessage != null ->
+                            result.errorMessage
+                        nextTotalApplied > 0 ->
+                            "已应用 $nextTotalApplied 项"
+                        else -> current.applyStatusMessage
+                    }
+
+                    current.copy(
+                        courseChanges = nextCourseChanges,
+                        selectedCourseChangeIds = nextSelectedChanges,
+                        appliedCourseChangeIds = newAppliedChanges,
+                        selectedEventIds = current.selectedEventIds - newAppliedEvents,
+                        appliedEventIds = newAppliedEvents,
+                        appliedCount = nextTotalApplied,
+                        isApplying = false,
+                        applyStatusMessage = statusText,
+                        isApplyError = result.errorMessage != null
+                    )
+                }
+
+                if (result.totalAppliedCount > 0) {
+                    _uiState.update {
+                        it.copy(feedbackMessage = "已应用 ${result.totalAppliedCount} 项更改")
+                    }
+                }
+            } catch (e: CancellationException) {
+                updateMessage(messageId) { it.copy(isApplying = false) }
+                throw e
+            } catch (e: Throwable) {
+                updateMessage(messageId) { current ->
+                    current.copy(
+                        isApplying = false,
+                        applyStatusMessage = "应用失败：${e.message?.takeIf { m -> m.isNotBlank() } ?: "请稍后重试"}",
+                        isApplyError = true
+                    )
+                }
+            }
+        }
+    }
+
+    private fun updateMessage(
+        messageId: String,
+        transform: (AssistantChatMessage) -> AssistantChatMessage
+    ) {
+        _uiState.update { state ->
+            state.copy(
+                messages = state.messages.map { msg ->
+                    if (msg.id == messageId) transform(msg) else msg
+                }
+            )
+        }
+    }
+}
