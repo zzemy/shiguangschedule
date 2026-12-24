@@ -82,8 +82,8 @@ data class ScheduleGridStyle(
     val hideLocation: Boolean = false,
     val hideTeacher: Boolean = false,
     val removeLocationAt: Boolean = false,
-    val textAlignCenterHorizontal: Boolean = false,
-    val textAlignCenterVertical: Boolean = false,
+    val textAlignCenterHorizontal: Boolean = true,
+    val textAlignCenterVertical: Boolean = true,
     val borderType: BorderTypeProto = BorderTypeProto.BORDER_TYPE_NONE,
     val scheduleMode: ScheduleModeProto = ScheduleModeProto.SECTION_MODE,
     val pageTextColorLong: Long? = null,
@@ -113,7 +113,7 @@ data class ScheduleGridStyle(
         val DEFAULT_BLOCK_CORNER_RADIUS = 4f
         val DEFAULT_BLOCK_OUTER_PADDING = 1f
         val DEFAULT_BLOCK_INNER_PADDING = 4f
-        val DEFAULT_BLOCK_ALPHA = 1f
+        val DEFAULT_BLOCK_ALPHA = 0.5f
         val DEFAULT_FONT_SCALE = 1f
 
         val DEFAULT_COLOR_MAPS = listOf(
@@ -151,8 +151,8 @@ data class ScheduleGridStyle(
             hideLocation = false,
             hideTeacher = false,
             removeLocationAt = false,
-            textAlignCenterHorizontal = false,
-            textAlignCenterVertical = false,
+            textAlignCenterHorizontal = true,
+            textAlignCenterVertical = true,
             borderType = BorderTypeProto.BORDER_TYPE_NONE,
             scheduleMode = ScheduleModeProto.SECTION_MODE,
             pageTextColorLong = null,

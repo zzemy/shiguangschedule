@@ -2,6 +2,7 @@ package top.zzemy.youke.data.api.ai
 
 import top.zzemy.youke.data.nlp.AiParsedEvent
 import top.zzemy.youke.data.nlp.AiScheduleParseException
+import top.zzemy.youke.data.nlp.AiSchedulePostProcessor
 import top.zzemy.youke.data.nlp.AiSchedulePromptBuilder
 import top.zzemy.youke.data.nlp.AiScheduleResponseParser
 import top.zzemy.youke.data.repository.AiConfigRepository
@@ -68,7 +69,14 @@ class AiScheduleRecognizer(
             temperature = 0.1
         )
 
-        return AiScheduleResponseParser.parseOrThrow(rawContent)
+        val parsed = AiScheduleResponseParser.parseOrThrow(rawContent)
+        return AiSchedulePostProcessor.refine(
+            events = parsed,
+            inputText = trimmedInput,
+            today = today,
+            semesterStartDate = semesterStartDate,
+            currentWeek = currentWeek
+        )
     }
 
     /**

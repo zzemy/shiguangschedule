@@ -35,9 +35,13 @@ class AiSchedulePromptBuilderTest {
         assertTrue(prompt.contains("\"teacher\""))
         assertTrue(prompt.contains("\"detail\""))
         assertTrue(prompt.contains("\"weeks\""))
-        // Few-shot 示例
+        // Few-shot 示例（按固定 today=2026-12-24、第16周、开学2026-09-07 换算）
         assertTrue(prompt.contains("示例 1"))
         assertTrue(prompt.contains("示例 2"))
+        assertTrue(prompt.contains("示例 3"))
+        assertTrue(prompt.contains("\"date\":\"2026-12-25\""))
+        assertTrue(prompt.contains("\"date\":\"2026-12-30\""))
+        assertTrue(prompt.contains("\"date\":\"2027-01-01\""))
     }
 
     @Test

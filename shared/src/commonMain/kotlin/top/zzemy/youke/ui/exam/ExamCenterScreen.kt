@@ -128,6 +128,11 @@ private const val NJUPT_VPN_GUIDE_URL = "https://xxb.njupt.edu.cn/9076/list.htm"
  * 独立「教务」一级页面（聚合考试、成绩、课表与空教室）。
  */
 @OptIn(ExperimentalMaterial3Api::class)
+/** 从其它页面跳转到教务页时，请求直接打开「课表」标签。 */
+internal object ExamCenterPendingTabRequest {
+    var openScheduleTab by mutableStateOf(false)
+}
+
 @Composable
 fun ExamCenterScreen(
     onNavigate: (Destination) -> Unit = {},
@@ -157,6 +162,12 @@ fun ExamCenterScreen(
 
     var selectedTabIndex by rememberSaveable { mutableStateOf(0) }
     val selectedTab = JwglxtTab.entries.getOrElse(selectedTabIndex) { JwglxtTab.EXAM }
+    LaunchedEffect(ExamCenterPendingTabRequest.openScheduleTab) {
+        if (ExamCenterPendingTabRequest.openScheduleTab) {
+            ExamCenterPendingTabRequest.openScheduleTab = false
+            selectedTabIndex = JwglxtTab.entries.indexOf(JwglxtTab.SCHEDULE)
+        }
+    }
 
     var selectedScheduleWeek by rememberSaveable { mutableStateOf(1) }
     var scheduleWeekInitialized by rememberSaveable { mutableStateOf(false) }
@@ -1649,7 +1660,7 @@ private fun ExamSyncCard(
                 value = classCode,
                 onValueChange = onClassCodeChange,
                 label = { Text("班级代码") },
-                placeholder = { Text(ExamCenterViewModel.DEFAULT_NJUPT_CLASS_CODE) },
+                placeholder = { Text("如 B241505") },
                 trailingIcon = {
                     if (classCode.isNotEmpty()) {
                         IconButton(onClick = { onClassCodeChange("") }) {

@@ -8,6 +8,7 @@
     <string name="action_previous_week">上一周</string>
     <string name="action_next_week">下一周</string>
     <string name="action_select_date">选择日期</string>
+    <string name="action_today">今天</string>
     <string name="action_jump_to_today">回到今天</string>
     <string name="a11y_save">保存</string>
     <string name="a11y_delete">删除</string>

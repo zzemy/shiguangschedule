@@ -5,6 +5,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -52,6 +54,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
@@ -61,7 +64,6 @@ import top.zzemy.youke.data.db.main.ScheduleEvent
 import top.zzemy.youke.data.model.schedule_style.ScheduleModeProto
 import top.zzemy.youke.navigation.AddEditCourseChannel
 import top.zzemy.youke.navigation.PresetCourseData
-import top.zzemy.youke.ui.components.CalendarDayChip
 import top.zzemy.youke.ui.components.CourseTablePickerDialog
 import top.zzemy.youke.ui.components.StackOrderEntry
 import top.zzemy.youke.ui.components.StackOrderSheetContent
@@ -96,6 +98,7 @@ import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.action_cancel
 import youke.shared.generated.resources.action_confirm
 import youke.shared.generated.resources.action_jump_to_today
+import youke.shared.generated.resources.action_today
 import youke.shared.generated.resources.action_next_week
 import youke.shared.generated.resources.action_previous_week
 import youke.shared.generated.resources.action_select_date
@@ -357,11 +360,19 @@ private fun WeeklyScheduleContentLoaded(
                                 tint = customTextColor
                             )
                         }
-                        IconButton(
+                        TextButton(
                             onClick = { jumpToDate(today) },
-                            modifier = Modifier.semantics { contentDescription = jumpToTodayLabel }
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .height(36.dp)
+                                .semantics { contentDescription = jumpToTodayLabel }
                         ) {
-                            CalendarDayChip(modifier = Modifier.size(24.dp), day = today.day)
+                            Text(
+                                text = stringResource(Res.string.action_today),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = customTextColor
+                            )
                         }
                         IconButton(onClick = { showTableSwitcher = true }) {
                             Icon(

@@ -97,13 +97,13 @@ class ExamCenterViewModel(
         const val SCHEDULE_SEMESTER_COUNT = 8
     }
 
-    /** 上次使用的南邮考试同步班级代码；未保存过时展示通用示例。 */
+    /** 上次使用的南邮考试同步班级代码；未保存过时留空，不默认填入。 */
     val njuptExamClassCode: StateFlow<String> = appSettingsRepository.getNjuptExamClassCode()
-        .map { savedCode -> savedCode.ifBlank { DEFAULT_NJUPT_CLASS_CODE } }
+        .map { savedCode -> savedCode.trim().takeUnless { it == DEFAULT_NJUPT_CLASS_CODE } ?: "" }
         .stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(5000),
-            DEFAULT_NJUPT_CLASS_CODE
+            ""
         )
 
     private val _syncState = MutableStateFlow(
