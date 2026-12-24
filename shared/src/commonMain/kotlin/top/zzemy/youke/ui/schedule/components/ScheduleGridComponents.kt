@@ -49,6 +49,7 @@ import top.zzemy.youke.data.db.main.CourseWithWeeks
 import top.zzemy.youke.data.db.main.TimeSlot
 import top.zzemy.youke.data.model.StackClusterOrder
 import top.zzemy.youke.ui.schedule.model.MergedCourseBlock
+import top.zzemy.youke.ui.schedule.util.CourseMergeUtils
 import top.zzemy.youke.ui.schedule.util.StackOrderUtils
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
@@ -561,8 +562,20 @@ private data class StackGroup(
 )
 
 private fun blocksOverlap(a: MergedCourseBlock, b: MergedCourseBlock): Boolean {
-    return a.startSection < b.endSection - OVERLAP_EPSILON &&
-        a.endSection > b.startSection + OVERLAP_EPSILON
+    return CourseMergeUtils.hasSignificantConflict(a, b)
+}
+
+private fun overlapSpanForRanking(clique: List<IndexedValue<MergedCourseBlock>>): Float {
+    val allHaveMinutes = clique.all { it.value.startMinutes != null && it.value.endMinutes != null }
+    return if (allHaveMinutes) {
+        val maxStart = clique.maxOf { it.value.startMinutes!! }
+        val minEnd = clique.minOf { it.value.endMinutes!! }
+        (minEnd - maxStart).coerceAtLeast(0).toFloat()
+    } else {
+        val maxStart = clique.maxOf { it.value.startSection }
+        val minEnd = clique.minOf { it.value.endSection }
+        (minEnd - maxStart).coerceAtLeast(0f) * 45f
+    }
 }
 
 /**
@@ -635,12 +648,27 @@ private fun partitionMutualOverlapCliques(
             continue
         }
 
+        val allHaveMinutes = remaining.all { it.value.startMinutes != null && it.value.endMinutes != null }
         val candidateCliques = remaining
             .map { anchor ->
-                val point = anchor.value.startSection
-                remaining.filter { item ->
-                    item.value.startSection <= point &&
-                        item.value.endSection > point + OVERLAP_EPSILON
+                val rawCandidates = if (allHaveMinutes) {
+                    val pointMin = anchor.value.startMinutes!!
+                    remaining.filter { item ->
+                        item.value.startMinutes!! <= pointMin &&
+                            item.value.endMinutes!! >= pointMin + CourseMergeUtils.MIN_CONFLICT_OVERLAP_MINUTES
+                    }
+                } else {
+                    val point = anchor.value.startSection
+                    remaining.filter { item ->
+                        item.value.startSection <= point &&
+                            item.value.endSection >= point + CourseMergeUtils.MIN_CONFLICT_OVERLAP_SECTIONS_FALLBACK
+                    }
+                }
+                // 确保候选组内两两皆满足显著冲突阈值，杜绝传递或舍入擦边混入
+                rawCandidates.filter { candidate ->
+                    rawCandidates.all { other ->
+                        other.index == candidate.index || blocksOverlap(candidate.value, other.value)
+                    }
                 }
             }
             .filter { it.size >= 2 }
@@ -660,11 +688,7 @@ private fun partitionMutualOverlapCliques(
 
         val bestClique = candidateCliques.maxWith(
             compareBy<List<IndexedValue<MergedCourseBlock>>> { it.size }
-                .thenBy { clique ->
-                    val maxStart = clique.maxOf { it.value.startSection }
-                    val minEnd = clique.minOf { it.value.endSection }
-                    (minEnd - maxStart).coerceAtLeast(0f)
-                }
+                .thenBy { clique -> overlapSpanForRanking(clique) }
                 .thenBy { clique -> clique.count { !it.value.isVisualDemoted } }
                 .thenByDescending { clique -> clique.minOf { it.value.startSection } }
                 .thenByDescending { clique -> clique.minOf { it.index } }

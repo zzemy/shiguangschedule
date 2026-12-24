@@ -10,6 +10,65 @@ import kotlinx.datetime.LocalTime
 object CourseMergeUtils {
 
     /**
+     * 最小冲突重叠阈值（分钟）：仅两门课程/事件真实时间重叠达到该阈值才视为有效冲突；
+     * 尾端短暂擦边（如 12:00 考试与 12:15 下课的第 5 节仅重叠 15 分钟）不参与堆叠分组与分列挤压。
+     */
+    const val MIN_CONFLICT_OVERLAP_MINUTES = 20
+
+    /**
+     * 未提供真实分钟区间时的节次坐标回退阈值（按标准 45 分钟/节折算：20 / 45 ≈ 0.444 节）。
+     */
+    internal const val MIN_CONFLICT_OVERLAP_SECTIONS_FALLBACK = MIN_CONFLICT_OVERLAP_MINUTES / 45f - 0.001f
+
+    /**
+     * 判断两个时间块是否存在足够显著的冲突重叠。
+     * 优先按真实分钟数判断，仅在手工构造测试块未携带分钟区间时回退到网格节次差值。
+     */
+    fun hasSignificantConflict(
+        aStartSection: Float,
+        aEndSection: Float,
+        bStartSection: Float,
+        bEndSection: Float,
+        aStartMinutes: Int? = null,
+        aEndMinutes: Int? = null,
+        bStartMinutes: Int? = null,
+        bEndMinutes: Int? = null
+    ): Boolean {
+        if (aStartMinutes != null && aEndMinutes != null && bStartMinutes != null && bEndMinutes != null) {
+            val overlapMinutes = minOf(aEndMinutes, bEndMinutes) - maxOf(aStartMinutes, bStartMinutes)
+            return overlapMinutes >= MIN_CONFLICT_OVERLAP_MINUTES
+        }
+        val overlapSections = minOf(aEndSection, bEndSection) - maxOf(aStartSection, bStartSection)
+        return overlapSections >= MIN_CONFLICT_OVERLAP_SECTIONS_FALLBACK
+    }
+
+    internal fun hasSignificantConflict(a: MergedCourseBlock, b: MergedCourseBlock): Boolean {
+        return hasSignificantConflict(
+            aStartSection = a.startSection,
+            aEndSection = a.endSection,
+            bStartSection = b.startSection,
+            bEndSection = b.endSection,
+            aStartMinutes = a.startMinutes,
+            aEndMinutes = a.endMinutes,
+            bStartMinutes = b.startMinutes,
+            bEndMinutes = b.endMinutes
+        )
+    }
+
+    private fun hasSignificantConflict(a: NormalizedCourse, b: NormalizedCourse): Boolean {
+        return hasSignificantConflict(
+            aStartSection = a.start,
+            aEndSection = a.end,
+            bStartSection = b.start,
+            bEndSection = b.end,
+            aStartMinutes = a.startMinutes,
+            aEndMinutes = a.endMinutes,
+            bStartMinutes = b.startMinutes,
+            bEndMinutes = b.endMinutes
+        )
+    }
+
+    /**
      * 核心统一时间换算器：将任意 [LocalTime] 转化为网格上的 Float 纵坐标
      * @return 距离网格最顶部的浮点偏置量（1.0f 代表第 1 个格子的顶部起点）
      */
@@ -149,7 +208,16 @@ object CourseMergeUtils {
                     }
                 }
 
-                NormalizedCourse(cw, finalStart.coerceIn(1.0f, limit - 0.1f), finalEnd.coerceIn(1.0f + 0.1f, limit))
+                val startMinutes = sTime.hour * 60 + sTime.minute
+                val endMinutes = (eTime.hour * 60 + eTime.minute).coerceAtLeast(startMinutes)
+
+                NormalizedCourse(
+                    raw = cw,
+                    start = finalStart.coerceIn(1.0f, limit - 0.1f),
+                    end = finalEnd.coerceIn(1.0f + 0.1f, limit),
+                    startMinutes = startMinutes,
+                    endMinutes = endMinutes
+                )
             } catch (e: Exception) { null }
         }
 
@@ -159,29 +227,44 @@ object CourseMergeUtils {
             if (dailyCourses.isEmpty()) return@forEach
 
             val sorted = dailyCourses.sortedWith(
-                compareBy<NormalizedCourse> { it.start }.thenByDescending { it.end - it.start }
+                compareBy<NormalizedCourse> { it.startMinutes }
+                    .thenBy { it.start }
+                    .thenByDescending { it.endMinutes - it.startMinutes }
             )
 
-            val currentClusters = mutableListOf<MutableList<NormalizedCourse>>()
+            // 仅按“显著冲突（>= 20 分钟）”建边划分连通分量，避免短时擦边把无关课程串成一簇
+            val visited = BooleanArray(sorted.size)
+            val conflictComponents = mutableListOf<List<NormalizedCourse>>()
 
-            for (item in sorted) {
-                val targetCluster = currentClusters.find { cluster ->
-                    cluster.any { existing ->
-                        item.start < existing.end - 0.01f && item.end > existing.start + 0.01f
+            for (i in sorted.indices) {
+                if (visited[i]) continue
+                val component = mutableListOf<NormalizedCourse>()
+                val queue = ArrayDeque<Int>()
+                queue.addLast(i)
+                visited[i] = true
+                while (queue.isNotEmpty()) {
+                    val cur = queue.removeFirst()
+                    component.add(sorted[cur])
+                    for (next in sorted.indices) {
+                        if (!visited[next] && hasSignificantConflict(sorted[cur], sorted[next])) {
+                            visited[next] = true
+                            queue.addLast(next)
+                        }
                     }
                 }
-                if (targetCluster != null) {
-                    targetCluster.add(item)
-                } else {
-                    currentClusters.add(mutableListOf(item))
-                }
+                component.sortWith(
+                    compareBy<NormalizedCourse> { it.startMinutes }
+                        .thenBy { it.start }
+                        .thenByDescending { it.end - it.start }
+                )
+                conflictComponents.add(component)
             }
 
-            for (cluster in currentClusters) {
+            for (component in conflictComponents) {
                 val columnEnds = mutableListOf<Float>()
                 val itemToColumnIndex = mutableMapOf<NormalizedCourse, Int>()
 
-                for (item in cluster) {
+                for (item in component) {
                     var assignedIndex = -1
                     for (i in columnEnds.indices) {
                         if (columnEnds[i] <= item.start + 0.01f) {
@@ -197,18 +280,52 @@ object CourseMergeUtils {
                     itemToColumnIndex[item] = assignedIndex
                 }
 
-                val totalSubColumns = columnEnds.size
+                val totalSubColumns = columnEnds.size.coerceAtLeast(1)
+                val directNeighborsMap = component.associateWith { item ->
+                    component.filter { other -> other !== item && hasSignificantConflict(item, other) }
+                }
+                // 按直接冲突数降序为每个课程确定不与直接冲突邻居重叠的最小分列基数，避免传递簇放大列数导致窄列
+                val resolvedTotalColumns = mutableMapOf<NormalizedCourse, Int>()
+                val resolveOrder = component.sortedWith(
+                    compareByDescending<NormalizedCourse> { directNeighborsMap[it]?.size ?: 0 }
+                        .thenByDescending { it.end - it.start }
+                )
+                for (item in resolveOrder) {
+                    val myCol = itemToColumnIndex[item] ?: 0
+                    val directNeighbors = directNeighborsMap[item].orEmpty()
+                    val minCandidateCols = (maxOf(
+                        myCol,
+                        directNeighbors.maxOfOrNull { itemToColumnIndex[it] ?: 0 } ?: 0
+                    ) + 1).coerceAtLeast(1)
 
-                for (item in cluster) {
+                    var chosenCols = totalSubColumns
+                    for (candidateCols in minCandidateCols..totalSubColumns) {
+                        val myLeft = myCol.toFloat() / candidateCols
+                        val myRight = (myCol + 1).toFloat() / candidateCols
+                        val overlapsDirectNeighbor = directNeighbors.any { neighbor ->
+                            val nCol = itemToColumnIndex[neighbor] ?: 0
+                            val nCols = resolvedTotalColumns[neighbor] ?: totalSubColumns
+                            val nLeft = nCol.toFloat() / nCols
+                            val nRight = (nCol + 1).toFloat() / nCols
+                            myLeft < nRight - 0.001f && myRight > nLeft + 0.001f
+                        }
+                        if (!overlapsDirectNeighbor) {
+                            chosenCols = candidateCols
+                            break
+                        }
+                    }
+                    resolvedTotalColumns[item] = chosenCols
+                }
+
+                for (item in component) {
                     val cw = item.raw
                     val isCurrentWeekActive = cw.weeks.any { it.weekNumber == currentWeek }
                     val myColumnIndex = itemToColumnIndex[item] ?: 0
-                    val directOverlapCourses = cluster
-                        .filter { other ->
-                            item.start < other.end - 0.01f && item.end > other.start + 0.01f
-                        }
+                    val effectiveCols = resolvedTotalColumns[item] ?: totalSubColumns
+                    val directOverlapCourses = (directNeighborsMap[item].orEmpty() + item)
+                        .distinct()
                         .sortedWith(
-                            compareBy<NormalizedCourse> { it.start }
+                            compareBy<NormalizedCourse> { it.startMinutes }
                                 .thenBy { itemToColumnIndex[it] ?: 0 }
                         )
                         .map { it.raw }
@@ -222,8 +339,10 @@ object CourseMergeUtils {
                             courses = listOf(cw),
                             needsProportionalRendering = (mode == ScheduleModeProto.TIME_24H_MODE) || cw.course.isCustomTime,
                             isVisualDemoted = !isCurrentWeekActive,
-                            nonActiveRanges = listOf(myColumnIndex.toFloat() to totalSubColumns.toFloat()),
-                            clusterCourses = directOverlapCourses
+                            nonActiveRanges = listOf(myColumnIndex.toFloat() to effectiveCols.toFloat()),
+                            clusterCourses = directOverlapCourses,
+                            startMinutes = item.startMinutes,
+                            endMinutes = item.endMinutes
                         )
                     )
                 }
