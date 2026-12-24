@@ -1,5 +1,6 @@
 package top.zzemy.youke.data.nlp
 
+import top.zzemy.youke.data.db.main.CourseWithWeeks
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.isoDayNumber
@@ -10,17 +11,19 @@ import kotlinx.datetime.isoDayNumber
 object AiSchedulePromptBuilder {
 
     /**
-     * 生成日程批量解析的 system prompt，注入当前日期、学期周次上下文与南邮标准作息表。
+     * 生成日程与课程变更批量解析的 system prompt，注入当前日期、学期周次上下文、南邮标准作息表以及当前课表课程列表。
      */
     fun buildScheduleSystemPrompt(
         today: LocalDate,
         currentWeek: Int? = null,
-        semesterStartDate: LocalDate? = null
+        semesterStartDate: LocalDate? = null,
+        courses: List<CourseWithWeeks> = emptyList()
     ): String {
         val weekdayCn = weekdayNameCn(today.dayOfWeek)
         val semesterStartText = semesterStartDate?.toString() ?: "未设置"
         val currentWeekText = currentWeek?.let { "第${it}周" } ?: "未知"
         val sectionTable = formatSectionTimeTable()
+        val coursesText = formatCoursesContext(courses)
         val dTomorrow = today.plusDays(1)
         val dThisFriday = today.plusDays(((5 - today.dayOfWeek.isoDayNumber) + 7) % 7)
         val daysUntilNextWeekMonday = 8 - today.dayOfWeek.isoDayNumber
@@ -34,13 +37,15 @@ object AiSchedulePromptBuilder {
         ) ?: dThisFriday.plusDays(7)
 
         return buildString {
-            appendLine("你是高校校园日程解析助手。请把用户输入解析为严格符合约定结构的单个 JSON 对象，不要输出任何解释文字或 Markdown 代码块。")
+            appendLine("你是高校校园日程与课表变更解析助手。请把用户输入解析为严格符合约定结构的单个 JSON 对象，不要输出任何解释文字或 Markdown 代码块。")
             appendLine()
             appendLine("当前上下文：")
             appendLine("- 今天日期：$today（$weekdayCn）")
             appendLine("- 学期开学日期（第1周周一）：$semesterStartText")
             appendLine("- 当前教学周：$currentWeekText")
             appendLine("- 南邮标准节次作息：$sectionTable")
+            appendLine("- 当前课表课程列表（用于匹配调课/停课/补课/改教室）：")
+            appendLine(coursesText)
             appendLine()
             appendLine("输出 JSON 必须严格遵循以下结构：")
             appendLine(
@@ -59,41 +64,88 @@ object AiSchedulePromptBuilder {
                       "detail": "座位号/备注/作业要求 或 null",
                       "weeks": [1, 2]
                     }
+                  ],
+                  "courseChanges": [
+                    {
+                      "action": "RESCHEDULE|CANCEL|ADD|CHANGE_LOCATION",
+                      "courseName": "课程名称（优先使用上方课表中的准确名称）",
+                      "fromWeek": 16,
+                      "fromDay": 4,
+                      "fromStartSection": 3,
+                      "fromEndSection": 4,
+                      "toWeek": 17,
+                      "toDay": 5,
+                      "toStartSection": 10,
+                      "toEndSection": 11,
+                      "location": "地点/教室 或 null",
+                      "reason": "变更原因或备注 或 null"
+                    }
                   ]
                 }
                 """.trimIndent()
             )
             appendLine()
             appendLine("解析规则：")
-            appendLine("1. 一条输入可能包含多个事件，必须全部拆分为 events 数组中的多个元素。")
-            appendLine("2. type 仅允许 DAILY（作业/会议/日常事项）、EXAM（考试/测验/答辩）、MAKEUP（补课/调课/实验加课）。")
+            appendLine("1. 一条输入可能同时包含多个事件或课程变更，必须分别放入 events 和 courseChanges 数组；若某类没有内容，对应数组返回 []，严禁编造。")
+            appendLine("2. events.type 仅允许 DAILY（作业/会议/日常事项）、EXAM（考试/测验/答辩）、MAKEUP（补课/调课/实验加课）。")
             appendLine("3. 相对日期（今天/明天/后天/周五/下周三/第X周周Y）必须依据“今天日期：$today（$weekdayCn）”与教学周上下文换算为具体 YYYY-MM-DD。")
             appendLine("4. 时间统一采用 24 小时制 HH:MM；全天事件或未提具体钟点/节次时设 isAllDay=true、startTime=null、endTime=null；若给出节次则按南邮作息表换算；仅知道开始时间时 endTime 填 null。")
             appendLine("5. 缺失的文本字段填 null（或空串），严禁编造原文中不存在的教室、教师或座位号。")
             appendLine("6. 仅当原文明确包含多个重复周次（如“第8-10周每周三”）时填写 weeks 整数数组，否则 weeks 填 null。")
-            appendLine("7. 原文明确写出周次（如“本周（16周）…调整到下周（17周）周五”）时，必须以括号/文字里的周次为准换算日期，绝不能用“今天/明天”去猜；调课/补课类事件只把“调整后”的时间作为事件日期和起止时间，原时间写进 detail（如“原第16周周四3-4节调至第17周周五10-11节”），title 用“课程名+调课/补课”。")
+            appendLine("7. 原文明确写出周次（如“本周（16周）…调整到下周（17周）周五”）时，必须以括号/文字里的周次为准换算，绝不能用“今天/明天”去猜。")
             appendLine("8. 没有任何日期、周次、星期或时间线索的作业/通知/提醒（如“请完成作业2”“与小组成员讨论大作业”）不要生成 events，绝不可以用今天日期填成全天日程。")
             appendLine("9. 节次时间必须严格按上面的南邮作息表换算，禁止凭印象估时间（例如下午10-11节是 18:30-20:05，3-4节是 09:50-11:25，上午3-4节=09:50-11:25）。")
             appendLine("10. 地点若写成“教4－415”等全角横线，统一规范为半角“教4-415”。")
+            appendLine("11. courseChanges 规则：")
+            appendLine("    - action 仅允许 RESCHEDULE（调课）、CANCEL（停课/取消）、ADD（补课/加课）、CHANGE_LOCATION（改教室）；周次/星期（1=周一..7=周日）/节次均用整数 int，未涉及填 null。")
+            appendLine("    - RESCHEDULE：同时出现原时间与调整后时间时，“调整到/调到/改到/移至”之后的部分填 toWeek/toDay/toStartSection/toEndSection，之前的部分填 from*。")
+            appendLine("    - CANCEL / CHANGE_LOCATION：把要停课或改教室的周次、星期、节次填入 fromWeek/fromDay/fromStartSection/fromEndSection，to* 填 null；CHANGE_LOCATION 把新教室填入 location。")
+            appendLine("    - ADD：把补课/加课的周次、星期、节次填入 toWeek/toDay/toStartSection/toEndSection，from* 填 null。")
+            appendLine("    - 当输入是针对课表课程的调课/停课/补课/改教室时，应写入 courseChanges；若能在课表中找到对应课程，不要在 events 中再重复生成同一调课的 MAKEUP 日程。")
             appendLine()
-            appendLine("示例 1（单事件）：")
+            appendLine("示例 1（单事件，无课程变更）：")
             appendLine("输入：本周五第6-7节在教3-206高数补课，李老师，带作业本")
             appendLine(
-                """输出：{"events":[{"type":"MAKEUP","title":"高等数学补课","date":"$dThisFriday","isAllDay":false,"startTime":"14:00","endTime":"15:35","location":"教3-206","teacher":"李老师","detail":"带作业本","weeks":null}]}"""
+                """输出：{"events":[{"type":"MAKEUP","title":"高等数学补课","date":"$dThisFriday","isAllDay":false,"startTime":"14:00","endTime":"15:35","location":"教3-206","teacher":"李老师","detail":"带作业本","weeks":null}],"courseChanges":[]}"""
             )
             appendLine()
-            appendLine("示例 2（多事件）：")
+            appendLine("示例 2（多事件，无课程变更）：")
             appendLine("输入：明天晚上8点前交计网实验报告；下周三上午9点到11点线代期末考教2-101座位18")
             appendLine(
-                """输出：{"events":[{"type":"DAILY","title":"提交计网实验报告","date":"$dTomorrow","isAllDay":false,"startTime":"20:00","endTime":null,"location":null,"teacher":null,"detail":"20:00前提交","weeks":null},{"type":"EXAM","title":"线性代数期末考试","date":"$dNextWednesday","isAllDay":false,"startTime":"09:00","endTime":"11:00","location":"教2-101","teacher":null,"detail":"座位号 18","weeks":null}]}"""
+                """输出：{"events":[{"type":"DAILY","title":"提交计网实验报告","date":"$dTomorrow","isAllDay":false,"startTime":"20:00","endTime":null,"location":null,"teacher":null,"detail":"20:00前提交","weeks":null},{"type":"EXAM","title":"线性代数期末考试","date":"$dNextWednesday","isAllDay":false,"startTime":"09:00","endTime":"11:00","location":"教2-101","teacher":null,"detail":"座位号 18","weeks":null}],"courseChanges":[]}"""
             )
             appendLine()
             appendLine("示例 3（调课通知，纯周次换算 + 忽略无日期事项）：")
             appendLine("输入：本周（16周）周四上午3-4节的《计算机图形学》课调整到下周（17周）周五下午10-11节，上课地点不变（教4－415）；另外请完成作业2并讨论大作业")
             appendLine(
-                """输出：{"events":[{"type":"MAKEUP","title":"计算机图形学调课","date":"$dWeek17Friday","isAllDay":false,"startTime":"18:30","endTime":"20:05","location":"教4-415","teacher":null,"detail":"原第16周周四3-4节调至第17周周五10-11节","weeks":null}]}"""
+                """输出：{"events":[{"type":"MAKEUP","title":"计算机图形学调课","date":"$dWeek17Friday","isAllDay":false,"startTime":"18:30","endTime":"20:05","location":"教4-415","teacher":null,"detail":"原第16周周四3-4节调至第17周周五10-11节","weeks":null}],"courseChanges":[{"action":"RESCHEDULE","courseName":"计算机图形学","fromWeek":16,"fromDay":4,"fromStartSection":3,"fromEndSection":4,"toWeek":17,"toDay":5,"toStartSection":10,"toEndSection":11,"location":"教4-415","reason":null}]}"""
             )
-            append("（说明：原文没给日期线索的“完成作业2”“讨论大作业”不放进 events；示例日期已按当前上下文换算，仅为格式示意。）")
+            append("（说明：若课表中已存在对应课程，客户端会优先以 courseChanges 应用到课表；原文没给日期线索的“完成作业2”“讨论大作业”不放进 events。）")
+        }
+    }
+
+    /**
+     * 格式化当前课表课程摘要，供 AI 匹配课程名、教师、周次、星期、节次与地点。
+     */
+    internal fun formatCoursesContext(courses: List<CourseWithWeeks>): String {
+        if (courses.isEmpty()) return "  （未提供当前课表课程）"
+        return courses.joinToString("\n") { item ->
+            val course = item.course
+            val weekNumbers = item.weeks.map { it.weekNumber }.distinct().sorted()
+            val weeksText = if (weekNumbers.isEmpty()) {
+                "无周次"
+            } else {
+                AiScheduleEventConverter.formatWeeksSummary(weekNumbers)
+            }
+            val dayText = weekdayShortCn(course.day)
+            val timeText = if (!course.isCustomTime && course.startSection != null && course.endSection != null) {
+                "第${course.startSection}-${course.endSection}节"
+            } else {
+                "${course.customStartTime.orEmpty()}-${course.customEndTime.orEmpty()}".trim('-')
+            }
+            val teacherText = course.teacher.trim().takeIf { it.isNotEmpty() } ?: "未知教师"
+            val locText = course.position.trim().takeIf { it.isNotEmpty() } ?: "未知地点"
+            "  - ${course.name} | 教师:$teacherText | $dayText $timeText | $weeksText | 地点:$locText"
         }
     }
 
@@ -144,6 +196,17 @@ object AiSchedulePromptBuilder {
         DayOfWeek.FRIDAY -> "星期五"
         DayOfWeek.SATURDAY -> "星期六"
         DayOfWeek.SUNDAY -> "星期日"
+    }
+
+    private fun weekdayShortCn(day: Int): String = when (day) {
+        1 -> "周一"
+        2 -> "周二"
+        3 -> "周三"
+        4 -> "周四"
+        5 -> "周五"
+        6 -> "周六"
+        7 -> "周日"
+        else -> "周$day"
     }
 
     private fun LocalDate.plusDays(days: Int): LocalDate =

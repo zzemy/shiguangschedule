@@ -51,6 +51,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -89,6 +91,8 @@ import top.zzemy.youke.data.api.exam.IcsExamParser
 import top.zzemy.youke.data.db.main.ScheduleEvent
 import top.zzemy.youke.data.model.ScheduleGridStyle
 import top.zzemy.youke.data.nlp.AiScheduleCandidate
+import top.zzemy.youke.data.nlp.CourseChangeAction
+import top.zzemy.youke.data.nlp.CourseChangePreviewItem
 import top.zzemy.youke.data.nlp.SmartScheduleParser
 import top.zzemy.youke.tool.FileManagerCallbacks
 import top.zzemy.youke.tool.rememberFileManager
@@ -311,6 +315,7 @@ fun TodayScheduleScreen(
     val addDraft by viewModel.addDraft.collectAsState()
     val isDark = LocalIsDarkTheme.current
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
 
     var showAddSheet by remember { mutableStateOf(false) }
     var editingEvent by remember { mutableStateOf<ScheduleEvent?>(null) }
@@ -344,6 +349,7 @@ fun TodayScheduleScreen(
     val defaultDate = (todayFromState ?: fallbackToday).toString()
 
     Scaffold(
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             CenterAlignedTopAppBar(
                 title = {
@@ -423,11 +429,35 @@ fun TodayScheduleScreen(
             onToggleAiCandidate = { id -> viewModel.toggleAiCandidateSelected(id) },
             onToggleSelectAllAiCandidates = { viewModel.toggleSelectAllAiCandidates() },
             onApplySelectedAiCandidates = {
-                viewModel.applySelectedAiCandidates { count ->
-                    ToastManager.show("已添加 $count 项日程")
-                    showAddSheet = false
+                viewModel.applySelectedAiCandidates { count, hasRemainingChanges ->
+                    if (!hasRemainingChanges) {
+                        showAddSheet = false
+                        scope.launch {
+                            snackbarHostState.showSnackbar("已添加 $count 项日程")
+                        }
+                    } else {
+                        ToastManager.show("已添加 $count 项日程")
+                    }
                 }
             },
+            onDismissEventCandidates = { viewModel.dismissEventCandidates() },
+            onToggleCourseChange = { id -> viewModel.toggleCourseChangeSelected(id) },
+            onToggleSelectAllCourseChanges = { viewModel.toggleSelectAllCourseChanges() },
+            onApplySelectedCourseChanges = {
+                viewModel.applySelectedCourseChanges { count, hasRemainingCandidates ->
+                    if (count <= 0) {
+                        ToastManager.show("所选课程变更已失效，请确认课表后重试")
+                    } else if (!hasRemainingCandidates) {
+                        showAddSheet = false
+                        scope.launch {
+                            snackbarHostState.showSnackbar("已应用 $count 项课程变更")
+                        }
+                    } else {
+                        ToastManager.show("已应用 $count 项课程变更")
+                    }
+                }
+            },
+            onDismissCourseChanges = { viewModel.dismissCourseChanges() },
             onNavigateToAiSettings = { currentDraft ->
                 viewModel.updateAddDraft(currentDraft)
                 viewModel.clearAiRecognition()
@@ -1266,6 +1296,11 @@ fun AddScheduleEventBottomSheet(
     onToggleAiCandidate: (String) -> Unit = {},
     onToggleSelectAllAiCandidates: () -> Unit = {},
     onApplySelectedAiCandidates: () -> Unit = {},
+    onDismissEventCandidates: () -> Unit = {},
+    onToggleCourseChange: (String) -> Unit = {},
+    onToggleSelectAllCourseChanges: () -> Unit = {},
+    onApplySelectedCourseChanges: () -> Unit = {},
+    onDismissCourseChanges: () -> Unit = {},
     onNavigateToAiSettings: (DraftState) -> Unit = {}
 ) {
     val isEditing = initialEvent != null
@@ -1430,32 +1465,44 @@ fun AddScheduleEventBottomSheet(
                 }
 
                 is AiRecognitionState.Success -> {
-                    AiRecognitionResultSection(
-                        candidates = aiState.candidates,
-                        selectedIds = aiState.selectedIds,
-                        allowBatchSave = !isEditing,
-                        onToggleCandidate = onToggleAiCandidate,
-                        onToggleSelectAll = onToggleSelectAllAiCandidates,
-                        onFillToForm = { candidate ->
-                            updateDraft { current ->
-                                current.copy(
-                                    type = candidate.type,
-                                    title = candidate.title,
-                                    date = candidate.date.toString(),
-                                    isAllDay = candidate.isAllDay,
-                                    startTime = if (candidate.isAllDay) "" else candidate.startTime.orEmpty(),
-                                    endTime = if (candidate.isAllDay) "" else candidate.endTime.orEmpty(),
-                                    location = candidate.location.orEmpty(),
-                                    teacher = candidate.teacher.orEmpty(),
-                                    detail = candidate.detail.orEmpty(),
-                                    smartInput = ""
-                                )
-                            }
-                            onClearAiRecognition()
-                        },
-                        onApplySelected = onApplySelectedAiCandidates,
-                        onDismiss = onClearAiRecognition
-                    )
+                    if (!isEditing && aiState.courseChanges.isNotEmpty()) {
+                        AiCourseChangeResultSection(
+                            courseChanges = aiState.courseChanges,
+                            selectedIds = aiState.selectedCourseChangeIds,
+                            onToggleChange = onToggleCourseChange,
+                            onToggleSelectAll = onToggleSelectAllCourseChanges,
+                            onApplySelected = onApplySelectedCourseChanges,
+                            onDismiss = onDismissCourseChanges
+                        )
+                    }
+                    if (aiState.candidates.isNotEmpty()) {
+                        AiRecognitionResultSection(
+                            candidates = aiState.candidates,
+                            selectedIds = aiState.selectedIds,
+                            allowBatchSave = !isEditing,
+                            onToggleCandidate = onToggleAiCandidate,
+                            onToggleSelectAll = onToggleSelectAllAiCandidates,
+                            onFillToForm = { candidate ->
+                                updateDraft { current ->
+                                    current.copy(
+                                        type = candidate.type,
+                                        title = candidate.title,
+                                        date = candidate.date.toString(),
+                                        isAllDay = candidate.isAllDay,
+                                        startTime = if (candidate.isAllDay) "" else candidate.startTime.orEmpty(),
+                                        endTime = if (candidate.isAllDay) "" else candidate.endTime.orEmpty(),
+                                        location = candidate.location.orEmpty(),
+                                        teacher = candidate.teacher.orEmpty(),
+                                        detail = candidate.detail.orEmpty(),
+                                        smartInput = ""
+                                    )
+                                }
+                                onDismissEventCandidates()
+                            },
+                            onApplySelected = onApplySelectedAiCandidates,
+                            onDismiss = onDismissEventCandidates
+                        )
+                    }
                 }
 
                 AiRecognitionState.Idle,
@@ -1943,7 +1990,7 @@ private fun AiPrivacyNoticeDialog(
         },
         text = {
             Text(
-                text = "点击确认后，仅会把当前输入的待识别文本、今天日期、学期周次基准以及南邮标准节次作息发送给您配置的 AI 服务，绝不会上传课表、成绩、学号或已存日程。",
+                text = "点击确认后，会把当前输入的待识别文本、今天日期、学期周次基准、南邮标准节次作息以及当前课表的课程摘要（名称、教师、时间与地点，用于匹配调课/停课）发送给您配置的 AI 服务，绝不会上传学号、密码、成绩或已存个人日程。",
                 style = MaterialTheme.typography.bodyMedium
             )
         },
@@ -2008,6 +2055,202 @@ private fun AiRecognitionErrorCard(
                     TextButton(onClick = onRetry) {
                         Text("重试", color = MaterialTheme.colorScheme.onErrorContainer)
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiCourseChangeResultSection(
+    courseChanges: List<CourseChangePreviewItem>,
+    selectedIds: Set<String>,
+    onToggleChange: (String) -> Unit,
+    onToggleSelectAll: () -> Unit,
+    onApplySelected: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val applicableItems = courseChanges.filter { it.canApply }
+    val selectedCount = applicableItems.count { it.id in selectedIds }
+    val allSelected = applicableItems.isNotEmpty() && selectedCount == applicableItems.size
+
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "✨ 检测到 ${courseChanges.size} 项课程变更",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (applicableItems.isNotEmpty()) {
+                            "已勾选 $selectedCount / ${applicableItems.size} 项可应用变更，确认后更新本地课表"
+                        } else {
+                            "未匹配到本地课表课程，请先去课表确认课程"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (applicableItems.isNotEmpty()) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        }
+                    )
+                }
+                if (applicableItems.size > 1) {
+                    TextButton(onClick = onToggleSelectAll) {
+                        Text(if (allSelected) "取消全选" else "全选")
+                    }
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(Res.drawable.close_24px),
+                        contentDescription = "关闭课程变更识别结果",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            courseChanges.forEach { item ->
+                AiCourseChangeItemCard(
+                    item = item,
+                    selected = item.canApply && item.id in selectedIds,
+                    onToggle = { onToggleChange(item.id) }
+                )
+            }
+
+            Button(
+                onClick = onApplySelected,
+                enabled = selectedCount > 0,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Text(
+                    text = "确认应用变更 ($selectedCount)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AiCourseChangeItemCard(
+    item: CourseChangePreviewItem,
+    selected: Boolean,
+    onToggle: () -> Unit
+) {
+    val (actionLabel, accentColor) = when (item.change.action) {
+        CourseChangeAction.RESCHEDULE -> "调课" to Color(0xFF3B78E7)
+        CourseChangeAction.CANCEL -> "停课" to Color(0xFFE0523F)
+        CourseChangeAction.ADD -> "补课" to Color(0xFF2E9E6B)
+        CourseChangeAction.CHANGE_LOCATION -> "改教室" to Color(0xFFE68A00)
+    }
+
+    val containerColor = when {
+        !item.canApply -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
+        selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+        else -> MaterialTheme.colorScheme.surface
+    }
+
+    OutlinedCard(
+        onClick = onToggle,
+        enabled = item.canApply,
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = containerColor,
+            disabledContainerColor = containerColor
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 6.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Checkbox(
+                checked = selected,
+                enabled = item.canApply,
+                onCheckedChange = { if (item.canApply) onToggle() }
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CountdownChip(text = actionLabel, accent = accentColor)
+                    if (!item.canApply) {
+                        CountdownChip(
+                            text = "未匹配到本地课程",
+                            accent = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+                Text(
+                    text = item.change.courseName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val arrangementText = when {
+                    item.originalSummary != null && item.targetSummary != null ->
+                        "${item.originalSummary} → ${item.targetSummary}"
+                    item.targetSummary != null -> "新安排：${item.targetSummary}"
+                    item.originalSummary != null -> "原安排：${item.originalSummary}"
+                    else -> null
+                }
+                arrangementText?.let { summary ->
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = if (item.canApply) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+                item.change.reason?.takeIf { it.isNotBlank() }?.let { reason ->
+                    Text(
+                        text = "说明：$reason",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (!item.canApply) {
+                    Text(
+                        text = item.mismatchReason ?: "未匹配到本地课程，请先去课表确认课程",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
             }
         }

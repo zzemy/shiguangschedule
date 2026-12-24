@@ -11,6 +11,8 @@ import top.zzemy.youke.data.db.main.TimeSlot
 import top.zzemy.youke.data.model.ScheduleGridStyle
 import top.zzemy.youke.data.nlp.AiScheduleCandidate
 import top.zzemy.youke.data.nlp.AiScheduleEventConverter
+import top.zzemy.youke.data.nlp.CourseChangePlanner
+import top.zzemy.youke.data.nlp.CourseChangePreviewItem
 import top.zzemy.youke.data.repository.AiConfigRepository
 import top.zzemy.youke.data.repository.AppSettingsRepository
 import top.zzemy.youke.data.repository.CourseTableRepository
@@ -248,22 +250,40 @@ class TodayScheduleViewModel(
         aiRecognitionJob = viewModelScope.launch {
             _aiRecognitionState.value = AiRecognitionState.Loading
             try {
-                val parsedEvents = aiScheduleRecognizer.recognize(
+                val tableId = appSettingsRepository.getAppSettings().first().currentCourseTableId
+                val coursesWithWeeks = if (tableId.isNotBlank()) {
+                    courseTableRepository.getCoursesWithWeeksByTableId(tableId).first()
+                } else {
+                    emptyList()
+                }
+                val recognized = aiScheduleRecognizer.recognizeSchedule(
                     inputText = trimmed,
                     semesterStartDate = semesterStartDate,
                     currentWeek = currentWeek,
-                    today = today
+                    today = today,
+                    coursesWithWeeks = coursesWithWeeks
                 )
                 val candidates = AiScheduleEventConverter.expandEvents(
-                    parsedEvents = parsedEvents,
+                    parsedEvents = recognized.events,
                     semesterStartDate = semesterStartDate,
                     currentWeek = currentWeek,
                     today = today
                 )
-                _aiRecognitionState.value = AiRecognitionState.Success(
-                    candidates = candidates,
-                    selectedIds = candidates.map { it.id }.toSet()
+                val courseChanges = CourseChangePlanner.previewChanges(
+                    coursesWithWeeks = coursesWithWeeks,
+                    changes = recognized.courseChanges,
+                    courseTableId = tableId
                 )
+                if (candidates.isEmpty() && courseChanges.isEmpty()) {
+                    _aiRecognitionState.value = AiRecognitionState.Error("未从输入中识别出有效日程或课程变更")
+                } else {
+                    _aiRecognitionState.value = AiRecognitionState.Success(
+                        candidates = candidates,
+                        selectedIds = candidates.map { it.id }.toSet(),
+                        courseChanges = courseChanges,
+                        selectedCourseChangeIds = courseChanges.filter { it.canApply }.map { it.id }.toSet()
+                    )
+                }
             } catch (e: CancellationException) {
                 if (_aiRecognitionState.value is AiRecognitionState.Loading) {
                     _aiRecognitionState.value = AiRecognitionState.Idle
@@ -332,18 +352,135 @@ class TodayScheduleViewModel(
     }
 
     /**
-     * 批量保存当前已勾选的 AI 识别候选项，并清空草稿与识别状态。
+     * 批量保存当前已勾选的 AI 识别日程候选项；不影响未应用的课程变更。
      */
-    fun applySelectedAiCandidates(onApplied: (Int) -> Unit = {}) {
+    fun applySelectedAiCandidates(onApplied: (appliedCount: Int, hasRemainingCourseChanges: Boolean) -> Unit = { _, _ -> }) {
         val current = _aiRecognitionState.value as? AiRecognitionState.Success ?: return
         val selectedCandidates = current.candidates.filter { it.id in current.selectedIds }
         if (selectedCandidates.isEmpty()) return
 
         val events = createEventsFromCandidates(selectedCandidates)
         batchAddEvents(events)
-        _aiRecognitionState.value = AiRecognitionState.Idle
-        _addDraft.value = null
-        onApplied(events.size)
+        val hasRemainingChanges = current.courseChanges.isNotEmpty()
+        if (hasRemainingChanges) {
+            _aiRecognitionState.value = current.copy(
+                candidates = emptyList(),
+                selectedIds = emptySet()
+            )
+        } else {
+            _aiRecognitionState.value = AiRecognitionState.Idle
+            _addDraft.value = null
+        }
+        onApplied(events.size, hasRemainingChanges)
+    }
+
+    /**
+     * 切换单条课程变更提案的勾选状态（未匹配本地课程的提案不可勾选）。
+     */
+    fun toggleCourseChangeSelected(previewId: String) {
+        _aiRecognitionState.update { state ->
+            if (state !is AiRecognitionState.Success) return@update state
+            val target = state.courseChanges.firstOrNull { it.id == previewId } ?: return@update state
+            if (!target.canApply) return@update state
+            val nextSelected = if (previewId in state.selectedCourseChangeIds) {
+                state.selectedCourseChangeIds - previewId
+            } else {
+                state.selectedCourseChangeIds + previewId
+            }
+            state.copy(selectedCourseChangeIds = nextSelected)
+        }
+    }
+
+    /**
+     * 全选或取消全选所有可应用的课程变更提案。
+     */
+    fun toggleSelectAllCourseChanges() {
+        _aiRecognitionState.update { state ->
+            if (state !is AiRecognitionState.Success) return@update state
+            val applicableIds = state.courseChanges.filter { it.canApply }.map { it.id }.toSet()
+            val allSelected = applicableIds.isNotEmpty() && state.selectedCourseChangeIds.containsAll(applicableIds)
+            state.copy(selectedCourseChangeIds = if (allSelected) emptySet() else applicableIds)
+        }
+    }
+
+    /**
+     * 仅关闭课程变更预览区；若同时没有日程候选项，则恢复空闲状态。
+     */
+    fun dismissCourseChanges() {
+        _aiRecognitionState.update { state ->
+            if (state !is AiRecognitionState.Success) return@update state
+            if (state.candidates.isEmpty()) {
+                AiRecognitionState.Idle
+            } else {
+                state.copy(courseChanges = emptyList(), selectedCourseChangeIds = emptySet())
+            }
+        }
+    }
+
+    /**
+     * 仅关闭日程候选项预览区；若同时没有课程变更，则恢复空闲状态。
+     */
+    fun dismissEventCandidates() {
+        _aiRecognitionState.update { state ->
+            if (state !is AiRecognitionState.Success) return@update state
+            if (state.courseChanges.isEmpty()) {
+                AiRecognitionState.Idle
+            } else {
+                state.copy(candidates = emptyList(), selectedIds = emptySet())
+            }
+        }
+    }
+
+    /**
+     * 在事务中将用户确认勾选的课程变更应用到本地课表，不影响未勾选或普通日程候选项。
+     */
+    fun applySelectedCourseChanges(
+        onApplied: (appliedCount: Int, hasRemainingCandidates: Boolean) -> Unit = { _, _ -> }
+    ) {
+        val current = _aiRecognitionState.value as? AiRecognitionState.Success ?: return
+        val selectedItems = current.courseChanges.filter { it.canApply && it.id in current.selectedCourseChangeIds }
+        if (selectedItems.isEmpty()) return
+
+        viewModelScope.launch {
+            val tableId = appSettingsRepository.getAppSettings().first().currentCourseTableId
+            val latestCourses = if (tableId.isNotBlank()) {
+                courseTableRepository.getCoursesWithWeeksByTableId(tableId).first()
+            } else {
+                emptyList()
+            }
+            val plan = CourseChangePlanner.planCourseChanges(
+                coursesWithWeeks = latestCourses,
+                changes = selectedItems.map { it.change },
+                courseTableId = tableId
+            )
+            if (plan.operations.isEmpty()) {
+                val refreshed = CourseChangePlanner.previewChanges(
+                    coursesWithWeeks = latestCourses,
+                    changes = current.courseChanges.map { it.change },
+                    courseTableId = tableId
+                )
+                _aiRecognitionState.value = current.copy(
+                    courseChanges = refreshed,
+                    selectedCourseChangeIds = refreshed.filter { it.canApply }.map { it.id }.toSet()
+                )
+                onApplied(0, current.candidates.isNotEmpty())
+                return@launch
+            }
+
+            courseTableRepository.applyCourseChangeOperations(plan.operations)
+
+            val hasRemainingCandidates = current.candidates.isNotEmpty()
+            if (hasRemainingCandidates) {
+                _aiRecognitionState.value = current.copy(
+                    courseChanges = emptyList(),
+                    selectedCourseChangeIds = emptySet()
+                )
+            } else {
+                _aiRecognitionState.value = AiRecognitionState.Idle
+                _addDraft.value = null
+            }
+            onApplied(plan.appliedCount, hasRemainingCandidates)
+        }
     }
 
     /**
@@ -455,8 +592,10 @@ sealed interface AiRecognitionState {
     data object Idle : AiRecognitionState
     data object Loading : AiRecognitionState
     data class Success(
-        val candidates: List<AiScheduleCandidate>,
-        val selectedIds: Set<String>
+        val candidates: List<AiScheduleCandidate> = emptyList(),
+        val selectedIds: Set<String> = emptySet(),
+        val courseChanges: List<CourseChangePreviewItem> = emptyList(),
+        val selectedCourseChangeIds: Set<String> = emptySet()
     ) : AiRecognitionState
 
     data class Error(val message: String) : AiRecognitionState

@@ -1,14 +1,17 @@
 package top.zzemy.youke.data.nlp
 
+import top.zzemy.youke.data.db.main.CourseWithWeeks
 import kotlinx.datetime.LocalDate
-import kotlinx.datetime.isoDayNumber
 
 /**
- * 对 AI 返回的日程候选项做确定性校正：
+ * 对 AI 返回的日程候选项及课程变更提案做确定性校正与协调：
  * 1. 识别“本周（16周）周四3-4节 → 调整到下周（17周）周五10-11节”这类调课/补课通知，
  *    直接按周次+节次+作息表重算日期与时间，不依赖模型猜测。
- * 2. 丢弃原文没有日期/时间线索、却被模型填成“今天全天”的作业/提醒。
- * 3. 规范化全角横线地点。
+ * 2. 提取“调课 / 停课 / 补课 / 改教室”课程变更提案并与 AI 结果合并。
+ * 3. 当课程变更可匹配或可直接新增到课表时，移除同一课程的重复 MAKEUP 日程（仅在无法匹配时保留 MAKEUP 兜底），
+ *    同时保留原文中其他独立日程（如考试、作业提交等）。
+ * 4. 丢弃原文没有日期/时间线索、却被模型填成“今天全天”的作业/提醒。
+ * 5. 规范化全角横线地点。
  */
 internal object AiSchedulePostProcessor {
 
@@ -142,6 +145,166 @@ internal object AiSchedulePostProcessor {
             }
     }
 
+    /**
+     * 综合校正日程事件与课程变更提案，并在已匹配本地课表课程时移除冗余 MAKEUP 冲突事件。
+     */
+    fun refineSchedule(
+        parsed: AiParsedScheduleResult,
+        inputText: String,
+        today: LocalDate,
+        semesterStartDate: LocalDate?,
+        currentWeek: Int?,
+        coursesWithWeeks: List<CourseWithWeeks>
+    ): AiParsedScheduleResult {
+        val refinedEvents = refine(
+            events = parsed.events,
+            inputText = inputText,
+            today = today,
+            semesterStartDate = semesterStartDate,
+            currentWeek = currentWeek
+        ).toMutableList()
+
+        val deterministicChanges = AiCourseChangeExtractor.extract(
+            inputText = inputText,
+            coursesWithWeeks = coursesWithWeeks
+        )
+        val normalizedAiChanges = parsed.courseChanges.map(::normalizeCourseChangeDirection)
+        val mergedChanges = mergeCourseChanges(
+            deterministic = deterministicChanges,
+            aiChanges = normalizedAiChanges
+        )
+
+        if (mergedChanges.isNotEmpty()) {
+            val previews = CourseChangePlanner.previewChanges(
+                coursesWithWeeks = coursesWithWeeks,
+                changes = mergedChanges
+            )
+            // 对于已成功匹配（或 ADD 可直接建课）的课程变更，移除同一课程的重复 MAKEUP 事件；
+            // 若未能匹配本地课程，则保留 MAKEUP 事件作为兜底候选。
+            val applicableChanges = previews.filter { it.canApply }.map { it.change }
+            if (applicableChanges.isNotEmpty()) {
+                refinedEvents.removeAll { event ->
+                    event.type == SmartScheduleParser.TYPE_MAKEUP &&
+                        applicableChanges.any { change -> matchesCourseEvent(change, event) }
+                }
+            }
+        }
+
+        return AiParsedScheduleResult(
+            events = refinedEvents,
+            courseChanges = mergedChanges
+        )
+    }
+
+    private fun normalizeCourseChangeDirection(change: AiParsedCourseChange): AiParsedCourseChange {
+        return when (change.action) {
+            CourseChangeAction.CANCEL,
+            CourseChangeAction.CHANGE_LOCATION -> {
+                if (change.fromWeek == null && change.toWeek != null) {
+                    change.copy(
+                        fromWeek = change.toWeek,
+                        fromDay = change.fromDay ?: change.toDay,
+                        fromStartSection = change.fromStartSection ?: change.toStartSection,
+                        fromEndSection = change.fromEndSection ?: change.toEndSection,
+                        toWeek = null,
+                        toDay = null,
+                        toStartSection = null,
+                        toEndSection = null
+                    )
+                } else {
+                    change
+                }
+            }
+
+            CourseChangeAction.ADD -> {
+                if (change.toWeek == null && change.fromWeek != null) {
+                    change.copy(
+                        toWeek = change.fromWeek,
+                        toDay = change.toDay ?: change.fromDay,
+                        toStartSection = change.toStartSection ?: change.fromStartSection,
+                        toEndSection = change.toEndSection ?: change.fromEndSection,
+                        fromWeek = null,
+                        fromDay = null,
+                        fromStartSection = null,
+                        fromEndSection = null
+                    )
+                } else {
+                    change
+                }
+            }
+
+            CourseChangeAction.RESCHEDULE -> change
+        }
+    }
+
+    private fun mergeCourseChanges(
+        deterministic: List<AiParsedCourseChange>,
+        aiChanges: List<AiParsedCourseChange>
+    ): List<AiParsedCourseChange> {
+        if (deterministic.isEmpty()) return aiChanges.distinctBy(::changeSignature)
+        if (aiChanges.isEmpty()) return deterministic.distinctBy(::changeSignature)
+
+        val remainingAi = aiChanges.toMutableList()
+        val merged = deterministic.map { det ->
+            val matchingAiIndex = remainingAi.indexOfFirst { ai ->
+                ai.action == det.action && sameCourseName(ai.courseName, det.courseName)
+            }
+            if (matchingAiIndex >= 0) {
+                val ai = remainingAi.removeAt(matchingAiIndex)
+                det.copy(
+                    location = det.location ?: ai.location,
+                    teacher = det.teacher ?: ai.teacher,
+                    reason = det.reason ?: ai.reason
+                )
+            } else {
+                det
+            }
+        }.toMutableList()
+
+        val seen = merged.mapTo(mutableSetOf(), ::changeSignature)
+        for (ai in remainingAi) {
+            if (seen.add(changeSignature(ai))) {
+                merged.add(ai)
+            }
+        }
+        return merged
+    }
+
+    private fun changeSignature(change: AiParsedCourseChange): String {
+        val normName = CourseChangePlanner.cleanCourseName(change.courseName).lowercase()
+        return listOf(
+            change.action.name,
+            normName,
+            change.fromWeek?.toString(),
+            change.fromDay?.toString(),
+            change.fromStartSection?.toString(),
+            change.toWeek?.toString(),
+            change.toDay?.toString(),
+            change.toStartSection?.toString(),
+            change.location
+        ).joinToString("|")
+    }
+
+    private fun sameCourseName(a: String, b: String): Boolean {
+        val na = CourseChangePlanner.cleanCourseName(a).replace(Regex("""\s+"""), "").lowercase()
+        val nb = CourseChangePlanner.cleanCourseName(b).replace(Regex("""\s+"""), "").lowercase()
+        return na.isNotEmpty() && (na == nb || na.contains(nb) || nb.contains(na))
+    }
+
+    private fun matchesCourseEvent(change: AiParsedCourseChange, event: AiParsedEvent): Boolean {
+        val courseName = CourseChangePlanner.cleanCourseName(change.courseName)
+        if (courseName.isEmpty()) return false
+        if (event.title.contains(courseName, ignoreCase = true) ||
+            event.detail?.contains(courseName, ignoreCase = true) == true
+        ) {
+            return true
+        }
+        if (change.action == CourseChangeAction.RESCHEDULE && event.title == "课程调课") {
+            return true
+        }
+        return false
+    }
+
     private fun isFabricatedUndatedTask(
         event: AiParsedEvent,
         sentences: List<String>,
@@ -176,12 +339,12 @@ internal object AiSchedulePostProcessor {
     private fun extractLocation(text: String): String? {
         LOCATION_REGEX.find(text)?.groupValues?.getOrNull(1)?.trim()
             ?.trim('(', ')', '（', '）', '，', ',', '。')
-            ?.takeIf { it.isNotEmpty() }
+            ?.takeIf { it.isNotEmpty() && it != "不变" }
             ?.let { return it }
         // 兜底：文本中括号内的“教X-X”等地点
         val bracketLocation = Regex("""[（(]\s*([^）)]*(?:教|楼|室|馆)[^）)]*)[）)]""")
             .find(text)?.groupValues?.getOrNull(1)?.trim()
-        return bracketLocation?.takeIf { it.isNotEmpty() }
+        return bracketLocation?.takeIf { it.isNotEmpty() && it != "不变" }
     }
 
     private fun sectionRange(startSection: Int?, endSection: Int?): Pair<String, String>? {

@@ -1,6 +1,8 @@
 package top.zzemy.youke.data.api.ai
 
+import top.zzemy.youke.data.db.main.CourseWithWeeks
 import top.zzemy.youke.data.nlp.AiParsedEvent
+import top.zzemy.youke.data.nlp.AiParsedScheduleResult
 import top.zzemy.youke.data.nlp.AiScheduleParseException
 import top.zzemy.youke.data.nlp.AiSchedulePostProcessor
 import top.zzemy.youke.data.nlp.AiSchedulePromptBuilder
@@ -17,7 +19,7 @@ import kotlin.time.Clock
  * AI 日程识别服务。
  *
  * 负责校验 AI 配置就绪状态与网络策略（通过 [OpenAiCompatibleClient]），
- * 构建校园日程系统提示词并解析模型返回的单条/多条结构化日程事件。
+ * 构建校园日程及课表变更系统提示词并解析模型返回的结构化日程事件与课程变更提案。
  */
 @Single
 class AiScheduleRecognizer(
@@ -25,17 +27,15 @@ class AiScheduleRecognizer(
     private val openAiCompatibleClient: OpenAiCompatibleClient
 ) {
     /**
-     * 识别自然语言日程文本，返回解析后的 [AiParsedEvent] 列表。
-     *
-     * 失败时抛出 [AiClientException]（包含未开启/未配置、仅 Wi-Fi 拦截、鉴权失败、限流、网络异常等）
-     * 或 [AiScheduleParseException]（响应格式无法解析）。
+     * 识别自然语言文本，同时返回解析后的普通日程 [AiParsedEvent] 与课程变更提案 [AiParsedScheduleResult.courseChanges]。
      */
-    suspend fun recognize(
+    suspend fun recognizeSchedule(
         inputText: String,
         semesterStartDate: LocalDate? = null,
         currentWeek: Int? = null,
-        today: LocalDate = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
-    ): List<AiParsedEvent> {
+        today: LocalDate = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date,
+        coursesWithWeeks: List<CourseWithWeeks> = emptyList()
+    ): AiParsedScheduleResult {
         val trimmedInput = inputText.trim()
         if (trimmedInput.isEmpty()) {
             throw AiClientException.InvalidConfig("请输入需要识别的日程内容")
@@ -56,7 +56,8 @@ class AiScheduleRecognizer(
         val systemPrompt = AiSchedulePromptBuilder.buildScheduleSystemPrompt(
             today = today,
             currentWeek = currentWeek,
-            semesterStartDate = semesterStartDate
+            semesterStartDate = semesterStartDate,
+            courses = coursesWithWeeks
         )
 
         val rawContent = openAiCompatibleClient.complete(
@@ -69,14 +70,35 @@ class AiScheduleRecognizer(
             temperature = 0.1
         )
 
-        val parsed = AiScheduleResponseParser.parseOrThrow(rawContent)
-        return AiSchedulePostProcessor.refine(
-            events = parsed,
+        val parsed = AiScheduleResponseParser.parseScheduleOrThrow(rawContent)
+        return AiSchedulePostProcessor.refineSchedule(
+            parsed = parsed,
             inputText = trimmedInput,
             today = today,
             semesterStartDate = semesterStartDate,
-            currentWeek = currentWeek
+            currentWeek = currentWeek,
+            coursesWithWeeks = coursesWithWeeks
         )
+    }
+
+    /**
+     * 识别自然语言日程文本，返回解析后的 [AiParsedEvent] 列表。
+     *
+     * 失败时抛出 [AiClientException]（包含未开启/未配置、仅 Wi-Fi 拦截、鉴权失败、限流、网络异常等）
+     * 或 [AiScheduleParseException]（响应格式无法解析）。
+     */
+    suspend fun recognize(
+        inputText: String,
+        semesterStartDate: LocalDate? = null,
+        currentWeek: Int? = null,
+        today: LocalDate = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
+    ): List<AiParsedEvent> {
+        return recognizeSchedule(
+            inputText = inputText,
+            semesterStartDate = semesterStartDate,
+            currentWeek = currentWeek,
+            today = today
+        ).events
     }
 
     /**

@@ -131,7 +131,7 @@ fun AiSettingsScreen(
                     )
                     Text(
                         text = "AI 能力默认关闭，采用自备 OpenAI 兼容接口（BYOK）。" +
-                            "启用后仅发送当前识别所需文本、今日日期与学校作息规则，绝不自动上传您的课表、成绩、学号或已存日程；" +
+                            "启用后仅发送当前识别所需文本、今日日期、学校作息规则以及当前课表课程名称/时间/地点摘要（用于匹配调课），绝不上传您的成绩、学号、密码或已存个人日程；" +
                             "API Key 仅在本地加密存储并已排除系统备份与导出。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer

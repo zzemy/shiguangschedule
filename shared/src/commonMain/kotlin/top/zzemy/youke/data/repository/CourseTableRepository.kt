@@ -1,6 +1,7 @@
 package top.zzemy.youke.data.repository
 
 import androidx.room3.Transaction
+import androidx.room3.withWriteTransaction
 import top.zzemy.youke.data.db.main.Course
 import top.zzemy.youke.data.db.main.CourseDao
 import top.zzemy.youke.data.db.main.CourseTable
@@ -9,8 +10,10 @@ import top.zzemy.youke.data.db.main.CourseTableDao
 import top.zzemy.youke.data.db.main.CourseWeek
 import top.zzemy.youke.data.db.main.CourseWeekDao
 import top.zzemy.youke.data.db.main.CourseWithWeeks
+import top.zzemy.youke.data.db.main.MainAppDatabase
 import top.zzemy.youke.data.db.main.TimeSlot
 import top.zzemy.youke.data.db.main.TimeTable
+import top.zzemy.youke.data.nlp.CourseChangeDbOperation
 import top.zzemy.youke.tool.PlatformWidgetRefresher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +34,7 @@ import kotlin.uuid.Uuid
 @OptIn(ExperimentalUuidApi::class)
 @Single
 class CourseTableRepository(
+    private val database: MainAppDatabase,
     private val courseTableDao: CourseTableDao,
     private val courseDao: CourseDao,
     private val courseWeekDao: CourseWeekDao,
@@ -187,6 +191,51 @@ class CourseTableRepository(
             CourseWeek(courseId = processedCourse.id, weekNumber = week)
         }
         courseWeekDao.updateCourseWeeks(processedCourse.id, courseWeeks)
+        PlatformWidgetRefresher.refreshNextClassWidget()
+    }
+
+    /**
+     * 在单一 Room 写事务中应用由 [top.zzemy.youke.data.nlp.CourseChangePlanner] 生成的课表变更操作。
+     */
+    suspend fun applyCourseChangeOperations(operations: List<CourseChangeDbOperation>) {
+        if (operations.isEmpty()) return
+        database.withWriteTransaction {
+            for (op in operations) {
+                when (op) {
+                    is CourseChangeDbOperation.DeleteCourse -> {
+                        courseDao.deleteById(op.courseId)
+                    }
+
+                    is CourseChangeDbOperation.UpdateCourse -> {
+                        val safeRemark = op.course.remark?.take(300)?.ifBlank { null }
+                        courseDao.update(op.course.copy(remark = safeRemark))
+                    }
+
+                    is CourseChangeDbOperation.UpdateCourseWeeks -> {
+                        val courseWeeks = op.weekNumbers
+                            .distinct()
+                            .sorted()
+                            .map { week -> CourseWeek(courseId = op.courseId, weekNumber = week) }
+                        courseWeekDao.updateCourseWeeks(op.courseId, courseWeeks)
+                    }
+
+                    is CourseChangeDbOperation.InsertCourse -> {
+                        val safeRemark = op.course.remark?.take(300)?.ifBlank { null }
+                        val processedCourse = op.course.copy(remark = safeRemark)
+                        if (courseDao.exists(processedCourse.id)) {
+                            courseDao.update(processedCourse)
+                        } else {
+                            courseDao.insertAll(listOf(processedCourse))
+                        }
+                        val courseWeeks = op.weekNumbers
+                            .distinct()
+                            .sorted()
+                            .map { week -> CourseWeek(courseId = processedCourse.id, weekNumber = week) }
+                        courseWeekDao.updateCourseWeeks(processedCourse.id, courseWeeks)
+                    }
+                }
+            }
+        }
         PlatformWidgetRefresher.refreshNextClassWidget()
     }
 

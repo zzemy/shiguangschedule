@@ -28,6 +28,14 @@ data class AiParsedEvent(
 )
 
 /**
+ * AI 综合解析结果：包含普通日程事件与课表变更提案。
+ */
+data class AiParsedScheduleResult(
+    val events: List<AiParsedEvent> = emptyList(),
+    val courseChanges: List<AiParsedCourseChange> = emptyList()
+)
+
+/**
  * AI 日程响应解析异常。
  */
 class AiScheduleParseException(
@@ -39,7 +47,7 @@ class AiScheduleParseException(
  * 容错型 AI 日程 JSON 响应解析器。
  *
  * 能够自动剥离推理模型的 `<think>...</think>` 思考块、Markdown 代码围栏以及前后解释性文本，
- * 兼容 `{"events":[...]}`、单事件对象 `{...}` 及顶层数组 `[...]`，并对字段进行宽松容错与严格校验。
+ * 兼容 `{"events":[...],"courseChanges":[...]}`、单事件对象 `{...}` 及顶层数组 `[...]`，并对字段进行宽松容错与严格校验。
  */
 object AiScheduleResponseParser {
 
@@ -60,6 +68,7 @@ object AiScheduleResponseParser {
 
     private const val MAX_WEEK_NUMBER = 60
     private const val MAX_WEEKS_COUNT = 30
+    private const val MAX_SECTION_NUMBER = 20
 
     /**
      * 解析模型原始返回文本为合法的 [AiParsedEvent] 列表。
@@ -69,9 +78,31 @@ object AiScheduleResponseParser {
     }
 
     /**
+     * 解析模型原始返回文本为 [AiParsedScheduleResult]（包含 events 与 courseChanges）。
+     */
+    fun parseSchedule(rawResponse: String): Result<AiParsedScheduleResult> {
+        return runCatching { parseScheduleOrThrow(rawResponse) }
+    }
+
+    /**
      * 解析模型原始返回文本，失败时抛出 [AiScheduleParseException]。
      */
     fun parseOrThrow(rawResponse: String): List<AiParsedEvent> {
+        val result = parseScheduleOrThrow(rawResponse, requireEvents = true)
+        return result.events
+    }
+
+    /**
+     * 解析模型原始返回文本为 [AiParsedScheduleResult]，当 events 与 courseChanges 均为空时抛出异常。
+     */
+    fun parseScheduleOrThrow(rawResponse: String): AiParsedScheduleResult {
+        return parseScheduleOrThrow(rawResponse, requireEvents = false)
+    }
+
+    private fun parseScheduleOrThrow(
+        rawResponse: String,
+        requireEvents: Boolean
+    ): AiParsedScheduleResult {
         val jsonPayload = extractJsonPayload(rawResponse)
         val root = try {
             json.parseToJsonElement(jsonPayload)
@@ -79,24 +110,48 @@ object AiScheduleResponseParser {
             throw AiScheduleParseException("AI 返回内容不是合法 JSON", e)
         }
 
-        val rawObjects: List<JsonObject> = when (root) {
+        val rawEventObjects: List<JsonObject>
+        val rawCourseChangeObjects: List<JsonObject>
+
+        when (root) {
             is JsonObject -> {
                 val eventsElem = root["events"]
-                when {
+                val changesElem = root["courseChanges"]
+                rawEventObjects = when {
                     eventsElem is JsonArray -> eventsElem.mapNotNull { it as? JsonObject }
-                    eventsElem == null || eventsElem is JsonNull -> listOf(root)
+                    eventsElem == null || eventsElem is JsonNull -> {
+                        if (changesElem != null && changesElem !is JsonNull) emptyList() else listOf(root)
+                    }
                     else -> throw AiScheduleParseException("AI 返回的 events 字段格式不正确")
                 }
+                rawCourseChangeObjects = when {
+                    changesElem is JsonArray -> changesElem.mapNotNull { it as? JsonObject }
+                    changesElem == null || changesElem is JsonNull -> emptyList()
+                    else -> throw AiScheduleParseException("AI 返回的 courseChanges 字段格式不正确")
+                }
             }
-            is JsonArray -> root.mapNotNull { it as? JsonObject }
+
+            is JsonArray -> {
+                rawEventObjects = root.mapNotNull { it as? JsonObject }
+                rawCourseChangeObjects = emptyList()
+            }
+
             else -> throw AiScheduleParseException("AI 返回的 JSON 根节点必须是对象或数组")
         }
 
-        val parsed = rawObjects.mapNotNull { normalizeEvent(it) }
-        if (parsed.isEmpty()) {
+        val parsedEvents = rawEventObjects.mapNotNull { normalizeEvent(it) }
+        val parsedCourseChanges = rawCourseChangeObjects.mapNotNull { normalizeCourseChange(it) }
+
+        if (requireEvents && parsedEvents.isEmpty()) {
             throw AiScheduleParseException("未从 AI 返回中解析出有效日程")
         }
-        return parsed
+        if (parsedEvents.isEmpty() && parsedCourseChanges.isEmpty()) {
+            throw AiScheduleParseException("未从 AI 返回中解析出有效日程或课程变更")
+        }
+        return AiParsedScheduleResult(
+            events = parsedEvents,
+            courseChanges = parsedCourseChanges
+        )
     }
 
     internal fun extractJsonPayload(rawResponse: String): String {
@@ -166,6 +221,64 @@ object AiScheduleResponseParser {
         )
     }
 
+    private fun normalizeCourseChange(obj: JsonObject): AiParsedCourseChange? {
+        val rawAction = obj["action"].asTrimmedStringOrNull()?.uppercase() ?: return null
+        val action = runCatching { CourseChangeAction.valueOf(rawAction) }.getOrNull() ?: return null
+        val rawName = obj["courseName"].asTrimmedStringOrNull() ?: return null
+        val courseName = CourseChangePlanner.cleanCourseName(rawName)
+        if (courseName.isEmpty()) return null
+
+        val fromWeek = obj["fromWeek"].asBoundedIntOrNull(1, MAX_WEEK_NUMBER)
+        val fromDay = obj["fromDay"].asBoundedIntOrNull(1, 7)
+        val (fromStart, fromEnd) = normalizeSectionPair(
+            obj["fromStartSection"].asBoundedIntOrNull(1, MAX_SECTION_NUMBER),
+            obj["fromEndSection"].asBoundedIntOrNull(1, MAX_SECTION_NUMBER)
+        )
+
+        val toWeek = obj["toWeek"].asBoundedIntOrNull(1, MAX_WEEK_NUMBER)
+        val toDay = obj["toDay"].asBoundedIntOrNull(1, 7)
+        val (toStart, toEnd) = normalizeSectionPair(
+            obj["toStartSection"].asBoundedIntOrNull(1, MAX_SECTION_NUMBER),
+            obj["toEndSection"].asBoundedIntOrNull(1, MAX_SECTION_NUMBER)
+        )
+
+        val location = obj["location"].asTrimmedStringOrNull()?.let(::normalizeDashes)?.takeIf {
+            it != "不变" && it != "原地点"
+        }
+        val teacher = obj["teacher"].asTrimmedStringOrNull()
+        val reason = obj["reason"].asTrimmedStringOrNull()
+
+        return AiParsedCourseChange(
+            action = action,
+            courseName = courseName,
+            fromWeek = fromWeek,
+            fromDay = fromDay,
+            fromStartSection = fromStart,
+            fromEndSection = fromEnd,
+            toWeek = toWeek,
+            toDay = toDay,
+            toStartSection = toStart,
+            toEndSection = toEnd,
+            location = location,
+            teacher = teacher,
+            reason = reason
+        )
+    }
+
+    private fun normalizeSectionPair(start: Int?, end: Int?): Pair<Int?, Int?> {
+        if (start == null && end == null) return null to null
+        val s = start ?: end!!
+        val e = end ?: s
+        return minOf(s, e) to maxOf(s, e)
+    }
+
+    private fun normalizeDashes(text: String): String =
+        text.replace('－', '-')
+            .replace('—', '-')
+            .replace('–', '-')
+            .replace('−', '-')
+            .replace('﹣', '-')
+
     private fun JsonElement?.asTrimmedStringOrNull(): String? {
         val primitive = this as? JsonPrimitive ?: return null
         if (primitive is JsonNull || !primitive.isString) return null
@@ -199,6 +312,13 @@ object AiScheduleResponseParser {
             "false", "0", "no" -> false
             else -> null
         }
+    }
+
+    private fun JsonElement?.asBoundedIntOrNull(min: Int, max: Int): Int? {
+        val primitive = this as? JsonPrimitive ?: return null
+        if (primitive is JsonNull) return null
+        val value = primitive.intOrNull ?: primitive.contentOrNull?.trim()?.toIntOrNull() ?: return null
+        return value.takeIf { it in min..max }
     }
 
     private fun JsonElement?.asNormalizedWeeksOrNull(): List<Int>? {
