@@ -3,6 +3,7 @@ package top.zzemy.youke.ui.settings.ai
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import top.zzemy.youke.data.api.ai.OpenAiCompatibleClient
+import top.zzemy.youke.data.api.ai.normalizeChatCompletionsUrl
 import top.zzemy.youke.data.model.AiConfig
 import top.zzemy.youke.data.repository.AiConfigRepository
 import top.zzemy.youke.data.repository.AiConfigSnapshot
@@ -59,6 +60,10 @@ data class AiSettingsUiState(
     val wifiOnly: Boolean = false,
     val timeoutSeconds: Int = AiConfig.DEFAULT_TIMEOUT_SECONDS,
     val selectedPreset: AiProviderPreset = AiProviderPreset.OPENAI,
+    val baseUrlError: String? = null,
+    val modelError: String? = null,
+    val apiKeyError: String? = null,
+    val timeoutError: String? = null,
     val isSaving: Boolean = false,
     val isTesting: Boolean = false,
     val testResult: AiTestResult = AiTestResult.Idle,
@@ -107,6 +112,18 @@ class AiSettingsViewModel(
         }
     }
 
+    override fun onCleared() {
+        super.onCleared()
+        testJob?.cancel()
+        testJob = null
+    }
+
+    fun cancelTest() {
+        testJob?.cancel()
+        testJob = null
+        _uiState.update { it.copy(isTesting = false) }
+    }
+
     /**
      * 将表单草稿重置为最近一次已持久化保存的配置，避免重新打开页内设置时残留未保存编辑。
      */
@@ -119,6 +136,10 @@ class AiSettingsViewModel(
             _uiState.update { current ->
                 current.applySnapshot(snapshot).copy(
                     apiKeyInput = "",
+                    baseUrlError = null,
+                    modelError = null,
+                    apiKeyError = null,
+                    timeoutError = null,
                     isTesting = false,
                     testResult = AiTestResult.Idle,
                     feedbackMessage = null,
@@ -134,6 +155,10 @@ class AiSettingsViewModel(
                 _uiState.update { current ->
                     current.applySnapshot(fetched).copy(
                         apiKeyInput = "",
+                        baseUrlError = null,
+                        modelError = null,
+                        apiKeyError = null,
+                        timeoutError = null,
                         isTesting = false,
                         testResult = AiTestResult.Idle,
                         feedbackMessage = null,
@@ -157,7 +182,7 @@ class AiSettingsViewModel(
     )
 
     fun onEnabledChanged(enabled: Boolean) {
-        _uiState.update { it.copy(enabled = enabled) }
+        _uiState.update { it.copy(enabled = enabled, apiKeyError = if (!enabled) null else it.apiKeyError) }
     }
 
     fun onPresetSelected(preset: AiProviderPreset) {
@@ -169,6 +194,8 @@ class AiSettingsViewModel(
                     selectedPreset = preset,
                     baseUrl = preset.baseUrl ?: current.baseUrl,
                     model = preset.defaultModel ?: current.model,
+                    baseUrlError = null,
+                    modelError = null,
                     testResult = AiTestResult.Idle
                 )
             }
@@ -180,17 +207,18 @@ class AiSettingsViewModel(
             it.copy(
                 baseUrl = value,
                 selectedPreset = AiProviderPreset.match(value),
+                baseUrlError = null,
                 testResult = AiTestResult.Idle
             )
         }
     }
 
     fun onModelChanged(value: String) {
-        _uiState.update { it.copy(model = value, testResult = AiTestResult.Idle) }
+        _uiState.update { it.copy(model = value, modelError = null, testResult = AiTestResult.Idle) }
     }
 
     fun onApiKeyInputChanged(value: String) {
-        _uiState.update { it.copy(apiKeyInput = value, testResult = AiTestResult.Idle) }
+        _uiState.update { it.copy(apiKeyInput = value, apiKeyError = null, testResult = AiTestResult.Idle) }
     }
 
     fun onWifiOnlyChanged(wifiOnly: Boolean) {
@@ -198,37 +226,89 @@ class AiSettingsViewModel(
     }
 
     fun onTimeoutSecondsChanged(seconds: Int) {
-        val clamped = seconds.coerceIn(AiConfig.MIN_TIMEOUT_SECONDS, AiConfig.MAX_TIMEOUT_SECONDS)
-        _uiState.update { it.copy(timeoutSeconds = clamped) }
+        val timeoutErr = if (seconds !in AiConfig.MIN_TIMEOUT_SECONDS..AiConfig.MAX_TIMEOUT_SECONDS) {
+            "超时时间需在 ${AiConfig.MIN_TIMEOUT_SECONDS}-${AiConfig.MAX_TIMEOUT_SECONDS} 秒之间"
+        } else {
+            null
+        }
+        _uiState.update { it.copy(timeoutSeconds = seconds, timeoutError = timeoutErr) }
     }
 
-    fun saveConfig() {
-        val current = _uiState.value
+    private data class FieldValidationResult(
+        val baseUrlError: String? = null,
+        val modelError: String? = null,
+        val apiKeyError: String? = null,
+        val timeoutError: String? = null
+    ) {
+        val hasError: Boolean
+            get() = baseUrlError != null || modelError != null || apiKeyError != null || timeoutError != null
+
+        val firstErrorMessage: String?
+            get() = baseUrlError ?: modelError ?: apiKeyError ?: timeoutError
+    }
+
+    private fun validateFields(
+        current: AiSettingsUiState,
+        requireApiKey: Boolean
+    ): FieldValidationResult {
         val trimmedBaseUrl = current.baseUrl.trim()
         val trimmedModel = current.model.trim()
         val trimmedKeyInput = current.apiKeyInput.trim()
 
-        if (trimmedBaseUrl.isEmpty()) {
-            _uiState.update {
-                it.copy(feedbackMessage = "Base URL 不能为空", isFeedbackError = true)
-            }
-            return
+        val baseUrlErr = normalizeChatCompletionsUrl(trimmedBaseUrl).exceptionOrNull()?.message
+        val modelErr = if (trimmedModel.isEmpty()) "模型名称不能为空" else null
+        val apiKeyErr = when {
+            !requireApiKey -> null
+            trimmedKeyInput.isNotEmpty() -> null
+            savedDecryptedKey.isNotEmpty() && !current.decryptionError -> null
+            current.decryptionError -> "本地密钥解密失败，请重新输入 API Key"
+            else -> "请填写 API Key"
         }
-        if (trimmedModel.isEmpty()) {
-            _uiState.update {
-                it.copy(feedbackMessage = "模型名称不能为空", isFeedbackError = true)
-            }
-            return
+        val timeoutErr = if (current.timeoutSeconds !in AiConfig.MIN_TIMEOUT_SECONDS..AiConfig.MAX_TIMEOUT_SECONDS) {
+            "超时时间需在 ${AiConfig.MIN_TIMEOUT_SECONDS}-${AiConfig.MAX_TIMEOUT_SECONDS} 秒之间"
+        } else {
+            null
         }
-        if (current.enabled && trimmedKeyInput.isEmpty() && savedDecryptedKey.isEmpty()) {
+        return FieldValidationResult(
+            baseUrlError = baseUrlErr,
+            modelError = modelErr,
+            apiKeyError = apiKeyErr,
+            timeoutError = timeoutErr
+        )
+    }
+
+    fun saveConfig() {
+        val current = _uiState.value
+        if (current.isSaving || current.isTesting) return
+        val trimmedBaseUrl = current.baseUrl.trim()
+        val trimmedModel = current.model.trim()
+        val trimmedKeyInput = current.apiKeyInput.trim()
+
+        val validation = validateFields(current, requireApiKey = current.enabled)
+        if (validation.hasError) {
             _uiState.update {
-                it.copy(feedbackMessage = "启用 AI 功能前请先填写并保存 API Key", isFeedbackError = true)
+                it.copy(
+                    baseUrlError = validation.baseUrlError,
+                    modelError = validation.modelError,
+                    apiKeyError = validation.apiKeyError,
+                    timeoutError = validation.timeoutError,
+                    feedbackMessage = validation.firstErrorMessage,
+                    isFeedbackError = true
+                )
             }
             return
         }
 
         activeScope.launch {
-            _uiState.update { it.copy(isSaving = true) }
+            _uiState.update {
+                it.copy(
+                    isSaving = true,
+                    baseUrlError = null,
+                    modelError = null,
+                    apiKeyError = null,
+                    timeoutError = null
+                )
+            }
             val result = aiConfigRepository.saveConfig(
                 enabled = current.enabled,
                 baseUrl = trimmedBaseUrl,
@@ -273,6 +353,7 @@ class AiSettingsViewModel(
                     hasSavedApiKey = false,
                     apiKeyHint = null,
                     decryptionError = false,
+                    apiKeyError = null,
                     testResult = AiTestResult.Idle,
                     feedbackMessage = "已清除本地保存的 API Key",
                     isFeedbackError = false
@@ -282,8 +363,23 @@ class AiSettingsViewModel(
     }
 
     fun testConnection() {
-        testJob?.cancel()
         val current = _uiState.value
+        if (current.isTesting || current.isSaving) return
+
+        val validation = validateFields(current, requireApiKey = true)
+        if (validation.hasError) {
+            _uiState.update {
+                it.copy(
+                    baseUrlError = validation.baseUrlError,
+                    modelError = validation.modelError,
+                    apiKeyError = validation.apiKeyError,
+                    timeoutError = validation.timeoutError,
+                    testResult = AiTestResult.Error(validation.firstErrorMessage ?: "请检查配置字段")
+                )
+            }
+            return
+        }
+
         val candidateKey = current.apiKeyInput.trim().ifEmpty { savedDecryptedKey }
         val candidateConfig = AiConfig(
             enabled = current.enabled,
@@ -294,21 +390,18 @@ class AiSettingsViewModel(
             timeoutSeconds = current.timeoutSeconds
         )
 
-        if (candidateConfig.baseUrl.isBlank()) {
-            _uiState.update { it.copy(testResult = AiTestResult.Error("请先填写 Base URL")) }
-            return
-        }
-        if (candidateConfig.model.isBlank()) {
-            _uiState.update { it.copy(testResult = AiTestResult.Error("请先填写模型名称")) }
-            return
-        }
-        if (candidateConfig.apiKey.isBlank()) {
-            _uiState.update { it.copy(testResult = AiTestResult.Error("请先填写 API Key")) }
-            return
-        }
-
+        testJob?.cancel()
         testJob = activeScope.launch {
-            _uiState.update { it.copy(isTesting = true, testResult = AiTestResult.Idle) }
+            _uiState.update {
+                it.copy(
+                    isTesting = true,
+                    baseUrlError = null,
+                    modelError = null,
+                    apiKeyError = null,
+                    timeoutError = null,
+                    testResult = AiTestResult.Idle
+                )
+            }
             try {
                 val result = openAiCompatibleClient.testConnection(candidateConfig)
                 result.fold(

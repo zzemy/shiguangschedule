@@ -26,10 +26,12 @@ import top.zzemy.youke.tool.NetworkPolicyChecker
 import top.zzemy.youke.tool.SecureCrypto
 import top.zzemy.youke.ui.settings.ai.AiProviderPreset
 import top.zzemy.youke.ui.settings.ai.AiSettingsViewModel
+import top.zzemy.youke.ui.settings.ai.AiTestResult
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -123,6 +125,83 @@ class AiInTabSettingsTest {
             assertEquals("deepseek-chat", settingsViewModel.uiState.value.model)
             assertEquals("", settingsViewModel.uiState.value.apiKeyInput)
             assertNull(settingsViewModel.uiState.value.feedbackMessage)
+        } finally {
+            AiSettingsViewModel.testScopeProvider = null
+            testScope.cancel()
+            httpClient.close()
+            stopKoin()
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun fieldValidationAndPresetSwitch_reportsPerFieldErrorsAndPreservesTypedKey(): Unit = runBlocking {
+        val tempDir = Files.createTempDirectory("youke-ai-settings-validation-test")
+        val tempRoot = tempDir.toFile()
+        startKoin {
+            modules(
+                module {
+                    single<AppStorage> {
+                        object : AppStorage {
+                            override val filesDir: Path = tempRoot.toOkioPath()
+                            override val cacheDir: Path = tempRoot.toOkioPath()
+                            override fun getDatabasePath(dbName: String): String =
+                                tempRoot.resolve(dbName).absolutePath
+                        }
+                    }
+                }
+            )
+        }
+        val httpClient = HttpClient()
+        val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        AiSettingsViewModel.testScopeProvider = { testScope }
+        try {
+            val dataStore = InMemoryPreferencesDataStore()
+            val repository = AiConfigRepository(dataStore, SecureCrypto())
+            val client = OpenAiCompatibleClient(NetworkPolicyChecker(), httpClient)
+            val vm = AiSettingsViewModel(repository, client)
+
+            waitUntil { vm.uiState.value.baseUrl.isNotBlank() }
+
+            // 1. 切换预设不覆盖用户已填 Key
+            vm.onApiKeyInputChanged("sk-user-typed-key")
+            vm.onPresetSelected(AiProviderPreset.QWEN)
+            assertEquals("sk-user-typed-key", vm.uiState.value.apiKeyInput)
+            assertEquals(AiProviderPreset.QWEN.baseUrl, vm.uiState.value.baseUrl)
+            assertEquals(AiProviderPreset.QWEN.defaultModel, vm.uiState.value.model)
+
+            // 2. 字段校验定位到各自字段（Base URL 无效 / 模型为空 / Key 为空 / 超时越界）
+            vm.onEnabledChanged(true)
+            vm.onBaseUrlChanged("invalid-url-without-scheme")
+            vm.onModelChanged("  ")
+            vm.onApiKeyInputChanged("")
+            vm.onTimeoutSecondsChanged(5)
+            vm.saveConfig()
+
+            val stateAfterInvalidSave = vm.uiState.value
+            assertNotNull(stateAfterInvalidSave.baseUrlError)
+            assertNotNull(stateAfterInvalidSave.modelError)
+            assertNotNull(stateAfterInvalidSave.apiKeyError)
+            assertNotNull(stateAfterInvalidSave.timeoutError)
+            assertFalse(stateAfterInvalidSave.isSaving)
+
+            // 3. 测试连接校验同样定位到字段
+            vm.testConnection()
+            assertTrue(vm.uiState.value.testResult is AiTestResult.Error)
+            assertNotNull(vm.uiState.value.baseUrlError)
+            assertNotNull(vm.uiState.value.modelError)
+            assertNotNull(vm.uiState.value.apiKeyError)
+            assertNotNull(vm.uiState.value.timeoutError)
+
+            // 4. 修改对应字段立即清除错误
+            vm.onBaseUrlChanged("https://api.openai.com/v1")
+            assertNull(vm.uiState.value.baseUrlError)
+            vm.onModelChanged("gpt-4o-mini")
+            assertNull(vm.uiState.value.modelError)
+            vm.onApiKeyInputChanged("sk-valid-1234")
+            assertNull(vm.uiState.value.apiKeyError)
+            vm.onTimeoutSecondsChanged(30)
+            assertNull(vm.uiState.value.timeoutError)
         } finally {
             AiSettingsViewModel.testScopeProvider = null
             testScope.cancel()

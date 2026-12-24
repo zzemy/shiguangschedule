@@ -81,6 +81,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -137,6 +139,7 @@ import youke.shared.generated.resources.auto_awesome_24px
 import youke.shared.generated.resources.award_star_24px
 import youke.shared.generated.resources.calendar_today_24px
 import youke.shared.generated.resources.close_24px
+import youke.shared.generated.resources.content_copy_24px
 import youke.shared.generated.resources.delete_24px
 import youke.shared.generated.resources.edit_24px
 import youke.shared.generated.resources.info_24px
@@ -213,11 +216,11 @@ fun ExamCenterScreen(
     var selectedScheduleWeek by rememberSaveable { mutableStateOf(1) }
     var scheduleWeekInitialized by rememberSaveable { mutableStateOf(false) }
     var selectedGradeFilterIndex by rememberSaveable { mutableStateOf(0) }
-    var showScheduleWeekPicker by remember { mutableStateOf(false) }
-    var showScheduleImportConfirm by remember { mutableStateOf(false) }
+    var showScheduleWeekPicker by rememberSaveable { mutableStateOf(false) }
+    var showScheduleImportConfirm by rememberSaveable { mutableStateOf(false) }
     var selectedScheduleEntryForDetail by remember { mutableStateOf<JwglxtScheduleEntry?>(null) }
     var selectedClassroomForDetail by remember { mutableStateOf<JwglxtClassroom?>(null) }
-    var showGradeAnalysisPrivacyDialog by remember { mutableStateOf(false) }
+    var showGradeAnalysisPrivacyDialog by rememberSaveable { mutableStateOf(false) }
 
     val selectedGradeFilter = GradeCourseTypeFilter.entries
         .getOrElse(selectedGradeFilterIndex) { GradeCourseTypeFilter.ALL }
@@ -852,6 +855,22 @@ fun ExamCenterScreen(
                         item(key = "grade_login_guide") {
                             GradeLoginGuideCard()
                         }
+                        item(key = "grade_ai_entry_unauthenticated") {
+                            AiGradeAnalysisEntryCard(
+                                isLoggedIn = false,
+                                hasAnyGrades = false,
+                                filteredGradeCount = 0,
+                                filterLabel = selectedGradeFilter.label,
+                                aiAvailability = aiAvailability,
+                                isAnalyzing = false,
+                                hasInMemoryResult = false,
+                                onAnalyzeClick = {},
+                                onConfigureAiClick = {
+                                    AiAssistantPendingRequest.requestOpenSettings()
+                                    onNavigate(Destination.AiAssistant)
+                                }
+                            )
+                        }
                     } else {
                         if (state.missingGradeSemesters.isNotEmpty() &&
                             !(state.gradesError != null && state.grades.isEmpty())
@@ -898,6 +917,7 @@ fun ExamCenterScreen(
                                     )
                                 }
                                 AiGradeAnalysisEntryCard(
+                                    isLoggedIn = true,
                                     hasAnyGrades = state.grades.isNotEmpty(),
                                     filteredGradeCount = filteredGrades.size,
                                     filterLabel = selectedGradeFilter.label,
@@ -3313,6 +3333,7 @@ private fun formatDecimal(value: Double, decimals: Int = 2): String {
 
 @Composable
 private fun AiGradeAnalysisEntryCard(
+    isLoggedIn: Boolean = true,
     hasAnyGrades: Boolean,
     filteredGradeCount: Int,
     filterLabel: String,
@@ -3322,13 +3343,16 @@ private fun AiGradeAnalysisEntryCard(
     onAnalyzeClick: () -> Unit,
     onConfigureAiClick: () -> Unit
 ) {
-    val canClick = filteredGradeCount > 0
-    val containerColor = if (canClick) {
+    val canAnalyze = isLoggedIn && filteredGradeCount > 0
+    val canOpenAiSettings = !aiAvailability.isReady
+    val cardEnabled = canAnalyze || canOpenAiSettings
+    val containerColor = if (canAnalyze) {
         MaterialTheme.colorScheme.surfaceContainerLow
     } else {
         MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
     }
     val subtitle = when {
+        !isLoggedIn -> "请先在上方登录教务系统并同步成绩后使用 AI 分析"
         !hasAnyGrades -> "请先同步至少一门成绩后使用 AI 分析"
         filteredGradeCount == 0 -> "当前筛选「$filterLabel」下暂无课程"
         aiAvailability.decryptionError -> "本地 API Key 解密失败，点击前往 AI 设置重新保存"
@@ -3341,14 +3365,18 @@ private fun AiGradeAnalysisEntryCard(
 
     OutlinedCard(
         onClick = {
-            if (!canClick) return@OutlinedCard
+            if (!isLoggedIn) {
+                if (canOpenAiSettings) onConfigureAiClick()
+                return@OutlinedCard
+            }
+            if (!canAnalyze) return@OutlinedCard
             if (!aiAvailability.isReady) {
                 onConfigureAiClick()
             } else {
                 onAnalyzeClick()
             }
         },
-        enabled = canClick,
+        enabled = cardEnabled,
         colors = CardDefaults.outlinedCardColors(
             containerColor = containerColor,
             disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
@@ -3376,7 +3404,7 @@ private fun AiGradeAnalysisEntryCard(
                 Icon(
                     painter = painterResource(Res.drawable.auto_awesome_24px),
                     contentDescription = null,
-                    tint = if (canClick) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                    tint = if (canAnalyze) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                     modifier = Modifier.size(22.dp)
                 )
             }
@@ -3401,7 +3429,25 @@ private fun AiGradeAnalysisEntryCard(
             }
 
             when {
-                !canClick -> {
+                !isLoggedIn -> {
+                    if (canOpenAiSettings) {
+                        OutlinedButton(
+                            onClick = onConfigureAiClick,
+                            shape = RoundedCornerShape(YouKeRadius.control),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Text("去设置", fontWeight = FontWeight.Medium)
+                        }
+                    } else {
+                        Text(
+                            text = "需登录",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    }
+                }
+                !canAnalyze -> {
                     Text(
                         text = "暂无数据",
                         style = MaterialTheme.typography.labelMedium,
@@ -3413,7 +3459,7 @@ private fun AiGradeAnalysisEntryCard(
                         onClick = onConfigureAiClick,
                         shape = RoundedCornerShape(YouKeRadius.control),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                     ) {
                         Text("去设置", fontWeight = FontWeight.Medium)
                     }
@@ -3423,7 +3469,7 @@ private fun AiGradeAnalysisEntryCard(
                         onClick = onAnalyzeClick,
                         shape = RoundedCornerShape(YouKeRadius.control),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                     ) {
                         Text(
                             text = if (hasInMemoryResult) "查看" else "分析",
@@ -3445,6 +3491,17 @@ private fun GradeAnalysisBottomSheet(
     onConfigureAi: () -> Unit,
     onDismissRequest: () -> Unit
 ) {
+    @Suppress("DEPRECATION")
+    val clipboardManager = LocalClipboardManager.current
+    var copiedHintVisible by remember(analysisState.resultText) { mutableStateOf(false) }
+
+    LaunchedEffect(copiedHintVisible) {
+        if (copiedHintVisible) {
+            delay(1800)
+            copiedHintVisible = false
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         shape = RoundedCornerShape(topStart = YouKeRadius.sheet, topEnd = YouKeRadius.sheet),
@@ -3465,7 +3522,7 @@ private fun GradeAnalysisBottomSheet(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
                     painter = painterResource(Res.drawable.auto_awesome_24px),
@@ -3485,14 +3542,48 @@ private fun GradeAnalysisBottomSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                if (!analysisState.isLoading && !analysisState.resultText.isNullOrBlank()) {
+                    IconButton(
+                        onClick = {
+                            @Suppress("DEPRECATION")
+                            clipboardManager.setText(AnnotatedString(analysisState.resultText))
+                            copiedHintVisible = true
+                        },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(Res.drawable.content_copy_24px),
+                            contentDescription = "复制分析结果",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
                 if (!analysisState.isLoading && analysisState.analyzedCount > 0 && analysisState.resultText != null) {
                     TextButton(
                         onClick = onReanalyze,
-                        modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                     ) {
                         Text("重新分析")
                     }
                 }
+                IconButton(
+                    onClick = onDismissRequest,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(Res.drawable.close_24px),
+                        contentDescription = "关闭",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            if (copiedHintVisible) {
+                Text(
+                    text = "已复制分析内容到剪贴板",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
@@ -3506,30 +3597,39 @@ private fun GradeAnalysisBottomSheet(
                 }
 
                 analysisState.errorMessage != null -> {
-                    ErrorCard(
-                        message = analysisState.errorMessage,
-                        retryLabel = "重试",
-                        onRetry = { if (analysisState.analyzedCount > 0) onRetry() else onConfigureAi() },
-                        secondaryActions = if (analysisState.needsAiConfig) {
-                            {
-                                TextButton(
-                                    onClick = onConfigureAi,
-                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                                ) {
-                                    Text(
-                                        text = "前往 AI 设置",
-                                        color = MaterialTheme.colorScheme.onErrorContainer,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .fillMaxWidth()
+                            .heightIn(max = 440.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        ErrorCard(
+                            message = analysisState.errorMessage,
+                            retryLabel = "重试",
+                            onRetry = { if (analysisState.analyzedCount > 0) onRetry() else onConfigureAi() },
+                            secondaryActions = if (analysisState.needsAiConfig) {
+                                {
+                                    TextButton(
+                                        onClick = onConfigureAi,
+                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                    ) {
+                                        Text(
+                                            text = "前往 AI 设置",
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
-                            }
-                        } else null
-                    )
+                            } else null
+                        )
+                    }
                 }
 
                 !analysisState.resultText.isNullOrBlank() -> {
                     Column(
                         modifier = Modifier
+                            .weight(1f, fill = false)
                             .fillMaxWidth()
                             .heightIn(max = 440.dp)
                             .verticalScroll(rememberScrollState()),

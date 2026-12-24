@@ -1,5 +1,9 @@
 package top.zzemy.youke.ui.ai
 
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageBitmapConfig
+import androidx.compose.ui.graphics.colorspace.ColorSpace
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
@@ -386,10 +390,16 @@ class AiAssistantViewModelTest {
 
                 val rejectedMsg = vm.uiState.value.messages.last()
                 assertTrue(rejectedMsg.isApplyError)
+                assertTrue(rejectedMsg.isPreviewStale)
                 assertTrue(rejectedMsg.applyStatusMessage!!.contains("预览已失效"))
                 assertEquals(0, rejectedMsg.appliedCount)
                 val table2Events = harness.scheduleEventRepository.getEventsForDateFlow("table-2", "2026-12-26").first()
                 assertTrue(table2Events.isEmpty())
+
+                // 预览失效后可触发重新识别
+                vm.reRecognizeMessage(rejectedMsg.id)
+                waitUntil { !vm.uiState.value.isSending && vm.uiState.value.messages.size == 6 }
+                assertFalse(vm.uiState.value.messages.last().isError)
             } finally {
                 harness.close()
             }
@@ -422,6 +432,83 @@ class AiAssistantViewModelTest {
                 vm.sendMessage("你好")
                 waitUntil { !vm.uiState.value.isSending && vm.uiState.value.messages.size == 4 }
                 assertEquals("普通对话正常响应", vm.uiState.value.messages.last().text)
+            } finally {
+                harness.close()
+            }
+        }
+
+    @Test
+    fun inputValidationAndImageRetry_truncatesLongTextAllowsImageOnlyAndRetriesWithOriginalImage(): Unit =
+        runBlocking {
+            val mode = AtomicInteger(0)
+            val harness = createHarness { reqBody, _ ->
+                if (mode.get() == 0) {
+                    503 to """{"error":{"message":"service unavailable"}}"""
+                } else {
+                    assertTrue(reqBody.contains("data:image/jpeg;base64,"))
+                    200 to """{"choices":[{"message":{"content":"{\"intent\":\"CHAT\",\"reply\":\"图片重试识别成功\",\"events\":[],\"courseChanges\":[]}"}}]}"""
+                }
+            }
+            try {
+                val vm = harness.viewModel
+
+                // 1. 纯空白不可发送
+                vm.onInputTextChanged("   \n\t  ")
+                vm.sendMessage()
+                assertTrue(vm.uiState.value.messages.isEmpty())
+                assertFalse(vm.uiState.value.isSending)
+
+                // 2. 超长文本截断并提示
+                val huge = "a".repeat(AiAssistantViewModel.MAX_INPUT_CHARS + 250)
+                vm.onInputTextChanged(huge)
+                assertEquals(AiAssistantViewModel.MAX_INPUT_CHARS, vm.uiState.value.inputText.length)
+                assertNotNull(vm.uiState.value.feedbackMessage)
+                vm.consumeFeedbackMessage()
+
+                // 3. 仅图片无文字可发送，发送后输入区清空且历史保留缩略图
+                vm.onInputTextChanged("   ")
+                val dummyBitmap = object : ImageBitmap {
+                    override val width: Int = 4
+                    override val height: Int = 4
+                    override val config: ImageBitmapConfig = ImageBitmapConfig.Argb8888
+                    override val colorSpace: ColorSpace = ColorSpaces.Srgb
+                    override val hasAlpha: Boolean = false
+                    override fun readPixels(
+                        buffer: IntArray,
+                        startX: Int,
+                        startY: Int,
+                        width: Int,
+                        height: Int,
+                        bufferOffset: Int,
+                        stride: Int
+                    ) = Unit
+                    override fun prepareToDraw() = Unit
+                }
+                val dummyImage = AiPickedImage(dummyBitmap, "data:image/jpeg;base64,AAAA")
+                vm.onImageSelected(dummyImage)
+                vm.sendMessage()
+
+                waitUntil { !vm.uiState.value.isSending && vm.uiState.value.messages.size == 2 }
+                assertEquals("", vm.uiState.value.inputText)
+                assertEquals(null, vm.uiState.value.pendingImage)
+                val firstUserMsg = vm.uiState.value.messages[0]
+                assertNotNull(firstUserMsg.imageBitmap)
+
+                val errMsg = vm.uiState.value.messages[1]
+                assertTrue(errMsg.isError)
+                assertTrue(errMsg.showRetryAction)
+                assertTrue(errMsg.showCheckNetworkAction)
+                assertNotNull(errMsg.retryImage)
+
+                // 4. 重试复用原图片成功
+                mode.set(1)
+                vm.retryMessage(errMsg.id)
+                waitUntil { !vm.uiState.value.isSending && vm.uiState.value.messages.size == 4 }
+                val retriedUserMsg = vm.uiState.value.messages[2]
+                assertNotNull(retriedUserMsg.imageBitmap)
+                val retriedReply = vm.uiState.value.messages[3]
+                assertFalse(retriedReply.isError)
+                assertEquals("图片重试识别成功", retriedReply.text)
             } finally {
                 harness.close()
             }

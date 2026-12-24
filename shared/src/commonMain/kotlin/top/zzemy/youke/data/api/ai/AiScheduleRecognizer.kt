@@ -338,10 +338,8 @@ class AiScheduleRecognizer(
                     "${error.message ?: "未解析出有效日程"}，可使用下方本地识别或手动填写"
                 }
             else -> {
-                val safeMsg = error.message?.let { OpenAiCompatibleClient.sanitizeSecrets(it) }
-                    ?.takeIf { it.isNotBlank() }
-                safeMsg ?: if (forAssistant) {
-                    "AI 回复失败，请稍后重试"
+                if (forAssistant) {
+                    "AI 服务暂时不可用，请稍后重试"
                 } else {
                     "AI 识别失败，请稍后重试"
                 }

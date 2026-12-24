@@ -13,6 +13,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,14 +25,17 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
@@ -71,24 +75,44 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
@@ -118,10 +142,12 @@ import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.a11y_back
 import youke.shared.generated.resources.action_cancel
 import youke.shared.generated.resources.arrow_back_24px
+import youke.shared.generated.resources.arrow_downward_24px
 import youke.shared.generated.resources.arrow_forward_24px
 import youke.shared.generated.resources.auto_awesome_24px
 import youke.shared.generated.resources.check_24px
 import youke.shared.generated.resources.close_24px
+import youke.shared.generated.resources.content_copy_24px
 import youke.shared.generated.resources.delete_24px
 import youke.shared.generated.resources.image_24px
 import youke.shared.generated.resources.info_24px
@@ -189,14 +215,42 @@ fun AiAssistantScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
+    val inputFocusRequester = remember { FocusRequester() }
+    @Suppress("DEPRECATION")
+    val clipboardManager = LocalClipboardManager.current
+    val uiScope = rememberCoroutineScope()
+
     var showSettings by rememberSaveable { mutableStateOf(false) }
-    var pendingSendOverride by remember { mutableStateOf<String?>(null) }
-    var hasPendingSendRequest by remember { mutableStateOf(false) }
-    var showPrivacyDialog by remember { mutableStateOf(false) }
-    var showClearConfirmDialog by remember { mutableStateOf(false) }
-    var editingEventTarget by remember { mutableStateOf<Pair<String, AiScheduleCandidate>?>(null) }
-    var editingCourseChangeTarget by remember { mutableStateOf<Pair<String, CourseChangePreviewItem>?>(null) }
+    var pendingSendOverride by rememberSaveable { mutableStateOf<String?>(null) }
+    var hasPendingSendRequest by rememberSaveable { mutableStateOf(false) }
+    var pendingActionType by rememberSaveable { mutableStateOf("SEND") }
+    var pendingActionMessageId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showPrivacyDialog by rememberSaveable { mutableStateOf(false) }
+    var showClearConfirmDialog by rememberSaveable { mutableStateOf(false) }
+    var editingEventMessageId by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingEventCandidateId by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingChangeMessageId by rememberSaveable { mutableStateOf<String?>(null) }
+    var editingChangeItemId by rememberSaveable { mutableStateOf<String?>(null) }
+    var hasInputFocus by remember { mutableStateOf(false) }
+    var restoreFocusAfterSend by remember { mutableStateOf(false) }
+    var previousMessageCount by remember { mutableIntStateOf(uiState.messages.size) }
+    var previousIsSending by remember { mutableStateOf(uiState.isSending) }
     val todayDate = remember { Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date }
+
+    val editingEventTarget = remember(uiState.messages, editingEventMessageId, editingEventCandidateId) {
+        val msgId = editingEventMessageId ?: return@remember null
+        val candId = editingEventCandidateId ?: return@remember null
+        val msg = uiState.messages.firstOrNull { it.id == msgId } ?: return@remember null
+        val cand = msg.events.firstOrNull { it.id == candId } ?: return@remember null
+        msgId to cand
+    }
+    val editingCourseChangeTarget = remember(uiState.messages, editingChangeMessageId, editingChangeItemId) {
+        val msgId = editingChangeMessageId ?: return@remember null
+        val itemId = editingChangeItemId ?: return@remember null
+        val msg = uiState.messages.firstOrNull { it.id == msgId } ?: return@remember null
+        val item = msg.courseChanges.firstOrNull { it.id == itemId } ?: return@remember null
+        msgId to item
+    }
 
     val openSettings: () -> Unit = {
         focusManager.clearFocus()
@@ -206,6 +260,7 @@ fun AiAssistantScreen(
 
     val closeSettings: () -> Unit = {
         focusManager.clearFocus()
+        settingsViewModel.cancelTest()
         settingsViewModel.consumeFeedbackMessage()
         showSettings = false
     }
@@ -226,6 +281,7 @@ fun AiAssistantScreen(
     DisposableEffect(viewModel) {
         onDispose {
             viewModel.cancelSending()
+            settingsViewModel.cancelTest()
         }
     }
 
@@ -239,9 +295,30 @@ fun AiAssistantScreen(
     val isCompact = layoutType == NavigationSuiteType.NavigationBar
     val isImeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val closedBottomInset = WindowInsets.navigationBars.add(
-        WindowInsets(bottom = if (isCompact) 80.dp else 0.dp)
+        WindowInsets(bottom = if (isCompact) YouKeSpacing.floatingNavBarClearance else 0.dp)
     )
     val contentBottomInsets = WindowInsets.ime.union(closedBottomInset)
+    val horizontalInsets = WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+
+    val isNearBottom by remember {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val total = layoutInfo.totalItemsCount
+            if (total <= 1) return@derivedStateOf true
+            val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf true
+            lastVisible.index >= total - 2
+        }
+    }
+
+    val copyMessageText: (String) -> Unit = { text ->
+        if (text.isNotBlank()) {
+            @Suppress("DEPRECATION")
+            clipboardManager.setText(AnnotatedString(text))
+            uiScope.launch {
+                snackbarHostState.showSnackbar("已复制文本", duration = SnackbarDuration.Short)
+            }
+        }
+    }
 
     LaunchedEffect(uiState.feedbackMessage) {
         val msg = uiState.feedbackMessage ?: return@LaunchedEffect
@@ -256,24 +333,82 @@ fun AiAssistantScreen(
     }
 
     LaunchedEffect(uiState.messages.size, uiState.isSending, isImeVisible, showSettings) {
+        val msgCount = uiState.messages.size
+        val startedSending = uiState.isSending && !previousIsSending
+        val finishedSending = previousIsSending && !uiState.isSending
+        val userSentNew = msgCount > previousMessageCount &&
+            uiState.messages.lastOrNull()?.sender == ChatSender.USER
+        val assistantAddedNew = msgCount > previousMessageCount &&
+            uiState.messages.lastOrNull()?.sender == ChatSender.ASSISTANT
+
         if (!showSettings) {
-            val totalItems = uiState.messages.size + 1 + (if (uiState.isSending) 1 else 0)
+            val totalItems = msgCount + 1 + (if (uiState.isSending) 1 else 0)
             if (totalItems > 1) {
-                listState.animateScrollToItem(totalItems - 1)
+                if (startedSending || userSentNew || ((assistantAddedNew || isImeVisible) && isNearBottom)) {
+                    listState.animateScrollToItem(totalItems - 1)
+                }
+            }
+            if (finishedSending &&
+                restoreFocusAfterSend &&
+                !showPrivacyDialog &&
+                !showClearConfirmDialog &&
+                editingEventTarget == null &&
+                editingCourseChangeTarget == null
+            ) {
+                restoreFocusAfterSend = false
+                runCatching { inputFocusRequester.requestFocus() }
+            }
+        }
+
+        previousMessageCount = msgCount
+        previousIsSending = uiState.isSending
+    }
+
+    val dispatchSend: (String?) -> Unit = { overrideText ->
+        if (!uiState.isSending) {
+            val textToSend = (overrideText ?: uiState.inputText).trim()
+            val hasImageToSend = overrideText == null && uiState.pendingImage != null
+            if (textToSend.isNotEmpty() || hasImageToSend) {
+                if (overrideText == null && hasInputFocus) {
+                    restoreFocusAfterSend = true
+                }
+                if (!aiAvailability.privacyAcknowledged) {
+                    pendingActionType = "SEND"
+                    pendingActionMessageId = null
+                    pendingSendOverride = overrideText
+                    hasPendingSendRequest = true
+                    showPrivacyDialog = true
+                } else {
+                    viewModel.sendMessage(overrideText)
+                }
             }
         }
     }
 
-    val dispatchSend: (String?) -> Unit = { overrideText ->
-        val textToSend = (overrideText ?: uiState.inputText).trim()
-        val hasImageToSend = overrideText == null && uiState.pendingImage != null
-        if (textToSend.isNotEmpty() || hasImageToSend) {
+    val dispatchRetryMessage: (String) -> Unit = { messageId ->
+        if (!uiState.isSending) {
             if (!aiAvailability.privacyAcknowledged) {
-                pendingSendOverride = overrideText
+                pendingActionType = "RETRY"
+                pendingActionMessageId = messageId
+                pendingSendOverride = null
                 hasPendingSendRequest = true
                 showPrivacyDialog = true
             } else {
-                viewModel.sendMessage(overrideText)
+                viewModel.retryMessage(messageId)
+            }
+        }
+    }
+
+    val dispatchReRecognizeMessage: (String) -> Unit = { messageId ->
+        if (!uiState.isSending) {
+            if (!aiAvailability.privacyAcknowledged) {
+                pendingActionType = "RERECOGNIZE"
+                pendingActionMessageId = messageId
+                pendingSendOverride = null
+                hasPendingSendRequest = true
+                showPrivacyDialog = true
+            } else {
+                viewModel.reRecognizeMessage(messageId)
             }
         }
     }
@@ -283,7 +418,7 @@ fun AiAssistantScreen(
         snackbarHost = {
             YouKeSnackbarHost(
                 hostState = snackbarHostState,
-                modifier = Modifier.windowInsetsPadding(contentBottomInsets)
+                modifier = Modifier.windowInsetsPadding(contentBottomInsets.union(horizontalInsets))
             )
         },
         topBar = {
@@ -300,7 +435,9 @@ fun AiAssistantScreen(
                             Text(
                                 text = "AI 设置",
                                 style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         } else {
                             Row(
@@ -316,7 +453,9 @@ fun AiAssistantScreen(
                                 Text(
                                     text = stringResource(Res.string.title_ai_assistant),
                                     style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -376,7 +515,7 @@ fun AiAssistantScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding())
-                .windowInsetsPadding(contentBottomInsets)
+                .windowInsetsPadding(contentBottomInsets.union(horizontalInsets))
         ) { inSettings ->
             if (inSettings) {
                 AiSettingsContent(
@@ -403,71 +542,127 @@ fun AiAssistantScreen(
                         )
                     }
 
-                    LazyColumn(
-                        state = listState,
+                    Box(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(0.dp)
+                            .fillMaxWidth()
                     ) {
-                        item(key = "welcome_card") {
-                            AssistantWelcomeCard(
-                                summary = contextSummary,
-                                modifier = Modifier.padding(
-                                    bottom = if (uiState.messages.isNotEmpty()) 4.dp else 0.dp
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(0.dp)
+                        ) {
+                            item(key = "welcome_card") {
+                                AssistantWelcomeCard(
+                                    summary = contextSummary,
+                                    modifier = Modifier.padding(
+                                        bottom = if (uiState.messages.isNotEmpty()) 4.dp else 0.dp
+                                    )
                                 )
-                            )
-                        }
+                            }
 
-                        itemsIndexed(
-                            items = uiState.messages,
-                            key = { _, msg -> msg.id }
-                        ) { index, message ->
-                            val isFirstInGroup = index == 0 || uiState.messages[index - 1].sender != message.sender
-                            val isLastInGroup = index == uiState.messages.lastIndex || uiState.messages[index + 1].sender != message.sender
-                            val topGap = if (isFirstInGroup) 16.dp else 6.dp
-                            Box(modifier = Modifier.padding(top = topGap)) {
-                                when (message.sender) {
-                                    ChatSender.USER -> UserChatBubble(
-                                        message = message,
-                                        showTimestampByDefault = isLastInGroup
-                                    )
-                                    ChatSender.ASSISTANT -> AssistantChatBubble(
-                                        message = message,
-                                        showTimestampByDefault = isLastInGroup,
-                                        onConfigureAi = openSettings,
-                                        onGoToExamCenter = { onNavigate(Destination.ExamCenter) },
-                                        onRetry = { prompt -> dispatchSend(prompt) },
-                                        onRetryClassroomQuery = { viewModel.retryClassroomQuery(message.id) },
-                                        onToggleCourseChange = { changeId ->
-                                            viewModel.toggleCourseChangeSelected(message.id, changeId)
-                                        },
-                                        onEditCourseChange = { item ->
-                                            editingCourseChangeTarget = message.id to item
-                                        },
-                                        onToggleEvent = { eventId ->
-                                            viewModel.toggleEventSelected(message.id, eventId)
-                                        },
-                                        onEditEvent = { candidate ->
-                                            editingEventTarget = message.id to candidate
-                                        },
-                                        onToggleSelectAll = { viewModel.toggleSelectAll(message.id) },
-                                        onApplySelected = { viewModel.applyMessageSelections(message.id) }
-                                    )
+                            itemsIndexed(
+                                items = uiState.messages,
+                                key = { _, msg -> msg.id }
+                            ) { index, message ->
+                                val isFirstInGroup = index == 0 || uiState.messages[index - 1].sender != message.sender
+                                val isLastInGroup = index == uiState.messages.lastIndex || uiState.messages[index + 1].sender != message.sender
+                                val topGap = if (isFirstInGroup) 16.dp else 6.dp
+                                Box(modifier = Modifier.padding(top = topGap)) {
+                                    when (message.sender) {
+                                        ChatSender.USER -> UserChatBubble(
+                                            message = message,
+                                            showTimestampByDefault = isLastInGroup,
+                                            onCopyText = copyMessageText
+                                        )
+                                        ChatSender.ASSISTANT -> AssistantChatBubble(
+                                            message = message,
+                                            isSending = uiState.isSending,
+                                            showTimestampByDefault = isLastInGroup,
+                                            onConfigureAi = openSettings,
+                                            onGoToExamCenter = { onNavigate(Destination.ExamCenter) },
+                                            onRetry = { dispatchRetryMessage(message.id) },
+                                            onReRecognize = { dispatchReRecognizeMessage(message.id) },
+                                            onCheckNetwork = {
+                                                uiScope.launch {
+                                                    snackbarHostState.showSnackbar(
+                                                        "请检查 Wi-Fi 或移动网络连接，若开启仅 Wi-Fi 使用可前往 AI 设置关闭",
+                                                        duration = SnackbarDuration.Short
+                                                    )
+                                                }
+                                            },
+                                            onCopyText = copyMessageText,
+                                            onRetryClassroomQuery = { viewModel.retryClassroomQuery(message.id) },
+                                            onToggleCourseChange = { changeId ->
+                                                viewModel.toggleCourseChangeSelected(message.id, changeId)
+                                            },
+                                            onEditCourseChange = { item ->
+                                                editingChangeMessageId = message.id
+                                                editingChangeItemId = item.id
+                                            },
+                                            onToggleEvent = { eventId ->
+                                                viewModel.toggleEventSelected(message.id, eventId)
+                                            },
+                                            onEditEvent = { candidate ->
+                                                editingEventMessageId = message.id
+                                                editingEventCandidateId = candidate.id
+                                            },
+                                            onToggleSelectAll = { viewModel.toggleSelectAll(message.id) },
+                                            onApplySelected = { viewModel.applyMessageSelections(message.id) }
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (uiState.isSending) {
+                                val typingTopGap = if (uiState.messages.lastOrNull()?.sender == ChatSender.ASSISTANT) {
+                                    6.dp
+                                } else {
+                                    16.dp
+                                }
+                                item(key = "typing_indicator") {
+                                    Box(modifier = Modifier.padding(top = typingTopGap)) {
+                                        AssistantTypingBubble(
+                                            modelName = aiAvailability.modelName,
+                                            onCancelSending = viewModel::cancelSending
+                                        )
+                                    }
                                 }
                             }
                         }
 
-                        if (uiState.isSending) {
-                            val typingTopGap = if (uiState.messages.lastOrNull()?.sender == ChatSender.ASSISTANT) {
-                                6.dp
-                            } else {
-                                16.dp
-                            }
-                            item(key = "typing_indicator") {
-                                Box(modifier = Modifier.padding(top = typingTopGap)) {
-                                    AssistantTypingBubble(modelName = aiAvailability.modelName)
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = !isNearBottom && uiState.messages.isNotEmpty(),
+                            enter = fadeIn(tween(180)),
+                            exit = fadeOut(tween(140)),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(end = 16.dp, bottom = 10.dp)
+                        ) {
+                            Surface(
+                                onClick = {
+                                    val totalItems = uiState.messages.size + 1 + (if (uiState.isSending) 1 else 0)
+                                    if (totalItems > 0) {
+                                        uiScope.launch { listState.animateScrollToItem(totalItems - 1) }
+                                    }
+                                },
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(
+                                    YouKeStroke.hairline,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                ),
+                                shadowElevation = 2.dp,
+                                modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(10.dp)) {
+                                    Icon(
+                                        painter = painterResource(Res.drawable.arrow_downward_24px),
+                                        contentDescription = "回到底部",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             }
                         }
@@ -480,6 +675,7 @@ fun AiAssistantScreen(
                                 dispatchSend(item.prompt)
                             } else {
                                 viewModel.fillPrompt(item.prompt)
+                                runCatching { inputFocusRequester.requestFocus() }
                             }
                         }
                     )
@@ -490,6 +686,8 @@ fun AiAssistantScreen(
                         inputText = uiState.inputText,
                         pendingImage = uiState.pendingImage,
                         isSending = uiState.isSending,
+                        focusRequester = inputFocusRequester,
+                        onFocusChanged = { hasInputFocus = it },
                         onInputTextChanged = viewModel::onInputTextChanged,
                         onPickImage = {
                             if (aiImagePicker.isSupported) {
@@ -532,8 +730,13 @@ fun AiAssistantScreen(
                 TextButton(
                     onClick = {
                         showClearConfirmDialog = false
+                        editingEventMessageId = null
+                        editingEventCandidateId = null
+                        editingChangeMessageId = null
+                        editingChangeItemId = null
                         viewModel.clearConversation()
-                    }
+                    },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                 ) {
                     Text(
                         text = "清空",
@@ -543,7 +746,10 @@ fun AiAssistantScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showClearConfirmDialog = false }) {
+                TextButton(
+                    onClick = { showClearConfirmDialog = false },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
                     Text(stringResource(Res.string.action_cancel))
                 }
             }
@@ -555,6 +761,7 @@ fun AiAssistantScreen(
             onDismissRequest = {
                 showPrivacyDialog = false
                 pendingSendOverride = null
+                pendingActionMessageId = null
                 hasPendingSendRequest = false
             },
             shape = RoundedCornerShape(YouKeRadius.dialog),
@@ -574,15 +781,23 @@ fun AiAssistantScreen(
                 Button(
                     onClick = {
                         val toSend = pendingSendOverride
+                        val actionType = pendingActionType
+                        val actionMsgId = pendingActionMessageId
                         val shouldSend = hasPendingSendRequest
                         showPrivacyDialog = false
                         pendingSendOverride = null
+                        pendingActionMessageId = null
                         hasPendingSendRequest = false
                         viewModel.acknowledgeAiPrivacy()
                         if (shouldSend) {
-                            viewModel.sendMessage(toSend)
+                            when (actionType) {
+                                "RETRY" -> actionMsgId?.let(viewModel::retryMessage)
+                                "RERECOGNIZE" -> actionMsgId?.let(viewModel::reRecognizeMessage)
+                                else -> viewModel.sendMessage(toSend)
+                            }
                         }
-                    }
+                    },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                 ) {
                     Text("同意并继续")
                 }
@@ -592,8 +807,10 @@ fun AiAssistantScreen(
                     onClick = {
                         showPrivacyDialog = false
                         pendingSendOverride = null
+                        pendingActionMessageId = null
                         hasPendingSendRequest = false
-                    }
+                    },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                 ) {
                     Text(stringResource(Res.string.action_cancel))
                 }
@@ -605,10 +822,14 @@ fun AiAssistantScreen(
         AiCandidateEditDialog(
             candidate = candidate,
             defaultDate = todayDate,
-            onDismiss = { editingEventTarget = null },
+            onDismiss = {
+                editingEventMessageId = null
+                editingEventCandidateId = null
+            },
             onSave = { draft ->
                 viewModel.updateEventCandidate(messageId, candidate.id, draft)
-                editingEventTarget = null
+                editingEventMessageId = null
+                editingEventCandidateId = null
             }
         )
     }
@@ -617,10 +838,14 @@ fun AiAssistantScreen(
         CourseChangeEditDialog(
             item = item,
             defaultDate = todayDate,
-            onDismiss = { editingCourseChangeTarget = null },
+            onDismiss = {
+                editingChangeMessageId = null
+                editingChangeItemId = null
+            },
             onSave = { editedChange ->
                 viewModel.updateCourseChange(messageId, item.id, editedChange)
-                editingCourseChangeTarget = null
+                editingChangeMessageId = null
+                editingChangeItemId = null
             }
         )
     }
@@ -668,12 +893,13 @@ private fun AiUnavailableBanner(
             TextButton(
                 onClick = onConfigureAi,
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
             ) {
                 Text(
                     text = "去设置",
                     style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
                 )
             }
         }
@@ -798,18 +1024,18 @@ private fun ContextSummaryChip(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QuickPromptChipsRow(
     enabled: Boolean,
     onPromptClick: (QuickPromptItem) -> Unit
 ) {
-    FlowRow(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalAlignment = Alignment.CenterVertically
     ) {
         QUICK_PROMPTS.forEach { item ->
             Surface(
@@ -832,7 +1058,6 @@ private fun QuickPromptChipsRow(
                         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f)
                     },
                     maxLines = 1,
-                    softWrap = false,
                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
                 )
             }
@@ -845,12 +1070,15 @@ private fun ChatInputBar(
     inputText: String,
     pendingImage: AiPickedImage?,
     isSending: Boolean,
+    focusRequester: FocusRequester,
+    onFocusChanged: (Boolean) -> Unit,
     onInputTextChanged: (String) -> Unit,
     onPickImage: () -> Unit,
     onClearPendingImage: () -> Unit,
     onSendOrCancel: () -> Unit
 ) {
     val canSend = inputText.isNotBlank() || pendingImage != null
+    val nearCharLimit = inputText.length >= AiAssistantViewModel.MAX_INPUT_CHARS - 400
 
     Column(
         modifier = Modifier
@@ -863,46 +1091,80 @@ private fun ChatInputBar(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(modifier = Modifier.size(56.dp)) {
+                    Box(modifier = Modifier.size(68.dp)) {
                         Image(
                             bitmap = picked.previewBitmap,
                             contentDescription = "待发送图片预览",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .fillMaxSize()
+                                .align(Alignment.BottomStart)
+                                .size(56.dp)
                                 .clip(RoundedCornerShape(12.dp))
                         )
-                        Surface(
-                            onClick = onClearPendingImage,
-                            enabled = !isSending,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                            tonalElevation = YouKeElevation.none,
-                            shadowElevation = YouKeElevation.none,
+                        Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(3.dp)
-                                .size(20.dp)
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .semantics {
+                                    contentDescription = "移除图片"
+                                }
+                                .clickable(
+                                    enabled = !isSending,
+                                    role = Role.Button,
+                                    onClick = onClearPendingImage
+                                ),
+                            contentAlignment = Alignment.TopEnd
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    painter = painterResource(Res.drawable.close_24px),
-                                    contentDescription = "移除图片",
-                                    modifier = Modifier.size(13.dp),
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                border = BorderStroke(
+                                    YouKeStroke.hairline,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                ),
+                                tonalElevation = YouKeElevation.none,
+                                shadowElevation = YouKeElevation.none,
+                                modifier = Modifier
+                                    .padding(2.dp)
+                                    .size(22.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        painter = painterResource(Res.drawable.close_24px),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(13.dp),
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
                         }
                     }
                     Text(
                         text = "已附加图片，将随消息发送",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
+        }
+
+        if (nearCharLimit) {
+            Text(
+                text = "${inputText.length}/${AiAssistantViewModel.MAX_INPUT_CHARS}",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (inputText.length >= AiAssistantViewModel.MAX_INPUT_CHARS) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .padding(end = 6.dp)
+            )
         }
 
         Surface(
@@ -925,7 +1187,7 @@ private fun ChatInputBar(
                 IconButton(
                     onClick = onPickImage,
                     enabled = !isSending,
-                    modifier = Modifier.size(46.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         painter = painterResource(Res.drawable.image_24px),
@@ -943,21 +1205,44 @@ private fun ChatInputBar(
                     modifier = Modifier
                         .weight(1f)
                         .align(Alignment.CenterVertically)
+                        .heightIn(max = 132.dp)
                         .padding(horizontal = 4.dp, vertical = 11.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
                     BasicTextField(
                         value = inputText,
-                        onValueChange = onInputTextChanged,
-                        enabled = !isSending,
+                        onValueChange = { if (!isSending) onInputTextChanged(it) },
+                        readOnly = isSending,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = if (isSending) {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
                             lineHeight = 20.sp
                         ),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         minLines = 1,
-                        maxLines = 4,
-                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = 5,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
+                            .onFocusChanged { onFocusChanged(it.isFocused) }
+                            .onPreviewKeyEvent { event ->
+                                val isEnter = event.key == Key.Enter || event.key == Key.NumPadEnter
+                                if (isEnter && event.type == KeyEventType.KeyDown) {
+                                    if (isSending) {
+                                        true
+                                    } else if ((event.isCtrlPressed || event.isMetaPressed) && canSend) {
+                                        onSendOrCancel()
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                } else {
+                                    false
+                                }
+                            },
                         decorationBox = { innerTextField ->
                             if (inputText.isEmpty()) {
                                 Text(
@@ -973,12 +1258,16 @@ private fun ChatInputBar(
                     )
                 }
 
+                val actionDescription = if (isSending) "停止生成" else "发送消息"
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
+                        .semantics { contentDescription = actionDescription }
                         .clickable(
                             enabled = isSending || canSend,
+                            role = Role.Button,
+                            onClickLabel = actionDescription,
                             onClick = onSendOrCancel
                         ),
                     contentAlignment = Alignment.Center
@@ -995,22 +1284,27 @@ private fun ChatInputBar(
                     }
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
                             .background(circleColor),
                         contentAlignment = Alignment.Center
                     ) {
                         if (isSending) {
-                            Icon(
-                                painter = painterResource(Res.drawable.close_24px),
-                                contentDescription = "取消发送",
-                                tint = iconTint,
-                                modifier = Modifier.size(17.dp)
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(36.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(11.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(iconTint)
                             )
                         } else {
                             Icon(
                                 painter = painterResource(Res.drawable.arrow_forward_24px),
-                                contentDescription = "发送",
+                                contentDescription = null,
                                 tint = iconTint,
                                 modifier = Modifier
                                     .size(17.dp)
@@ -1027,7 +1321,8 @@ private fun ChatInputBar(
 @Composable
 private fun UserChatBubble(
     message: AssistantChatMessage,
-    showTimestampByDefault: Boolean
+    showTimestampByDefault: Boolean,
+    onCopyText: (String) -> Unit
 ) {
     var timestampExpanded by remember(message.id) { mutableStateOf(false) }
 
@@ -1036,7 +1331,7 @@ private fun UserChatBubble(
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Surface(
                 color = MaterialTheme.colorScheme.secondaryContainer,
@@ -1080,24 +1375,47 @@ private fun UserChatBubble(
                     }
                 }
             }
-            if ((showTimestampByDefault || timestampExpanded) && message.timestamp.isNotBlank()) {
-                Text(
-                    text = message.timestamp,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                    modifier = Modifier.padding(end = 4.dp)
-                )
+            if ((showTimestampByDefault || timestampExpanded) && (message.timestamp.isNotBlank() || message.text.isNotBlank())) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (message.timestamp.isNotBlank()) {
+                        Text(
+                            text = message.timestamp,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.padding(end = 2.dp)
+                        )
+                    }
+                    if (message.text.isNotBlank()) {
+                        IconButton(
+                            onClick = { onCopyText(message.text) },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(Res.drawable.content_copy_24px),
+                                contentDescription = "复制消息",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun AssistantTypingBubble(modelName: String) {
+private fun AssistantTypingBubble(
+    modelName: String,
+    onCancelSending: () -> Unit
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -1110,18 +1428,35 @@ private fun AssistantTypingBubble(modelName: String) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
         )
+        TextButton(
+            onClick = onCancelSending,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+        ) {
+            Text(
+                text = "停止",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AssistantChatBubble(
     message: AssistantChatMessage,
+    isSending: Boolean,
     showTimestampByDefault: Boolean,
     onConfigureAi: () -> Unit,
     onGoToExamCenter: () -> Unit,
-    onRetry: (String) -> Unit,
+    onRetry: () -> Unit,
+    onReRecognize: () -> Unit,
+    onCheckNetwork: () -> Unit,
+    onCopyText: (String) -> Unit,
     onRetryClassroomQuery: () -> Unit,
     onToggleCourseChange: (String) -> Unit,
     onEditCourseChange: (CourseChangePreviewItem) -> Unit,
@@ -1150,43 +1485,63 @@ private fun AssistantChatBubble(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.widthIn(max = maxContentWidth)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Column(
+                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        SelectionContainer(modifier = Modifier.weight(1f, fill = false)) {
+                        SelectionContainer {
                             Text(
                                 text = message.text,
                                 style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        if (message.showConfigureAiAction) {
-                            TextButton(
-                                onClick = onConfigureAi,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                modifier = Modifier.defaultMinSize(minHeight = 40.dp)
-                            ) {
-                                Text(
-                                    text = "去设置",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.error,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            if (message.showConfigureAiAction) {
+                                TextButton(
+                                    onClick = onConfigureAi,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) {
+                                    Text(
+                                        text = "去 AI 设置",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.error,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                             }
-                        } else if (message.retryPrompt != null) {
-                            TextButton(
-                                onClick = { onRetry(message.retryPrompt) },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                modifier = Modifier.defaultMinSize(minHeight = 40.dp)
-                            ) {
-                                Text(
-                                    text = "重试",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.error,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                            if (message.showRetryAction && (message.retryPrompt != null || message.retryImage != null)) {
+                                TextButton(
+                                    onClick = onRetry,
+                                    enabled = !isSending,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) {
+                                    Text(
+                                        text = "重试",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.error,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                            if (message.showCheckNetworkAction) {
+                                TextButton(
+                                    onClick = onCheckNetwork,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) {
+                                    Text(
+                                        text = "检查网络",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
                             }
                         }
                     }
@@ -1211,6 +1566,7 @@ private fun AssistantChatBubble(
 
             message.classroomQuery?.let { classroomResult ->
                 AssistantClassroomQueryCard(
+                    messageId = message.id,
                     result = classroomResult,
                     onRetry = onRetryClassroomQuery,
                     onGoToExamCenter = onGoToExamCenter
@@ -1220,35 +1576,65 @@ private fun AssistantChatBubble(
             if (hasProposals) {
                 AssistantProposalPreviewCard(
                     message = message,
+                    isSending = isSending,
                     onToggleCourseChange = onToggleCourseChange,
                     onEditCourseChange = onEditCourseChange,
                     onToggleEvent = onToggleEvent,
                     onEditEvent = onEditEvent,
                     onToggleSelectAll = onToggleSelectAll,
-                    onApplySelected = onApplySelected
+                    onApplySelected = onApplySelected,
+                    onReRecognize = onReRecognize
                 )
             }
 
-            if ((showTimestampByDefault || timestampExpanded) && message.timestamp.isNotBlank()) {
-                Text(
-                    text = message.timestamp,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                )
+            if ((showTimestampByDefault || timestampExpanded) && (message.timestamp.isNotBlank() || (!message.isError && message.text.isNotBlank()))) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (message.timestamp.isNotBlank()) {
+                        Text(
+                            text = message.timestamp,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        )
+                    }
+                    if (!message.isError && message.text.isNotBlank()) {
+                        IconButton(
+                            onClick = { onCopyText(message.text) },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(Res.drawable.content_copy_24px),
+                                contentDescription = "复制回复",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 }
 
+private sealed interface PreviewEntry {
+    data class Change(val item: CourseChangePreviewItem) : PreviewEntry
+    data class Event(val candidate: AiScheduleCandidate) : PreviewEntry
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AssistantProposalPreviewCard(
     message: AssistantChatMessage,
+    isSending: Boolean,
     onToggleCourseChange: (String) -> Unit,
     onEditCourseChange: (CourseChangePreviewItem) -> Unit,
     onToggleEvent: (String) -> Unit,
     onEditEvent: (AiScheduleCandidate) -> Unit,
     onToggleSelectAll: () -> Unit,
-    onApplySelected: () -> Unit
+    onApplySelected: () -> Unit,
+    onReRecognize: () -> Unit
 ) {
     val totalPendingApplicable = message.courseChanges.count {
         it.canApply && it.id !in message.appliedCourseChangeIds
@@ -1257,6 +1643,22 @@ private fun AssistantProposalPreviewCard(
     }
     val selectedPending = message.selectedPendingCount
     val successColor = rememberSuccessAccentColor()
+    val allEntries = remember(message.courseChanges, message.events) {
+        buildList {
+            message.courseChanges.forEach { add(PreviewEntry.Change(it)) }
+            message.events.forEach { add(PreviewEntry.Event(it)) }
+        }
+    }
+    val totalItems = allEntries.size
+    val collapseThreshold = 4
+    var expanded by rememberSaveable(message.id) { mutableStateOf(false) }
+    val visibleEntries = if (expanded || totalItems <= collapseThreshold) {
+        allEntries
+    } else {
+        allEntries.take(collapseThreshold)
+    }
+    val canReRecognize = !isSending && !message.isApplying &&
+        (message.sourcePrompt != null || message.sourceImage != null)
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1276,10 +1678,11 @@ private fun AssistantProposalPreviewCard(
                     .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
+                FlowRow(
                     modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     if (totalPendingApplicable > 0) {
                         Text(
@@ -1289,10 +1692,19 @@ private fun AssistantProposalPreviewCard(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "勾选后应用",
+                            text = "已选 $selectedPending",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium
                         )
+                        if (message.appliedCount > 0) {
+                            Text(
+                                text = "已应用 ${message.appliedCount}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = successColor,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     } else if (message.appliedCount > 0) {
                         Icon(
                             painter = painterResource(Res.drawable.check_24px),
@@ -1305,6 +1717,18 @@ private fun AssistantProposalPreviewCard(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = successColor
+                        )
+                    } else if (message.isPreviewStale) {
+                        Text(
+                            text = "预览已失效",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        Text(
+                            text = "需重新识别",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
                         Text(
@@ -1325,7 +1749,7 @@ private fun AssistantProposalPreviewCard(
                     TextButton(
                         onClick = onToggleSelectAll,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                     ) {
                         Text(
                             text = if (message.allPendingApplicableSelected) "取消全选" else "全选",
@@ -1335,64 +1759,82 @@ private fun AssistantProposalPreviewCard(
                 }
             }
 
-            val totalItems = message.courseChanges.size + message.events.size
-            var renderedCount = 0
+            val itemsContainerModifier = if (expanded && totalItems > collapseThreshold) {
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState())
+            } else {
+                Modifier.fillMaxWidth()
+            }
 
-            message.courseChanges.forEach { item ->
-                val isApplied = item.id in message.appliedCourseChangeIds
-                val isSelected = !isApplied && item.canApply && item.id in message.selectedCourseChangeIds
-                SharedCourseChangeItemCard(
-                    item = item,
-                    selected = isSelected,
-                    applied = isApplied,
-                    checkboxEnabled = item.canApply && !isApplied && !message.isApplying,
-                    editEnabled = !isApplied && !message.isApplying,
-                    onToggle = { onToggleCourseChange(item.id) },
-                    onEdit = { onEditCourseChange(item) },
-                    embedded = true
-                )
-                renderedCount++
-                if (renderedCount < totalItems) {
-                    HorizontalDivider(
-                        thickness = YouKeStroke.hairline,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    )
+            Column(modifier = itemsContainerModifier) {
+                visibleEntries.forEachIndexed { idx, entry ->
+                    when (entry) {
+                        is PreviewEntry.Change -> {
+                            val item = entry.item
+                            val isApplied = item.id in message.appliedCourseChangeIds
+                            val isSelected = !isApplied && item.canApply && item.id in message.selectedCourseChangeIds
+                            SharedCourseChangeItemCard(
+                                item = item,
+                                selected = isSelected,
+                                applied = isApplied,
+                                checkboxEnabled = item.canApply && !isApplied && !message.isApplying,
+                                editEnabled = !isApplied && !message.isApplying,
+                                onToggle = { onToggleCourseChange(item.id) },
+                                onEdit = { onEditCourseChange(item) },
+                                embedded = true
+                            )
+                        }
+                        is PreviewEntry.Event -> {
+                            val candidate = entry.candidate
+                            val isApplied = candidate.id in message.appliedEventIds
+                            val isSelected = !isApplied && candidate.canApply && candidate.id in message.selectedEventIds
+                            SharedEventCandidateItemCard(
+                                candidate = candidate,
+                                selected = isSelected,
+                                applied = isApplied,
+                                showCheckbox = true,
+                                checkboxEnabled = candidate.canApply && !isApplied && !message.isApplying,
+                                editEnabled = !isApplied && !message.isApplying,
+                                onToggle = { onToggleEvent(candidate.id) },
+                                onEdit = { onEditEvent(candidate) },
+                                embedded = true
+                            )
+                        }
+                    }
+                    if (idx < visibleEntries.lastIndex) {
+                        HorizontalDivider(
+                            thickness = YouKeStroke.hairline,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        )
+                    }
                 }
             }
 
-            message.events.forEach { candidate ->
-                val isApplied = candidate.id in message.appliedEventIds
-                val isSelected = !isApplied && candidate.canApply && candidate.id in message.selectedEventIds
-                SharedEventCandidateItemCard(
-                    candidate = candidate,
-                    selected = isSelected,
-                    applied = isApplied,
-                    showCheckbox = true,
-                    checkboxEnabled = candidate.canApply && !isApplied && !message.isApplying,
-                    editEnabled = !isApplied && !message.isApplying,
-                    onToggle = { onToggleEvent(candidate.id) },
-                    onEdit = { onEditEvent(candidate) },
-                    embedded = true
-                )
-                renderedCount++
-                if (renderedCount < totalItems) {
-                    HorizontalDivider(
-                        thickness = YouKeStroke.hairline,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                        modifier = Modifier.padding(horizontal = 12.dp)
+            if (totalItems > collapseThreshold) {
+                TextButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .padding(end = 6.dp)
+                        .defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(
+                        text = if (expanded) "收起列表" else "展开全部 $totalItems 项",
+                        style = MaterialTheme.typography.labelMedium
                     )
                 }
             }
 
             message.applyStatusMessage?.let { status ->
                 if (!(totalPendingApplicable == 0 && !message.isApplyError && message.appliedCount > 0)) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 14.dp, end = 6.dp, top = 2.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(start = 14.dp, end = 12.dp, top = 2.dp, bottom = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
                             text = status,
@@ -1401,21 +1843,38 @@ private fun AssistantProposalPreviewCard(
                                 MaterialTheme.colorScheme.error
                             } else {
                                 successColor
-                            },
-                            modifier = Modifier.weight(1f)
+                            }
                         )
-                        if (message.isApplyError && selectedPending > 0 && !message.isApplying) {
-                            TextButton(
-                                onClick = onApplySelected,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                modifier = Modifier.defaultMinSize(minHeight = 40.dp)
-                            ) {
-                                Text(
-                                    text = "重试",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.error,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                        if (message.isApplyError && !message.isApplying) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (selectedPending > 0) {
+                                    TextButton(
+                                        onClick = onApplySelected,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                    ) {
+                                        Text(
+                                            text = "重试应用",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.error,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                                if (canReRecognize) {
+                                    TextButton(
+                                        onClick = onReRecognize,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                    ) {
+                                        Text(
+                                            text = "重新识别",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1433,9 +1892,10 @@ private fun AssistantProposalPreviewCard(
                             onClick = onApplySelected,
                             enabled = !message.isApplying,
                             shape = RoundedCornerShape(YouKeRadius.button),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(44.dp)
+                                .defaultMinSize(minHeight = 48.dp)
                         ) {
                             if (message.isApplying) {
                                 CircularProgressIndicator(
@@ -1444,11 +1904,13 @@ private fun AssistantProposalPreviewCard(
                                     color = MaterialTheme.colorScheme.onPrimary
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("应用中…")
+                                Text("应用中…", maxLines = 2, textAlign = TextAlign.Center)
                             } else {
                                 Text(
                                     text = "应用所选 ($selectedPending)",
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    textAlign = TextAlign.Center
                                 )
                             }
                         }
@@ -1457,20 +1919,45 @@ private fun AssistantProposalPreviewCard(
                             onClick = {},
                             enabled = false,
                             shape = RoundedCornerShape(YouKeRadius.button),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                             border = BorderStroke(
                                 YouKeStroke.hairline,
                                 MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(44.dp)
+                                .defaultMinSize(minHeight = 48.dp)
                         ) {
                             Text(
                                 text = "应用所选 (0)",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                fontWeight = FontWeight.Medium
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 2,
+                                textAlign = TextAlign.Center
                             )
                         }
+                    }
+                }
+            } else if (message.appliedCount == 0 && message.applyStatusMessage == null && canReRecognize) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onReRecognize,
+                        shape = RoundedCornerShape(YouKeRadius.button),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text(
+                            text = "重新识别",
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            textAlign = TextAlign.Center
+                        )
                     }
                 }
             } else {
@@ -1482,6 +1969,7 @@ private fun AssistantProposalPreviewCard(
 
 @Composable
 private fun AssistantClassroomQueryCard(
+    messageId: String,
     result: AssistantClassroomQueryResult,
     onRetry: () -> Unit,
     onGoToExamCenter: () -> Unit
@@ -1597,7 +2085,7 @@ private fun AssistantClassroomQueryCard(
                             TextButton(
                                 onClick = onRetry,
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                             ) {
                                 Text("重试", fontWeight = FontWeight.SemiBold)
                             }
@@ -1605,7 +2093,7 @@ private fun AssistantClassroomQueryCard(
                                 TextButton(
                                     onClick = onGoToExamCenter,
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                    modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                                 ) {
                                     Text("去教务页登录", fontWeight = FontWeight.SemiBold)
                                 }
@@ -1622,7 +2110,7 @@ private fun AssistantClassroomQueryCard(
                             message = "可尝试更换校区、调整节次或放宽楼栋与座位数条件"
                         )
                     } else {
-                        var expanded by remember(result) { mutableStateOf(false) }
+                        var expanded by rememberSaveable(messageId) { mutableStateOf(false) }
                         val defaultLimit = 6
                         val visibleRooms = if (expanded || status.classrooms.size <= defaultLimit) {
                             status.classrooms
@@ -1659,7 +2147,7 @@ private fun AssistantClassroomQueryCard(
                                 onClick = { expanded = !expanded },
                                 modifier = Modifier
                                     .align(Alignment.End)
-                                    .defaultMinSize(minHeight = 44.dp)
+                                    .defaultMinSize(minHeight = 48.dp)
                             ) {
                                 Text(
                                     if (expanded) "收起列表" else "展开其余 ${status.classrooms.size - defaultLimit} 个场地"

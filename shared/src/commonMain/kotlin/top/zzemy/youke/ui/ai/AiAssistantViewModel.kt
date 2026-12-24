@@ -20,6 +20,7 @@ import top.zzemy.youke.data.nlp.AiPreviewEditor
 import top.zzemy.youke.data.nlp.AiScheduleApplier
 import top.zzemy.youke.data.nlp.AiScheduleCandidate
 import top.zzemy.youke.data.nlp.AiScheduleEventConverter
+import top.zzemy.youke.data.nlp.AiScheduleParseException
 import top.zzemy.youke.data.nlp.AiSchedulePromptBuilder
 import top.zzemy.youke.data.nlp.CourseChangePlanner
 import top.zzemy.youke.data.nlp.CourseChangePreviewItem
@@ -90,7 +91,13 @@ data class AssistantChatMessage(
     val imageBitmap: ImageBitmap? = null,
     val isError: Boolean = false,
     val showConfigureAiAction: Boolean = false,
+    val showRetryAction: Boolean = false,
+    val showCheckNetworkAction: Boolean = false,
     val retryPrompt: String? = null,
+    val retryImage: AiPickedImage? = null,
+    val sourcePrompt: String? = null,
+    val sourceImage: AiPickedImage? = null,
+    val isPreviewStale: Boolean = false,
     val classroomQuery: AssistantClassroomQueryResult? = null,
     val previewCourseTableId: String? = null,
     val courseChanges: List<CourseChangePreviewItem> = emptyList(),
@@ -104,6 +111,10 @@ data class AssistantChatMessage(
     val applyStatusMessage: String? = null,
     val isApplyError: Boolean = false
 ) {
+    override fun toString(): String {
+        return "AssistantChatMessage(id='$id', sender=$sender, textLength=${text.length}, " +
+            "hasImage=${imageBitmap != null}, isError=$isError, appliedCount=$appliedCount)"
+    }
     val hasUnappliedApplicableItems: Boolean
         get() = courseChanges.any { it.canApply && it.id !in appliedCourseChangeIds } ||
             events.any { it.canApply && it.id !in appliedEventIds }
@@ -235,6 +246,7 @@ class AiAssistantViewModel(
 ) : ViewModel() {
 
     internal companion object {
+        const val MAX_INPUT_CHARS = 4_000
         private const val HISTORY_MESSAGE_LIMIT = 8
         private const val EXAM_LOOKAHEAD_DAYS = 30
         internal var testScopeProvider: (() -> CoroutineScope)? = null
@@ -312,11 +324,36 @@ class AiAssistantViewModel(
     private val classroomQueryJobs = mutableMapOf<String, Job>()
 
     fun onInputTextChanged(text: String) {
-        _uiState.update { it.copy(inputText = text) }
+        if (text.length > MAX_INPUT_CHARS) {
+            val clipped = truncateSafely(text, MAX_INPUT_CHARS)
+            val previousLen = _uiState.value.inputText.length
+            _uiState.update { state ->
+                state.copy(
+                    inputText = clipped,
+                    feedbackMessage = if (text.length > previousLen) {
+                        "单次输入最多 $MAX_INPUT_CHARS 字，超出部分已自动截断"
+                    } else {
+                        state.feedbackMessage
+                    }
+                )
+            }
+        } else {
+            _uiState.update { it.copy(inputText = text) }
+        }
     }
 
     fun fillPrompt(text: String) {
-        _uiState.update { it.copy(inputText = text) }
+        val clipped = if (text.length > MAX_INPUT_CHARS) truncateSafely(text, MAX_INPUT_CHARS) else text
+        _uiState.update { it.copy(inputText = clipped) }
+    }
+
+    private fun truncateSafely(text: String, maxLength: Int): String {
+        if (text.length <= maxLength) return text
+        var end = maxLength
+        if (end > 0 && text[end - 1].isHighSurrogate()) {
+            end--
+        }
+        return text.substring(0, end)
     }
 
     fun onImageSelected(image: AiPickedImage) {
@@ -375,13 +412,65 @@ class AiAssistantViewModel(
         }
     }
 
+    override fun onCleared() {
+        super.onCleared()
+        activeSendToken = 0L
+        sendJob?.cancel()
+        sendJob = null
+        classroomQueryJobs.values.forEach { it.cancel() }
+        classroomQueryJobs.clear()
+    }
+
     fun sendMessage(overrideText: String? = null) {
         if (_uiState.value.isSending || sendJob?.isActive == true) return
         val rawText = overrideText ?: _uiState.value.inputText
         val trimmed = rawText.trim()
         val attachedImage = if (overrideText == null) _uiState.value.pendingImage else null
         if (trimmed.isEmpty() && attachedImage == null) return
+        dispatchRequest(
+            trimmed = trimmed,
+            attachedImage = attachedImage,
+            clearInput = overrideText == null
+        )
+    }
 
+    /**
+     * 基于失败消息记录重试原请求（保留原文本与原图片）。
+     */
+    fun retryMessage(messageId: String) {
+        if (_uiState.value.isSending || sendJob?.isActive == true) return
+        val target = _uiState.value.messages.firstOrNull { it.id == messageId } ?: return
+        val trimmed = target.retryPrompt?.trim().orEmpty()
+        val attachedImage = target.retryImage
+        if (trimmed.isEmpty() && attachedImage == null) return
+        dispatchRequest(
+            trimmed = trimmed,
+            attachedImage = attachedImage,
+            clearInput = false
+        )
+    }
+
+    /**
+     * 重新识别当前预览消息所对应的原始请求。
+     */
+    fun reRecognizeMessage(messageId: String) {
+        if (_uiState.value.isSending || sendJob?.isActive == true) return
+        val target = _uiState.value.messages.firstOrNull { it.id == messageId } ?: return
+        val trimmed = target.sourcePrompt?.trim().orEmpty()
+        val attachedImage = target.sourceImage
+        if (trimmed.isEmpty() && attachedImage == null) return
+        dispatchRequest(
+            trimmed = trimmed,
+            attachedImage = attachedImage,
+            clearInput = false
+        )
+    }
+
+    private fun dispatchRequest(
+        trimmed: String,
+        attachedImage: AiPickedImage?,
+        clearInput: Boolean
+    ) {
         val rawHistory = _uiState.value.messages
             .filter { !it.isError && (it.text.isNotBlank() || it.imageBitmap != null) }
             .map { msg ->
@@ -411,8 +500,8 @@ class AiAssistantViewModel(
         _uiState.update { state ->
             state.copy(
                 messages = state.messages + userMessage,
-                inputText = if (overrideText == null) "" else state.inputText,
-                pendingImage = if (overrideText == null) null else state.pendingImage,
+                inputText = if (clearInput) "" else state.inputText,
+                pendingImage = if (clearInput) null else state.pendingImage,
                 isSending = true
             )
         }
@@ -549,6 +638,8 @@ class AiAssistantViewModel(
                     sender = ChatSender.ASSISTANT,
                     text = parsed.reply,
                     timestamp = currentTimeHHmm(),
+                    sourcePrompt = trimmed,
+                    sourceImage = attachedImage,
                     previewCourseTableId = tableId.takeIf { it.isNotBlank() },
                     courseChanges = courseChanges,
                     selectedCourseChangeIds = courseChanges.filter { it.canApply }.map { it.id }.toSet(),
@@ -576,18 +667,33 @@ class AiAssistantViewModel(
                     forAssistant = true,
                     hasImage = attachedImage != null
                 )
-                val needsConfig = e is AiClientException.InvalidConfig ||
+                val isConfigOrAuthError = e is AiClientException.InvalidConfig ||
                     e is AiClientException.AuthError ||
                     e is AiClientException.ModelOrEndpointError ||
                     !aiAvailability.value.isReady
+                val isWifiBlocked = e is AiClientException.WifiRequired
+                val isTimeout = e is AiClientException.NetworkError && e.isTimeout
+                val isNetworkDisconnected = e is AiClientException.NetworkError && !e.isTimeout
+                val isVisionFormatIssue = attachedImage != null &&
+                    (e is AiClientException.ResponseFormatError || e is AiScheduleParseException)
+
+                val showConfigureAiAction = isConfigOrAuthError || isWifiBlocked || isTimeout || isVisionFormatIssue
+                val showCheckNetworkAction = isWifiBlocked || isNetworkDisconnected || isTimeout
+                val hasRetryPayload = trimmed.isNotEmpty() || attachedImage != null
+                val showRetryAction = hasRetryPayload && (
+                    !isConfigOrAuthError || isWifiBlocked || isTimeout || isNetworkDisconnected
+                )
                 val errorMessage = AssistantChatMessage(
                     id = Uuid.random().toString(),
                     sender = ChatSender.ASSISTANT,
                     text = errorText,
                     timestamp = currentTimeHHmm(),
                     isError = true,
-                    showConfigureAiAction = needsConfig,
-                    retryPrompt = if (!needsConfig && attachedImage == null) trimmed else null
+                    showConfigureAiAction = showConfigureAiAction,
+                    showRetryAction = showRetryAction || (!isConfigOrAuthError && hasRetryPayload),
+                    showCheckNetworkAction = showCheckNetworkAction,
+                    retryPrompt = trimmed.takeIf { hasRetryPayload },
+                    retryImage = attachedImage
                 )
                 _uiState.update { state ->
                     state.copy(
@@ -662,6 +768,7 @@ class AiAssistantViewModel(
         val message = _uiState.value.messages.firstOrNull { it.id == messageId } ?: return
         if (message.isApplying || candidateId in message.appliedEventIds) return
         val target = message.events.firstOrNull { it.id == candidateId } ?: return
+        val capturedEpoch = conversationEpoch
 
         activeScope.launch {
             val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
@@ -690,6 +797,7 @@ class AiAssistantViewModel(
                 emptyList()
             }
 
+            if (conversationEpoch != capturedEpoch) return@launch
             var feedback: String? = null
             updateMessage(messageId) { current ->
                 if (current.isApplying || candidateId in current.appliedEventIds) return@updateMessage current
@@ -720,6 +828,7 @@ class AiAssistantViewModel(
         val message = _uiState.value.messages.firstOrNull { it.id == messageId } ?: return
         if (message.isApplying || previewId in message.appliedCourseChangeIds) return
         if (message.courseChanges.none { it.id == previewId }) return
+        val capturedEpoch = conversationEpoch
 
         activeScope.launch {
             val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
@@ -741,6 +850,7 @@ class AiAssistantViewModel(
                 emptyList()
             }
 
+            if (conversationEpoch != capturedEpoch) return@launch
             var feedback: String? = null
             updateMessage(messageId) { current ->
                 if (current.isApplying || previewId in current.appliedCourseChangeIds) return@updateMessage current
@@ -903,6 +1013,7 @@ class AiAssistantViewModel(
                         selectedEventIds = nextSelectedEvents,
                         appliedEventIds = newAppliedEvents,
                         appliedCount = nextTotalApplied,
+                        isPreviewStale = current.isPreviewStale || isTableSwitchedOrMissing,
                         isApplying = false,
                         applyStatusMessage = statusText,
                         isApplyError = result.errorMessage != null

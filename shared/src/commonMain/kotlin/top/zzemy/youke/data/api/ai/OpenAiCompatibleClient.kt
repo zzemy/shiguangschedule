@@ -76,7 +76,11 @@ sealed class AiClientException(
     class AuthError(message: String) : AiClientException(message)
     class RateLimitError(message: String) : AiClientException(message)
     class ModelOrEndpointError(message: String) : AiClientException(message)
-    class NetworkError(message: String, cause: Throwable? = null) : AiClientException(message, cause)
+    class NetworkError(
+        message: String,
+        cause: Throwable? = null,
+        val isTimeout: Boolean = false
+    ) : AiClientException(message, cause)
     class ResponseFormatError(message: String, cause: Throwable? = null) : AiClientException(message, cause)
 }
 
@@ -239,17 +243,13 @@ class OpenAiCompatibleClient(
         } catch (e: CancellationException) {
             throw e
         } catch (e: HttpRequestTimeoutException) {
-            throw AiClientException.NetworkError("请求超时，请检查网络或适当调大超时时间", e)
+            throw AiClientException.NetworkError("请求超时，请检查网络或适当调大超时时间", e, isTimeout = true)
         } catch (e: ConnectTimeoutException) {
-            throw AiClientException.NetworkError("连接超时，请检查网络或 Base URL 是否可达", e)
+            throw AiClientException.NetworkError("连接超时，请检查网络或 Base URL 是否可达", e, isTimeout = true)
         } catch (e: SocketTimeoutException) {
-            throw AiClientException.NetworkError("网络响应超时，请稍后重试或适当调大超时时间", e)
+            throw AiClientException.NetworkError("网络响应超时，请稍后重试或适当调大超时时间", e, isTimeout = true)
         } catch (e: Throwable) {
-            val detail = sanitizeSecrets(e.message.orEmpty().ifBlank { e::class.simpleName.orEmpty() }, apiKey)
-            throw AiClientException.NetworkError(
-                if (detail.isNotBlank()) "网络请求失败：$detail" else "网络请求失败，请检查网络连接",
-                e
-            )
+            throw AiClientException.NetworkError(mapNetworkExceptionMessage(e), e)
         }
 
         val status = response.status.value
@@ -489,6 +489,26 @@ class OpenAiCompatibleClient(
             val combined = "${errorDetail.orEmpty()} $rawBody".lowercase()
             return combined.contains("response_format") ||
                 (combined.contains("json_object") && combined.contains("support"))
+        }
+
+        internal fun mapNetworkExceptionMessage(error: Throwable): String {
+            val combined = "${error::class.simpleName.orEmpty()} ${error.message.orEmpty()}".lowercase()
+            return when {
+                combined.contains("timeout") || combined.contains("timed out") ->
+                    "网络请求超时，请检查网络或适当调大超时时间"
+                combined.contains("unknownhost") ||
+                    combined.contains("unresolvedaddress") ||
+                    combined.contains("unable to resolve host") ||
+                    combined.contains("nodename nor servname") ->
+                    "无法连接服务器，请检查网络连接或 Base URL 是否正确"
+                combined.contains("connect") || combined.contains("refused") || combined.contains("unreachable") ->
+                    "无法连接到 AI 服务，请检查网络或服务地址是否可用"
+                combined.contains("ssl") || combined.contains("cert") || combined.contains("handshake") ->
+                    "安全连接建立失败，请检查网络环境、代理或服务地址"
+                combined.contains("reset") || combined.contains("broken pipe") || combined.contains("eof") || combined.contains("abort") ->
+                    "网络连接已中断，请检查网络后重试"
+                else -> "网络连接异常，请检查网络后重试"
+            }
         }
 
         internal fun sanitizeSecrets(message: String, apiKey: String = ""): String {

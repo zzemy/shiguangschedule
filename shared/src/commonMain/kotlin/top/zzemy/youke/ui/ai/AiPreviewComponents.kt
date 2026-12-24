@@ -55,6 +55,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -151,10 +153,16 @@ private fun PreviewCircleCheckbox(
     onToggle: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val a11yLabel = when {
+        !enabled -> "不可选"
+        checked -> "已勾选"
+        else -> "未勾选"
+    }
     Box(
         modifier = modifier
             .size(48.dp)
             .clip(CircleShape)
+            .semantics { contentDescription = a11yLabel }
             .clickable(
                 enabled = enabled,
                 role = Role.Checkbox,
@@ -175,11 +183,16 @@ private fun PreviewCircleCheckbox(
                             color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
                             shape = CircleShape
                         )
-                        else -> Modifier.border(
-                            width = 1.25.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                            shape = CircleShape
-                        )
+                        else -> Modifier
+                            .background(
+                                MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f),
+                                CircleShape
+                            )
+                            .border(
+                                width = 1.25.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                shape = CircleShape
+                            )
                     }
                 ),
             contentAlignment = Alignment.Center
@@ -190,6 +203,13 @@ private fun PreviewCircleCheckbox(
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(13.dp)
+                )
+            } else if (!enabled) {
+                Box(
+                    modifier = Modifier
+                        .width(8.dp)
+                        .height(1.5.dp)
+                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f))
                 )
             }
         }
@@ -298,9 +318,10 @@ internal fun SharedCourseChangeItemCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     LowKeyTypeLabel(text = actionLabel)
                     if (applied) {
@@ -308,9 +329,9 @@ internal fun SharedCourseChangeItemCard(
                     } else if (!item.canApply) {
                         Text(
                             text = when (item.change.action) {
-                                CourseChangeAction.ADD_COURSE -> "未解析"
-                                CourseChangeAction.EXAM_CHANGE -> "未匹配到已导入考试"
-                                else -> "未匹配"
+                                CourseChangeAction.ADD_COURSE -> "未解析 · 不可选"
+                                CourseChangeAction.EXAM_CHANGE -> "未匹配到已导入考试 · 不可选"
+                                else -> "未匹配 · 不可选"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Medium,
@@ -481,16 +502,17 @@ internal fun SharedEventCandidateItemCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     LowKeyTypeLabel(text = typeLabel)
                     if (applied) {
                         AppliedInlineTag()
                     } else if (!candidate.canApply) {
                         Text(
-                            text = "不可应用",
+                            text = "不可应用 · 不可选",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.error

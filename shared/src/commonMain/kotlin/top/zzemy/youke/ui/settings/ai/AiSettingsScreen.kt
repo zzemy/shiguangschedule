@@ -14,12 +14,15 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
@@ -49,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -63,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import top.zzemy.youke.data.di.TargetPlatform
 import top.zzemy.youke.data.di.isPlatformSupported
@@ -100,6 +105,13 @@ fun AiSettingsScreen(
     val state by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val bottomInsets = WindowInsets.ime.union(WindowInsets.navigationBars)
+    val horizontalInsets = WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+
+    DisposableEffect(viewModel) {
+        onDispose {
+            viewModel.cancelTest()
+        }
+    }
 
     LaunchedEffect(state.feedbackMessage) {
         val msg = state.feedbackMessage ?: return@LaunchedEffect
@@ -158,7 +170,7 @@ fun AiSettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = padding.calculateTopPadding())
-                .windowInsetsPadding(bottomInsets)
+                .windowInsetsPadding(bottomInsets.union(horizontalInsets))
         )
     }
 }
@@ -364,10 +376,14 @@ fun AiSettingsContent(
                         label = { Text("Base URL") },
                         placeholder = { Text("https://api.openai.com/v1") },
                         singleLine = true,
+                        isError = state.baseUrlError != null,
                         shape = RoundedCornerShape(YouKeRadius.control),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         supportingText = {
-                            Text("支持完整 /chat/completions、/v1 或根域名，将自动规范化路径")
+                            Text(
+                                text = state.baseUrlError
+                                    ?: "支持完整 /chat/completions、/v1 或根域名，将自动规范化路径"
+                            )
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -378,6 +394,10 @@ fun AiSettingsContent(
                         label = { Text("模型名称") },
                         placeholder = { Text("gpt-4o-mini") },
                         singleLine = true,
+                        isError = state.modelError != null,
+                        supportingText = state.modelError?.let { err ->
+                            { Text(err) }
+                        },
                         shape = RoundedCornerShape(YouKeRadius.control),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -389,6 +409,7 @@ fun AiSettingsContent(
                             value = state.apiKeyInput,
                             onValueChange = onApiKeyInputChanged,
                             label = { Text("API Key") },
+                            isError = state.apiKeyError != null,
                             placeholder = {
                                 Text(
                                     if (state.hasSavedApiKey && !state.decryptionError) {
@@ -422,7 +443,7 @@ fun AiSettingsContent(
                             shape = RoundedCornerShape(YouKeRadius.control),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             supportingText = {
-                                val hintText = when {
+                                val hintText = state.apiKeyError ?: when {
                                     state.hasSavedApiKey && !state.decryptionError ->
                                         "已加密保存（${state.apiKeyHint ?: "••••"}），留空保存将保留原密钥"
                                     state.selectedPreset == AiProviderPreset.OLLAMA ->
@@ -439,7 +460,10 @@ fun AiSettingsContent(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.End
                             ) {
-                                TextButton(onClick = onClearApiKey) {
+                                TextButton(
+                                    onClick = onClearApiKey,
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) {
                                     Text("清除已保存密钥", color = MaterialTheme.colorScheme.error)
                                 }
                             }
@@ -464,6 +488,13 @@ fun AiSettingsContent(
                                     label = { Text("${seconds}s", maxLines = 1, softWrap = false) }
                                 )
                             }
+                        }
+                        state.timeoutError?.let { err ->
+                            Text(
+                                text = err,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
                         }
                     }
 
@@ -596,13 +627,14 @@ fun AiSettingsContent(
                         onClick = onTestConnection,
                         enabled = !state.isTesting && !state.isSaving,
                         shape = RoundedCornerShape(YouKeRadius.button),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         border = BorderStroke(
                             YouKeStroke.hairline,
                             MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
                         ),
                         modifier = Modifier
                             .weight(1f)
-                            .defaultMinSize(minHeight = 46.dp)
+                            .defaultMinSize(minHeight = 48.dp)
                     ) {
                         if (state.isTesting) {
                             CircularProgressIndicator(
@@ -610,9 +642,9 @@ fun AiSettingsContent(
                                 strokeWidth = 2.dp
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("测试中…")
+                            Text("测试中…", maxLines = 2, textAlign = TextAlign.Center)
                         } else {
-                            Text("测试连接", fontWeight = FontWeight.Medium)
+                            Text("测试连接", fontWeight = FontWeight.Medium, maxLines = 2, textAlign = TextAlign.Center)
                         }
                     }
 
@@ -620,9 +652,10 @@ fun AiSettingsContent(
                         onClick = onSaveConfig,
                         enabled = !state.isSaving && !state.isTesting,
                         shape = RoundedCornerShape(YouKeRadius.button),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         modifier = Modifier
                             .weight(1.35f)
-                            .defaultMinSize(minHeight = 46.dp)
+                            .defaultMinSize(minHeight = 48.dp)
                     ) {
                         if (state.isSaving) {
                             CircularProgressIndicator(
@@ -631,9 +664,9 @@ fun AiSettingsContent(
                                 color = MaterialTheme.colorScheme.onPrimary
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("保存中…")
+                            Text("保存中…", maxLines = 2, textAlign = TextAlign.Center)
                         } else {
-                            Text("保存设置", fontWeight = FontWeight.SemiBold)
+                            Text("保存设置", fontWeight = FontWeight.SemiBold, maxLines = 2, textAlign = TextAlign.Center)
                         }
                     }
                 }
