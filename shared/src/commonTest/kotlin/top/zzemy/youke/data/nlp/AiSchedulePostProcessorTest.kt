@@ -477,4 +477,178 @@ class AiSchedulePostProcessorTest {
         )
         assertEquals(listOf("第8周", "第9周", "第10周"), expanded.map { it.weekLabel })
     }
+
+    @Test
+    fun convertsBogusExamChangeWithoutModificationVerbIntoNewExamEvent() {
+        val today = LocalDate(2026, 12, 24)
+        val semesterStart = LocalDate(2026, 8, 31)
+        val input = "12月30日12:00到13:15 地点：计算机学科楼204 座位号：50 C语言阶段考试"
+
+        // 模型误判为 EXAM_CHANGE 且填错日期为今天、events 为空
+        val bogusAiResult = AiParsedScheduleResult(
+            events = emptyList(),
+            courseChanges = listOf(
+                AiParsedCourseChange(
+                    action = CourseChangeAction.EXAM_CHANGE,
+                    courseName = "C语言阶段",
+                    examCancel = false,
+                    fromDate = "2026-12-24",
+                    fromStartTime = "12:00",
+                    fromEndTime = "13:15",
+                    fromLocation = "计算机学科楼204",
+                    reason = null
+                )
+            )
+        )
+
+        val refined = AiSchedulePostProcessor.refineSchedule(
+            parsed = bogusAiResult,
+            inputText = input,
+            today = today,
+            semesterStartDate = semesterStart,
+            currentWeek = 17,
+            coursesWithWeeks = emptyList(),
+            existingExams = emptyList()
+        )
+
+        assertTrue(refined.courseChanges.isEmpty())
+        assertEquals(1, refined.events.size)
+        val event = refined.events.single()
+        assertEquals(SmartScheduleParser.TYPE_EXAM, event.type)
+        assertEquals("C语言阶段考试", event.title)
+        assertEquals(LocalDate(2026, 12, 30), event.date)
+        assertFalse(event.isAllDay)
+        assertEquals("12:00", event.startTime)
+        assertEquals("13:15", event.endTime)
+        assertEquals("计算机学科楼204", event.location)
+        assertNull(event.weeks)
+        assertTrue(event.detail.orEmpty().contains("50"))
+    }
+
+    @Test
+    fun dropsBogusExamChangeWithoutDuplicatingExistingEventAndCleansSeatFromTitle() {
+        val today = LocalDate(2026, 12, 24)
+        val input = "12月30日12:00到13:15 地点：计算机学科楼204 座位号：50 C语言阶段考试"
+        val aiResult = AiParsedScheduleResult(
+            events = listOf(
+                AiParsedEvent(
+                    type = SmartScheduleParser.TYPE_EXAM,
+                    title = "C语言阶段考试 座位号：50",
+                    date = today,
+                    isAllDay = false,
+                    startTime = "12:00",
+                    endTime = "13:15",
+                    location = "计算机学科楼204",
+                    teacher = null,
+                    detail = null,
+                    weeks = listOf(17)
+                )
+            ),
+            courseChanges = listOf(
+                AiParsedCourseChange(
+                    action = CourseChangeAction.EXAM_CHANGE,
+                    courseName = "C语言阶段考试",
+                    fromDate = "2026-12-30"
+                )
+            )
+        )
+
+        val refined = AiSchedulePostProcessor.refineSchedule(
+            parsed = aiResult,
+            inputText = input,
+            today = today,
+            semesterStartDate = null,
+            currentWeek = 17,
+            coursesWithWeeks = emptyList(),
+            existingExams = emptyList()
+        )
+
+        assertTrue(refined.courseChanges.isEmpty())
+        assertEquals(1, refined.events.size)
+        val event = refined.events.single()
+        assertEquals("C语言阶段考试", event.title)
+        assertEquals(LocalDate(2026, 12, 30), event.date)
+        assertNull(event.weeks)
+        assertEquals("座位号：50", event.detail)
+    }
+
+    @Test
+    fun unrelatedWordContainingGaiDoesNotTriggerExamChangeIntent() {
+        val today = LocalDate(2026, 12, 24)
+        val input = "12月30日 14:00-15:30 教1-101 课程改革专题考试"
+        val aiResult = AiParsedScheduleResult(
+            events = emptyList(),
+            courseChanges = listOf(
+                AiParsedCourseChange(
+                    action = CourseChangeAction.EXAM_CHANGE,
+                    courseName = "课程改革专题考试",
+                    fromDate = "2026-12-30",
+                    fromStartTime = "14:00",
+                    fromEndTime = "15:30",
+                    fromLocation = "教1-101"
+                )
+            )
+        )
+
+        val refined = AiSchedulePostProcessor.refineSchedule(
+            parsed = aiResult,
+            inputText = input,
+            today = today,
+            semesterStartDate = null,
+            currentWeek = 17,
+            coursesWithWeeks = emptyList(),
+            existingExams = emptyList()
+        )
+
+        assertTrue(refined.courseChanges.isEmpty())
+        assertEquals(1, refined.events.size)
+        assertEquals("课程改革专题考试", refined.events.single().title)
+        assertEquals(LocalDate(2026, 12, 30), refined.events.single().date)
+    }
+
+    @Test
+    fun keepsRealExamChangeWhenModificationOrCancelKeywordPresent() {
+        val today = LocalDate(2026, 12, 24)
+
+        val modifyCases = listOf(
+            "原定12月30日的C语言阶段考试改到1月2日上午9:00-11:00，地点教2-101",
+            "C语言阶段考试改地点到教2-101",
+            "把12月30日的C语言阶段考试取消"
+        )
+        for (input in modifyCases) {
+            val aiResult = AiParsedScheduleResult(
+                events = emptyList(),
+                courseChanges = listOf(
+                    AiParsedCourseChange(
+                        action = CourseChangeAction.EXAM_CHANGE,
+                        courseName = "C语言阶段考试",
+                        examCancel = input.contains("取消"),
+                        fromDate = "2026-12-30",
+                        toDate = if (input.contains("1月2日")) "2027-01-02" else null,
+                        location = if (input.contains("教2-101")) "教2-101" else null
+                    )
+                )
+            )
+            val refined = AiSchedulePostProcessor.refineSchedule(
+                parsed = aiResult,
+                inputText = input,
+                today = today,
+                semesterStartDate = null,
+                currentWeek = 17,
+                coursesWithWeeks = emptyList(),
+                existingExams = emptyList()
+            )
+            assertEquals(1, refined.courseChanges.size, "Expected EXAM_CHANGE kept for: $input")
+            assertEquals(CourseChangeAction.EXAM_CHANGE, refined.courseChanges.single().action)
+            assertTrue(refined.events.isEmpty())
+
+            val preview = CourseChangePlanner.previewChanges(
+                coursesWithWeeks = emptyList(),
+                changes = refined.courseChanges,
+                existingExams = emptyList(),
+                today = today
+            ).single()
+            assertFalse(preview.canApply)
+        }
+    }
 }

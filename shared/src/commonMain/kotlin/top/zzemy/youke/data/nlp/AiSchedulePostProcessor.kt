@@ -60,6 +60,17 @@ internal object AiSchedulePostProcessor {
     private val DETAIL_WEEK_TRAILING_REGEX = Regex("""(?:\s*[·•,，]\s*|\s+)第\s*(\d{1,2})\s*周\s*$""")
     private val DETAIL_WEEK_LEADING_REGEX = Regex("""^\s*第\s*(\d{1,2})\s*周(?:\s*[·•,，]\s*|\s+)""")
     private val DETAIL_WEEK_EXACT_REGEX = Regex("""^\s*第\s*(\d{1,2})\s*周\s*$""")
+    private val SEAT_INFO_REGEX = Regex(
+        """(?:座位号|座号|座位)\s*[：:]?\s*(?=[A-Za-z0-9-]*\d)([A-Za-z0-9-]{1,10})"""
+    )
+    private val SEAT_ORDINAL_REGEX = Regex("""第?\s*(\d{1,4})\s*号座位""")
+    private val EMPTY_FIELD_LABEL_REGEX = Regex(
+        """(?:上课地点|考试地点|地点|考场|教室|座位号|座号|座位|时间|日期)\s*[：:]\s*(?=$|\s|[，,。；;！？!?])"""
+    )
+    private val EXAM_CHANGE_INTENT_REGEX = Regex(
+        """(?:调整到|调整至|调整为|调整成|调整|调到|调至|调换|改到|改至|改为|改成|改在|改期|改时间|改地点|改考场|改教室|改一下|改了|修改|更改|变更|移到|移至|换到|换至|换为|换成|换时间|换地点|换考场|延期|推迟|延后|顺延|提前到|提前至|取消|删除|删掉|移除|停考|不考了|不考(?:[，,。；;！!]|$)|免考|作废|(?:时间|地点|考场|教室|日期|考试)\s*(?:有)?改(?:动|变|了|一下|成|为|到|至|在)?|(?:把|将)[^，,。；;\n]{0,20}改(?:了|掉|动|一下|到|至|为|成|在))"""
+    )
+    private val ISO_DATE_EXACT_REGEX = Regex("""^\d{4}-\d{2}-\d{2}$""")
 
     fun refine(
         events: List<AiParsedEvent>,
@@ -173,7 +184,7 @@ internal object AiSchedulePostProcessor {
                 if (withLoc === adjusted) {
                     withLoc
                 } else {
-                    sanitizeEventDateAndWeeks(
+                    val sanitizedDateWeeks = sanitizeEventDateAndWeeks(
                         event = withLoc,
                         sentences = sentences,
                         normalizedInput = normalizedInput,
@@ -182,6 +193,12 @@ internal object AiSchedulePostProcessor {
                         today = today,
                         semesterStartDate = semesterStartDate,
                         currentWeek = currentWeek
+                    )
+                    val matchedSegment = findBestMatchingSegment(sanitizedDateWeeks, sentences, today)
+                        ?: if (result.size == 1) normalizedInput else null
+                    sanitizeEventTitleAndDetail(
+                        event = sanitizedDateWeeks,
+                        sourceText = matchedSegment
                     )
                 }
             }
@@ -542,10 +559,26 @@ internal object AiSchedulePostProcessor {
             semesterStartDate = semesterStartDate
         )
         val normalizedAiChanges = parsed.courseChanges.map(::normalizeCourseChangeDirection)
-        val mergedChanges = mergeCourseChanges(
+        var mergedChanges = mergeCourseChanges(
             deterministic = deterministicChanges,
             aiChanges = normalizedAiChanges
         )
+
+        val normalizedInput = normalizeDashes(inputText)
+        if (!hasExamModificationIntent(normalizedInput) &&
+            mergedChanges.any { it.action == CourseChangeAction.EXAM_CHANGE }
+        ) {
+            val droppedExamChanges = mergedChanges.filter { it.action == CourseChangeAction.EXAM_CHANGE }
+            mergedChanges = mergedChanges.filterNot { it.action == CourseChangeAction.EXAM_CHANGE }
+            mergeDroppedExamChangesIntoEvents(
+                droppedExamChanges = droppedExamChanges,
+                refinedEvents = refinedEvents,
+                normalizedInput = normalizedInput,
+                today = today,
+                semesterStartDate = semesterStartDate,
+                currentWeek = currentWeek
+            )
+        }
 
         if (mergedChanges.isNotEmpty()) {
             val previews = CourseChangePlanner.previewChanges(
@@ -822,6 +855,211 @@ internal object AiSchedulePostProcessor {
         "六" -> 6
         "日", "天" -> 7
         else -> null
+    }
+
+    internal fun hasExamModificationIntent(inputText: String): Boolean {
+        val normalized = normalizeDashes(inputText)
+        return EXAM_CHANGE_INTENT_REGEX.containsMatchIn(normalized)
+    }
+
+    private fun mergeDroppedExamChangesIntoEvents(
+        droppedExamChanges: List<AiParsedCourseChange>,
+        refinedEvents: MutableList<AiParsedEvent>,
+        normalizedInput: String,
+        today: LocalDate,
+        semesterStartDate: LocalDate?,
+        currentWeek: Int?
+    ) {
+        val sentences = normalizedInput
+            .split(Regex("""[。！？；;\n]"""))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        val inputExplicitDates = extractExplicitDates(normalizedInput, today)
+        val fallbackLocal = SmartScheduleParser.parse(
+            input = normalizedInput,
+            today = today,
+            semesterStartDate = semesterStartDate,
+            currentWeek = currentWeek
+        )
+
+        for (dropped in droppedExamChanges) {
+            val existingIndex = refinedEvents.indexOfFirst { existing ->
+                matchesExamChangeAsEvent(dropped, existing)
+            }
+            if (existingIndex >= 0) {
+                val existing = refinedEvents[existingIndex]
+                val enrichedLocation = existing.location
+                    ?: (dropped.location ?: dropped.fromLocation)?.let(::normalizeDashes)?.trim()?.takeIf { it.isNotEmpty() }
+                val enrichedStart = existing.startTime ?: dropped.toStartTime ?: dropped.fromStartTime
+                val enrichedEnd = existing.endTime ?: dropped.toEndTime ?: dropped.fromEndTime
+                val enrichedAllDay = existing.isAllDay && enrichedStart == null
+                val updated = existing.copy(
+                    isAllDay = enrichedAllDay,
+                    startTime = if (enrichedAllDay) null else enrichedStart,
+                    endTime = if (enrichedAllDay) null else enrichedEnd,
+                    location = enrichedLocation
+                )
+                val matchedSegment = findBestMatchingSegment(updated, sentences, today)
+                    ?: if (refinedEvents.size == 1) normalizedInput else null
+                refinedEvents[existingIndex] = sanitizeEventTitleAndDetail(updated, matchedSegment)
+                continue
+            }
+
+            val synthesizedTitle = buildCleanExamTitle(
+                rawName = dropped.newTitle ?: dropped.courseName,
+                normalizedInput = normalizedInput
+            )
+            val parsedDate = parseIsoDate(dropped.toDate)
+                ?: parseIsoDate(dropped.fromDate)
+                ?: inputExplicitDates.singleOrNull()
+                ?: fallbackLocal?.date
+                ?: today
+            val startTime = dropped.toStartTime
+                ?: dropped.fromStartTime
+                ?: fallbackLocal?.startTime
+            val endTime = dropped.toEndTime
+                ?: dropped.fromEndTime
+                ?: fallbackLocal?.endTime
+            val isAllDay = startTime.isNullOrBlank()
+            val location = (dropped.location ?: dropped.fromLocation)
+                ?.let(::normalizeDashes)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: fallbackLocal?.location
+
+            val rawSynthesized = AiParsedEvent(
+                type = SmartScheduleParser.TYPE_EXAM,
+                title = synthesizedTitle,
+                date = parsedDate,
+                isAllDay = isAllDay,
+                startTime = if (isAllDay) null else startTime,
+                endTime = if (isAllDay) null else endTime,
+                location = location,
+                teacher = dropped.teacher,
+                detail = dropped.reason?.trim()?.takeIf { it.isNotEmpty() },
+                weeks = null
+            )
+
+            val dateSanitized = sanitizeEventDateAndWeeks(
+                event = rawSynthesized,
+                sentences = sentences,
+                normalizedInput = normalizedInput,
+                inputExplicitDates = inputExplicitDates,
+                totalEventsCount = maxOf(1, refinedEvents.size + 1),
+                today = today,
+                semesterStartDate = semesterStartDate,
+                currentWeek = currentWeek
+            )
+            val matchedSegment = findBestMatchingSegment(dateSanitized, sentences, today)
+                ?: normalizedInput
+            refinedEvents.add(sanitizeEventTitleAndDetail(dateSanitized, matchedSegment))
+        }
+    }
+
+    private fun sanitizeEventTitleAndDetail(
+        event: AiParsedEvent,
+        sourceText: String?
+    ): AiParsedEvent {
+        var nextTitle = event.title.trim()
+        var extractedSeat: String? = null
+
+        val titleSeatMatch = SEAT_INFO_REGEX.find(nextTitle) ?: SEAT_ORDINAL_REGEX.find(nextTitle)
+        if (titleSeatMatch != null) {
+            extractedSeat = titleSeatMatch.groupValues[1].trim()
+            nextTitle = nextTitle.removeRange(titleSeatMatch.range)
+        }
+
+        nextTitle = nextTitle
+            .replace(EMPTY_FIELD_LABEL_REGEX, " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .trim('，', ',', '。', '；', ';', '：', ':', '-', '·', ' ')
+        if (nextTitle.isEmpty()) {
+            nextTitle = event.title.trim()
+        }
+
+        if (extractedSeat == null &&
+            event.type == SmartScheduleParser.TYPE_EXAM &&
+            !sourceText.isNullOrBlank()
+        ) {
+            val sourceSeatMatch = SEAT_INFO_REGEX.find(sourceText) ?: SEAT_ORDINAL_REGEX.find(sourceText)
+            extractedSeat = sourceSeatMatch?.groupValues?.getOrNull(1)?.trim()
+        }
+
+        var nextDetail = event.detail?.trim()?.takeIf { it.isNotEmpty() }
+        if (!extractedSeat.isNullOrEmpty()) {
+            val alreadyHasSeat = nextDetail != null &&
+                nextDetail.contains(extractedSeat, ignoreCase = true) &&
+                (nextDetail.contains("座") || nextDetail.equals(extractedSeat, ignoreCase = true))
+            if (!alreadyHasSeat) {
+                val seatNote = "座位号：$extractedSeat"
+                nextDetail = if (nextDetail == null) seatNote else "$nextDetail · $seatNote"
+            }
+        }
+
+        return if (nextTitle != event.title || nextDetail != event.detail) {
+            event.copy(title = nextTitle, detail = nextDetail)
+        } else {
+            event
+        }
+    }
+
+    private fun matchesExamChangeAsEvent(change: AiParsedCourseChange, event: AiParsedEvent): Boolean {
+        val cleanChangeName = buildCleanExamTitle(change.newTitle ?: change.courseName, "")
+            .replace(Regex("""(?:考试|考)$"""), "")
+            .replace(PUNCTUATION_REGEX, "")
+            .lowercase()
+        val cleanEventTitle = event.title
+            .replace(Regex("""(?:考试|考)$"""), "")
+            .replace(PUNCTUATION_REGEX, "")
+            .lowercase()
+        if (cleanChangeName.isNotEmpty() && cleanEventTitle.isNotEmpty()) {
+            if (cleanChangeName == cleanEventTitle ||
+                cleanEventTitle.contains(cleanChangeName) ||
+                cleanChangeName.contains(cleanEventTitle)
+            ) {
+                return true
+            }
+        }
+        val changeDate = change.toDate ?: change.fromDate
+        val changeTime = change.toStartTime ?: change.fromStartTime
+        return event.type == SmartScheduleParser.TYPE_EXAM &&
+            changeDate != null &&
+            event.date.toString() == changeDate &&
+            (changeTime == null || event.startTime == changeTime)
+    }
+
+    private fun buildCleanExamTitle(rawName: String, normalizedInput: String): String {
+        var name = normalizeDashes(rawName)
+            .replace(SEAT_INFO_REGEX, " ")
+            .replace(SEAT_ORDINAL_REGEX, " ")
+            .replace(EMPTY_FIELD_LABEL_REGEX, " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+            .trim('《', '》', '，', ',', '。', '；', ';', '：', ':', '-', ' ')
+
+        // 消除重复的“考试”后缀（如“C语言阶段考试考试”）
+        name = name.replace(Regex("""(?:考试)+$"""), "考试")
+        if (name.isEmpty()) return "考试"
+
+        val alreadyExamSuffix = Regex("""(?:考试|测验|测试|答辩|考)$""").containsMatchIn(name)
+        if (!alreadyExamSuffix) {
+            if (normalizedInput.isNotBlank()) {
+                val expandedMatch = Regex(
+                    """${Regex.escape(name)}\s*(?:阶段|期末|期中|模拟|补|重修)?\s*考试?"""
+                ).find(normalizedInput)?.value?.replace(Regex("""\s+"""), "")
+                if (!expandedMatch.isNullOrBlank()) {
+                    return expandedMatch.replace(Regex("""(?:考试)+$"""), "考试")
+                }
+            }
+            return "${name}考试"
+        }
+        return name
+    }
+
+    private fun parseIsoDate(raw: String?): LocalDate? {
+        val text = raw?.trim()?.takeIf { ISO_DATE_EXACT_REGEX.matches(it) } ?: return null
+        return runCatching { LocalDate.parse(text) }.getOrNull()
     }
 
     private fun formatMinutes(totalMinutes: Int): String {

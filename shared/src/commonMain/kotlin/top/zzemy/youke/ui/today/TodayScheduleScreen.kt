@@ -1959,7 +1959,8 @@ fun AddScheduleEventBottomSheet(
                 }
 
                 is AiRecognitionState.Success -> {
-                    if (!isEditing && aiState.courseChanges.isNotEmpty()) {
+                    val hasApplicableChanges = aiState.courseChanges.any { it.canApply }
+                    val renderCourseChangesCard: @Composable () -> Unit = {
                         AiCourseChangeResultSection(
                             courseChanges = aiState.courseChanges,
                             selectedIds = aiState.selectedCourseChangeIds,
@@ -1969,7 +1970,7 @@ fun AddScheduleEventBottomSheet(
                             onDismiss = onDismissCourseChanges
                         )
                     }
-                    if (aiState.candidates.isNotEmpty()) {
+                    val renderEventsCard: @Composable () -> Unit = {
                         AiRecognitionResultSection(
                             candidates = aiState.candidates,
                             selectedIds = aiState.selectedIds,
@@ -1996,6 +1997,15 @@ fun AddScheduleEventBottomSheet(
                             onApplySelected = onApplySelectedAiCandidates,
                             onDismiss = onDismissEventCandidates
                         )
+                    }
+                    if (!isEditing && aiState.courseChanges.isNotEmpty() && hasApplicableChanges) {
+                        renderCourseChangesCard()
+                    }
+                    if (aiState.candidates.isNotEmpty()) {
+                        renderEventsCard()
+                    }
+                    if (!isEditing && aiState.courseChanges.isNotEmpty() && !hasApplicableChanges) {
+                        renderCourseChangesCard()
                     }
                 }
 
@@ -2029,6 +2039,7 @@ fun AddScheduleEventBottomSheet(
                                 endTime = if (parsedStart.isNullOrBlank()) "" else result.endTime.orEmpty(),
                                 location = result.location?.takeIf { it.isNotBlank() } ?: current.location,
                                 teacher = result.teacher?.takeIf { it.isNotBlank() } ?: current.teacher,
+                                detail = result.detail?.takeIf { it.isNotBlank() } ?: current.detail,
                                 smartInput = ""
                             )
                         }
@@ -2570,8 +2581,10 @@ private fun AiCourseChangeResultSection(
     onDismiss: () -> Unit
 ) {
     val applicableItems = courseChanges.filter { it.canApply }
+    val hasApplicable = applicableItems.isNotEmpty()
     val selectedCount = applicableItems.count { it.id in selectedIds }
     val allSelected = applicableItems.isNotEmpty() && selectedCount == applicableItems.size
+    var unapplicableExpanded by remember(courseChanges) { mutableStateOf(false) }
 
     Card(
         colors = CardDefaults.cardColors(
@@ -2592,25 +2605,30 @@ private fun AiCourseChangeResultSection(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "✨ 检测到 ${courseChanges.size} 项课程变更",
+                        text = if (hasApplicable) {
+                            "✨ 检测到 ${courseChanges.size} 项课程变更"
+                        } else {
+                            "有 ${courseChanges.size} 项变更暂未匹配到本地记录"
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = if (applicableItems.isNotEmpty()) {
-                            "已勾选 $selectedCount / ${applicableItems.size} 项可应用变更，确认后更新本地课表"
-                        } else {
-                            "未匹配到本地课表课程，请先去课表确认课程"
+                        text = when {
+                            hasApplicable -> "已勾选 $selectedCount / ${applicableItems.size} 项可应用变更，确认后更新本地课表"
+                            courseChanges.all { it.change.action == CourseChangeAction.EXAM_CHANGE } ->
+                                "未匹配到已导入考试；若需新建考试，请直接填写下方日程表单"
+                            else -> "未匹配到本地课表课程或已导入考试，请先去课表/考试页确认"
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (applicableItems.isNotEmpty()) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.error
-                        }
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                if (applicableItems.size > 1) {
+                if (!hasApplicable) {
+                    TextButton(onClick = { unapplicableExpanded = !unapplicableExpanded }) {
+                        Text(if (unapplicableExpanded) "收起" else "查看详情")
+                    }
+                } else if (applicableItems.size > 1) {
                     TextButton(onClick = onToggleSelectAll) {
                         Text(if (allSelected) "取消全选" else "全选")
                     }
@@ -2627,27 +2645,31 @@ private fun AiCourseChangeResultSection(
                 }
             }
 
-            courseChanges.forEach { item ->
-                AiCourseChangeItemCard(
-                    item = item,
-                    selected = item.canApply && item.id in selectedIds,
-                    onToggle = { onToggleChange(item.id) }
-                )
+            if (hasApplicable || unapplicableExpanded) {
+                courseChanges.forEach { item ->
+                    AiCourseChangeItemCard(
+                        item = item,
+                        selected = item.canApply && item.id in selectedIds,
+                        onToggle = { onToggleChange(item.id) }
+                    )
+                }
             }
 
-            Button(
-                onClick = onApplySelected,
-                enabled = selectedCount > 0,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-            ) {
-                Text(
-                    text = "确认应用变更 ($selectedCount)",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
+            if (hasApplicable) {
+                Button(
+                    onClick = onApplySelected,
+                    enabled = selectedCount > 0,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Text(
+                        text = "确认应用变更 ($selectedCount)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
     }
@@ -2711,7 +2733,11 @@ private fun AiCourseChangeItemCard(
                     CountdownChip(text = actionLabel, accent = accentColor)
                     if (!item.canApply) {
                         CountdownChip(
-                            text = if (item.change.action == CourseChangeAction.ADD_COURSE) "未解析" else "未匹配到本地课程",
+                            text = when (item.change.action) {
+                                CourseChangeAction.ADD_COURSE -> "未解析"
+                                CourseChangeAction.EXAM_CHANGE -> "未匹配到已导入考试"
+                                else -> "未匹配到本地课程"
+                            },
                             accent = MaterialTheme.colorScheme.error
                         )
                     } else if (!item.warningMessage.isNullOrBlank()) {
@@ -2770,7 +2796,11 @@ private fun AiCourseChangeItemCard(
                 }
                 if (!item.canApply) {
                     Text(
-                        text = item.mismatchReason ?: "未匹配到本地课程，请先去课表确认课程",
+                        text = item.mismatchReason ?: if (item.change.action == CourseChangeAction.EXAM_CHANGE) {
+                            "未匹配到已导入考试，无法应用变更"
+                        } else {
+                            "未匹配到本地课程，请先去课表确认课程"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error
                     )
@@ -3030,6 +3060,10 @@ private fun SmartScheduleSuggestionCard(
         result.teacher?.takeIf { it.isNotBlank() }?.let { teacher ->
             append(" · ")
             append(teacher)
+        }
+        result.detail?.takeIf { it.isNotBlank() }?.let { detail ->
+            append(" · ")
+            append(detail)
         }
         append(" · ")
         append(typeLabel)

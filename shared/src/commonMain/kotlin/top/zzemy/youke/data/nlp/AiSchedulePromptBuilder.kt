@@ -6,6 +6,7 @@ import top.zzemy.youke.data.db.main.TimeSlot
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.isoDayNumber
+import kotlinx.datetime.number
 
 /**
  * AI 日程识别与通用校园场景 Prompt 构建器。
@@ -111,7 +112,7 @@ object AiSchedulePromptBuilder {
             appendLine("1. 一条输入可能同时包含多个事件或课程变更，必须分别放入 events 和 courseChanges 数组；若某类没有内容，对应数组返回 []，严禁编造。")
             appendLine("2. events.type 仅允许 DAILY（作业/会议/日常事项）、EXAM（考试/测验/答辩）、MAKEUP（补课/调课/实验加课）。")
             appendLine("3. 日期换算优先级（极其重要）：")
-            appendLine("   - 若原文出现明确公历日期（如 `YYYY-MM-DD`、`12月30日`、`12.30`、`下周三（12月30日）`），必须直接以该明确日期为准填入 date，优先于周次或相对周换算。")
+            appendLine("   - 若原文出现明确公历日期（如 `YYYY-MM-DD`、`12月30日`、`12.30`、`下周三（12月30日）`），必须直接以该明确日期为准填入 date，优先于周次或相对周换算；严禁用今天日期或当前教学周覆盖原文已写明的公历日期。")
             appendLine("   - 若无明确公历日期但明确写出教学周次（如“本周（16周）…调整到下周（17周）周五”），必须以写出的周次为准换算，绝不能用“今天/明天”去猜。")
             appendLine("   - 若只有相对日期（今天/明天/后天/本周五/下周三），必须依据“今天日期：$today（$weekdayCn）”与当前教学周正确换算（以下周周一为下周起点：例如今天是 $today（$weekdayCn，$currentWeekExampleText），则“下周三”是 $dNextWednesday（$nextWeekNumText），绝不是本周三或 $currentWeekExampleText 的周三）。")
             appendLine("4. 时间统一采用 24 小时制 HH:MM；全天事件或未提具体钟点/节次时设 isAllDay=true、startTime=null、endTime=null；若给出节次则按南邮作息表换算；仅知道开始时间时 endTime 填 null。")
@@ -127,7 +128,7 @@ object AiSchedulePromptBuilder {
             appendLine("    - ADD：单周补课/临时加课，把周次、星期、节次填入 toWeek/toDay/toStartSection/toEndSection，from* 填 null。")
             appendLine("    - ADD_COURSE：新增常规多周课程（如“每周三3-4节加一门人工智能导论，1-16周，教2-101，龙显忠”）。把星期、节次填入 toDay/toStartSection/toEndSection（或 customStartTime/customEndTime），周次填入 weeks（整数数组如 [1,2,...,16]）或 weeksText（如 \"1-16单周\"），地点/教师填入 location/teacher；若原文未明确周次，weeks 与 weeksText 必须填 null，绝不可猜测。")
             appendLine("    - DELETE_COURSE：删除整门课程（所有周次，如“把计算机图形学从课表里删掉”），只需填 courseName，其他时间字段填 null；不要与单周停课 CANCEL 混淆。")
-            appendLine("    - EXAM_CHANGE：修改或取消已导入的本地考试。courseName 填考试课程名；取消考试设 examCancel=true；修改考试设 examCancel=false，原线索填 fromDate/fromStartTime/fromLocation，新安排填 toDate/toStartTime/toEndTime/location/newTitle。匹配到已有考试变更时不要在 events 中重复生成 EXAM 事件。")
+            appendLine("    - EXAM_CHANGE：仅当原文明确出现修改、调整、改期、移到、换到、延期、取消、删除或停考「已导入的本地考试」的动词意图时才输出 EXAM_CHANGE。若原文只是陈述一场考试的时间、地点、座位号、科目名等新考试信息（无修改/取消动词），绝不要因为包含“考试”字样就输出 EXAM_CHANGE，必须在 events 中输出 type=\"EXAM\" 的新建事件且 courseChanges 返回 []。明确修改/取消已导入考试时，courseName 填考试课程名；取消设 examCancel=true，修改设 examCancel=false，原线索填 fromDate/fromStartTime/fromLocation，新安排填 toDate/toStartTime/toEndTime/location/newTitle，且不要在 events 中重复生成 EXAM 事件。")
             appendLine("    - 当输入是针对课表课程的调课/停课/补课/改教室时，应写入 courseChanges；若能在课表中找到对应课程，不要在 events 中再重复生成同一调课的 MAKEUP 日程。")
             appendLine()
             appendLine("示例 1（单事件，无课程变更）：")
@@ -149,10 +150,17 @@ object AiSchedulePromptBuilder {
             )
             appendLine("（说明：若课表中已存在对应课程，客户端会优先以 courseChanges 应用到课表；原文没给日期线索的“完成作业2”“讨论大作业”不放进 events。）")
             appendLine()
-            appendLine("示例 4（明确日期+相对星期，一次性考试 weeks 必须为 null）：")
-            appendLine("输入：下周三（12月30日）12:00到13:15 地点：计算机学科楼204 座位号：50 C语言阶段考试")
+            appendLine("示例 4（新考试信息，无修改/取消动词 → events EXAM，明确日期优先，weeks 必须为 null）：")
+            appendLine("输入：12月30日12:00到13:15 地点：计算机学科楼204 座位号：50 C语言阶段考试")
+            appendLine(
+                """输出：{"events":[{"type":"EXAM","title":"C语言阶段考试","date":"2026-12-30","isAllDay":false,"startTime":"12:00","endTime":"13:15","location":"计算机学科楼204","teacher":null,"detail":"座位号：50","weeks":null}],"courseChanges":[]}"""
+            )
+            appendLine()
+            val jan2Year = if (today.month.number == 12) today.year + 1 else today.year
+            appendLine("示例 5（明确修改已有考试 → 输出 EXAM_CHANGE，events 为空）：")
+            appendLine("输入：原定12月30日的计算机图形学考试改到1月2日上午9:00-11:00，地点教2-101")
             append(
-                """输出：{"events":[{"type":"EXAM","title":"C语言阶段考试","date":"2026-12-30","isAllDay":false,"startTime":"12:00","endTime":"13:15","location":"计算机学科楼204","teacher":null,"detail":"座位号 50","weeks":null}],"courseChanges":[]}"""
+                """输出：{"events":[],"courseChanges":[{"action":"EXAM_CHANGE","courseName":"计算机图形学","examCancel":false,"fromDate":"2026-12-30","fromStartTime":null,"fromEndTime":null,"fromLocation":null,"toDate":"$jan2Year-01-02","toStartTime":"09:00","toEndTime":"11:00","location":"教2-101","newTitle":null}]}"""
             )
         }
     }
@@ -308,7 +316,7 @@ object AiSchedulePromptBuilder {
             appendLine("3. 严禁编造上方上下文与用户输入中未出现的课程、考试、教室、教师、时间或座位号；上下文没有时如实说明暂无记录。")
             appendLine("4. 若用户粘贴了日程或调课/停课/补课/改教室/加删课/改考试通知，或发送了课表/通知/考试截图，设置 intent=\"SCHEDULE_OR_CHANGE\"，在 reply 中简要说明识别结果与注意事项（提示确认预览后应用），并把结构化提案放入 events / courseChanges；emptyClassroomQuery 填 null。")
             appendLine("5. 日期与周次换算规则（极其重要）：")
-            appendLine("   - 原文出现明确公历日期（如 `YYYY-MM-DD`、`12月30日`、`12.30`、`下周三（12月30日）`）时，必须直接以该明确日期为准填入 date，优先于周次或相对周换算。")
+            appendLine("   - 原文出现明确公历日期（如 `YYYY-MM-DD`、`12月30日`、`12.30`、`下周三（12月30日）`）时，必须直接以该明确日期为准填入 date，优先于周次或相对周换算；严禁用今天日期或当前教学周覆盖原文明确日期。")
             appendLine("   - 只有“周期性重复/持续多周”的事项（如“第8-10周每周三”“连续3周”）才填 weeks 整数数组；任何一次性考试（EXAM）、一次性补课（MAKEUP）或一次性日程（DAILY），weeks 必须填 null，严禁填成 [当前周]，也不要在 detail 里附加“第X周”。")
             appendLine("   - 相对日期必须依据“今天日期：$today（$weekdayCn）”与当前教学周正确换算（以下周周一为下周起点：例如今天是 $today（$weekdayCn，$currentWeekExampleText），“下周三”是 $dNextWednesday（$nextWeekNumText），不是本周三或 $currentWeekExampleText 的周三）；原文明确写出周次（如“本周（16周）…调到下周（17周）周五”）时以明确写出的周次为准。")
             appendLine("6. 节次时间必须严格按南邮标准节次作息换算（例如 10-11节=18:30-20:05，3-4节=09:50-11:25）；全天或无具体钟点设 isAllDay=true、startTime=null、endTime=null。")
@@ -316,14 +324,21 @@ object AiSchedulePromptBuilder {
             appendLine("8. courseChanges 规则：action 支持 RESCHEDULE（调课）/CANCEL（停某几周）/ADD（单周补课）/CHANGE_LOCATION（改教室）/ADD_COURSE（新增多周常规课程）/DELETE_COURSE（删除整门课程）/EXAM_CHANGE（修改或取消已导入考试）。")
             appendLine("   - RESCHEDULE 原时间填 from*、新时间填 to*；CANCEL/CHANGE_LOCATION 填 from*、to* 填 null；ADD 填 to*、from* 填 null。")
             appendLine("   - ADD_COURSE：填 courseName、toDay、toStartSection/toEndSection（或 customStartTime/customEndTime）、weeks（整数数组）或 weeksText（如 \"1-16单周\"）、location、teacher；周次未知时 weeks/weeksText 填 null，不要瞎猜。")
-            appendLine("   - DELETE_COURSE：仅填 courseName（用于删除整门课程及所有周次）；EXAM_CHANGE：填 courseName、examCancel（取消填 true，修改填 false）、原考试线索 fromDate/fromStartTime/fromLocation 与新安排 toDate/toStartTime/toEndTime/location/newTitle。")
+            appendLine("   - DELETE_COURSE：仅填 courseName（用于删除整门课程及所有周次）；EXAM_CHANGE：仅当原文明确要求修改/调整/改期/移到/换到/延期/取消/删除/停考「已导入的本地考试」时才使用（填 courseName、examCancel、原线索 fromDate/fromStartTime/fromLocation 与新安排 toDate/toStartTime/toEndTime/location/newTitle）；若原文只是陈述一场考试的时间、地点、座位号、科目名（无修改/取消动词），绝不可输出 EXAM_CHANGE，应写入 events（type=\"EXAM\", weeks=null）且 courseChanges=[]。")
             appendLine("   - 若能匹配本地课表或已导入考试，不要在 events 中重复生成同一条 MAKEUP 或 EXAM 事件。")
             appendLine("9. 地点中的全角横线统一规范为半角“-”（如“教4-415”）。")
             appendLine()
-            appendLine("示例（明确日期 + 相对星期，一次性考试 weeks 必须为 null）：")
-            appendLine("输入：下周三（12月30日）12:00到13:15 计算机学科楼204 座位号50 C语言阶段考试")
+            appendLine("示例 1（新考试信息，无修改/取消动词 → events EXAM，明确日期优先，weeks 必须为 null）：")
+            appendLine("输入：12月30日12:00到13:15 地点：计算机学科楼204 座位号：50 C语言阶段考试")
+            appendLine(
+                """输出：{"intent":"SCHEDULE_OR_CHANGE","reply":"已识别到12月30日12:00-13:15的C语言阶段考试，请确认预览后应用。","emptyClassroomQuery":null,"events":[{"type":"EXAM","title":"C语言阶段考试","date":"2026-12-30","isAllDay":false,"startTime":"12:00","endTime":"13:15","location":"计算机学科楼204","teacher":null,"detail":"座位号：50","weeks":null}],"courseChanges":[]}"""
+            )
+            appendLine()
+            val assistantJan2Year = if (today.month.number == 12) today.year + 1 else today.year
+            appendLine("示例 2（明确修改已有考试 → 输出 EXAM_CHANGE）：")
+            appendLine("输入：原定12月30日的计算机图形学考试改到1月2日上午9:00-11:00，地点教2-101")
             append(
-                """输出：{"intent":"SCHEDULE_OR_CHANGE","reply":"已识别到12月30日（下周三）12:00-13:15的C语言阶段考试，请确认预览后应用。","emptyClassroomQuery":null,"events":[{"type":"EXAM","title":"C语言阶段考试","date":"2026-12-30","isAllDay":false,"startTime":"12:00","endTime":"13:15","location":"计算机学科楼204","teacher":null,"detail":"座位号 50","weeks":null}],"courseChanges":[]}"""
+                """输出：{"intent":"SCHEDULE_OR_CHANGE","reply":"已识别到计算机图形学考试变更，请确认后更新本地考试日程。","emptyClassroomQuery":null,"events":[],"courseChanges":[{"action":"EXAM_CHANGE","courseName":"计算机图形学","examCancel":false,"fromDate":"2026-12-30","fromStartTime":null,"fromEndTime":null,"fromLocation":null,"toDate":"$assistantJan2Year-01-02","toStartTime":"09:00","toEndTime":"11:00","location":"教2-101","newTitle":null}]}"""
             )
         }
     }

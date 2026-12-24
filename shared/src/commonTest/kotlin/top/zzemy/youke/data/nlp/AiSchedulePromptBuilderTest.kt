@@ -49,6 +49,8 @@ class AiSchedulePromptBuilderTest {
         assertTrue(prompt.contains("示例 2"))
         assertTrue(prompt.contains("示例 3"))
         assertTrue(prompt.contains("示例 4"))
+        assertTrue(prompt.contains("示例 5"))
+        assertTrue(prompt.contains("EXAM_CHANGE"))
         assertTrue(prompt.contains("\"date\":\"2026-12-25\""))
         assertTrue(prompt.contains("\"date\":\"2026-12-30\""))
         assertTrue(prompt.contains("\"date\":\"2027-01-01\""))

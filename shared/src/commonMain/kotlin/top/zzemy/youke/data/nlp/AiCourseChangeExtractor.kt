@@ -54,9 +54,9 @@ internal object AiCourseChangeExtractor {
     // EXAM_CHANGE: 修改或取消已导入考试
     private val EXAM_KEYWORD_REGEX = Regex("""(?:期末考试|期中考试|期末考|期中考|考试)""")
     private val EXAM_MODIFY_TARGET_REGEX = Regex(
-        """(?:调整到|调整至|调到|调至|改到|改至|改为|改在|移到|移至|换到|换至)"""
+        """(?:调整到|调整至|调到|调至|改到|改至|改为|改在|移到|移至|换到|换至|延期到|延期至|推迟到|推迟至|延后到|延后至)"""
     )
-    private val EXAM_CANCEL_REGEX = Regex("""(?:取消|不考|删除)""")
+    private val EXAM_CANCEL_REGEX = Regex("""(?:取消|不考|删除|停考)""")
 
     private val COURSE_BRACKET_REGEX = Regex("""《([^》]{1,40})》""")
     private val LOCATION_REGEX = Regex(
@@ -536,7 +536,7 @@ internal object AiCourseChangeExtractor {
                 val mo = m.groupValues[1].toIntOrNull()
                 val d = m.groupValues[2].toIntOrNull()
                 if (mo != null && d != null) {
-                    runCatching { LocalDate(today.year, mo, d).toString() }.getOrNull()?.let { return it }
+                    resolveMonthDayForChange(mo, d, today)?.toString()?.let { return it }
                 }
             }
             if (segment.contains("大后天")) return LocalDate.fromEpochDays(today.toEpochDays() + 3).toString()
@@ -735,6 +735,21 @@ internal object AiCourseChangeExtractor {
         "六" -> 6
         "日", "天" -> 7
         else -> null
+    }
+
+    private fun resolveMonthDayForChange(month: Int, day: Int, today: LocalDate): LocalDate? {
+        if (month !in 1..12 || day !in 1..31) return null
+        val candidates = listOf(today.year - 1, today.year, today.year + 1).mapNotNull { year ->
+            runCatching { LocalDate(year, month, day) }.getOrNull()
+        }
+        if (candidates.isEmpty()) return null
+        val todayEpoch = today.toEpochDays()
+        val reasonable = candidates.filter { it.toEpochDays() - todayEpoch >= -30 }
+        val pool = reasonable.ifEmpty { candidates }
+        return pool.minWithOrNull(
+            compareBy<LocalDate> { kotlin.math.abs(it.toEpochDays() - todayEpoch) }
+                .thenByDescending { it.toEpochDays() >= todayEpoch }
+        )
     }
 
     private fun normalizeDashes(text: String): String =

@@ -347,4 +347,51 @@ class SmartScheduleParserTest {
     fun returnsNullForBlankInput() {
         assertNull(SmartScheduleParser.parse("   ", today))
     }
+
+    @Test
+    fun parsesExamWithLabeledLocationAndSeatNumber() {
+        val dec24 = LocalDate(2026, 12, 24)
+        val inputs = listOf(
+            "12月30日 12:00 到 13:15 地点：计算机学科楼204 座位号：50 C语言阶段考试",
+            "12 月 30 日 12:00 到 13:15 地点：计算机学科楼204 座位号：50 C语言阶段考试",
+            "12月30日12:00到13:15 地点：计算机学科楼204 座位号：50 C语言阶段考试"
+        )
+        for (input in inputs) {
+            val result = SmartScheduleParser.parse(input, dec24)
+            assertNotNull(result, "Expected non-null ParseResult for: $input")
+            assertEquals(LocalDate(2026, 12, 30), result.date, "Wrong date for: $input")
+            assertEquals("12:00", result.startTime, "Wrong startTime for: $input")
+            assertEquals("13:15", result.endTime, "Wrong endTime for: $input")
+            assertEquals("C语言阶段考试", result.title, "Wrong title for: $input")
+            assertEquals("计算机学科楼204", result.location, "Wrong location for: $input")
+            assertEquals("座位号 50", result.detail, "Wrong detail for: $input")
+            assertEquals(SmartScheduleParser.TYPE_EXAM, result.type, "Wrong type for: $input")
+            assertTrue(result.hasExplicitDate)
+        }
+    }
+
+    @Test
+    fun parsesCrossYearSpacedMonthDayAndExamTypeKeywords() {
+        val dec24 = LocalDate(2026, 12, 24)
+        val crossYear = SmartScheduleParser.parse(
+            "1 月 2 日 09:00-11:00 地点：教2-101 座位号 18 高数期末考试",
+            dec24
+        )
+        assertNotNull(crossYear)
+        assertEquals(LocalDate(2027, 1, 2), crossYear.date)
+        assertEquals("09:00", crossYear.startTime)
+        assertEquals("11:00", crossYear.endTime)
+        assertEquals("教2-101", crossYear.location)
+        assertEquals("座位号 18", crossYear.detail)
+        assertEquals("高数期末考试", crossYear.title)
+        assertEquals(SmartScheduleParser.TYPE_EXAM, crossYear.type)
+
+        val quiz = SmartScheduleParser.parse("12月30日 14:00 随堂测验", dec24)
+        assertNotNull(quiz)
+        assertEquals(SmartScheduleParser.TYPE_EXAM, quiz.type)
+
+        val defense = SmartScheduleParser.parse("12月30日 14:00 毕业答辩", dec24)
+        assertNotNull(defense)
+        assertEquals(SmartScheduleParser.TYPE_EXAM, defense.type)
+    }
 }

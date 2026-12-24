@@ -31,7 +31,8 @@ object SmartScheduleParser {
         val location: String?,
         val rawInput: String,
         val hasExplicitDate: Boolean = false,
-        val teacher: String? = null
+        val teacher: String? = null,
+        val detail: String? = null
     ) {
         val isAllDay: Boolean get() = startTime.isNullOrBlank()
     }
@@ -99,10 +100,10 @@ object SmartScheduleParser {
     private val SHORT_DATE_DOT_REGEX =
         Regex("""(?<!\d)(\d{1,2})[./](\d{1,2})(?:[日号])?(?!\d)""")
     private val CN_FULL_DATE_REGEX =
-        Regex("""(?<!\d)(\d{4})年(\d{1,2})月(\d{1,2})[日号]?""")
+        Regex("""(?<!\d)(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]?""")
     private val EVENING_DATE_REGEX = Regex("(大后晚|后晚|明晚|今晚)")
     private val RELATIVE_DATE_REGEX = Regex("(大后天|后天|明天|明日|今天|今日)")
-    private val MONTH_DAY_REGEX = Regex("""(?<!\d)(\d{1,2})月(\d{1,2})[日号]""")
+    private val MONTH_DAY_REGEX = Regex("""(?<!\d)(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]""")
     private val NEXT_WEEK_REGEX = Regex("下(?:周|星期|礼拜)([一二三四五六日天])")
     private val WEEK_REGEX = Regex("(?:周|星期|礼拜)([一二三四五六日天])")
     private val WEEKDAY_TOKEN_REGEX = Regex(
@@ -114,7 +115,7 @@ object SmartScheduleParser {
 
     private val CLOCK_TIME_REGEX = Regex(
         """(凌晨|早上|上午|中午|下午|傍晚|晚上|夜里)?\s*""" +
-            """(\d{1,2}|[零〇一二三四五六七八九十两]{1,3})\s*[:：]\s*(\d{1,2})"""
+            """(\d{1,2}|[零〇一二三四五六七八九十两]{1,3})\s*[:：]\s*(\d{1,2})(?!\d)"""
     )
     private val POINT_TIME_REGEX = Regex(
         """(凌晨|早上|上午|中午|下午|傍晚|晚上|夜里)?\s*""" +
@@ -123,6 +124,25 @@ object SmartScheduleParser {
     )
     private val RANGE_CONNECTOR_REGEX = Regex("""^\s*$RANGE_CONNECTOR\s*$""")
 
+    private val LOCATION_LABEL_PREFIX_REGEX = Regex(
+        """(?:上课地点|考试地点|地点|考场|教室)\s*[：:]\s*$"""
+    )
+    private val LABELED_LOCATION_REGEX = Regex(
+        """(?:上课地点|考试地点|地点|考场|教室)\s*[：:]\s*([^\s，,。；;！？!?]{1,30})"""
+    )
+    private val SEAT_INFO_REGEX = Regex(
+        """(?:座位号|座号|座位)\s*[：:]?\s*(?=[A-Za-z0-9-]*\d)([A-Za-z0-9-]{1,10})"""
+    )
+    private val SEAT_ORDINAL_REGEX = Regex("""第?\s*(\d{1,4})\s*号座位""")
+    private val EMPTY_FIELD_LABEL_REGEX = Regex(
+        """(?:上课地点|考试地点|地点|考场|教室|座位号|座号|座位|时间|日期)\s*[：:]\s*(?=$|\s|[，,。；;！？!?])"""
+    )
+    private val NON_LOCATION_LABEL_START_REGEX = Regex(
+        """^(?:座位号|座号|座位|时间|日期|科目|课程|备注|教师|老师)[：:]?"""
+    )
+    private val EXAM_TYPE_REGEX = Regex(
+        """(?:考试|考场|期末|期中|测验|测试|答辩|补考|重修考|(?<![思参])考)"""
+    )
     private val ZAI_LOCATION_REGEX = Regex(
         """(?:在|于)\s*([^\s，,。；;、！？!?]{1,20}?)""" +
             """(?=\s*(?:上课|考试|开会|自习|参加|做|看|吃|集合|见|拿|取|办理|$|[，,。；;！？!?]))"""
@@ -295,6 +315,9 @@ object SmartScheduleParser {
             }
             removals += colloquialMatch.range
         }
+        val seatMatch = findSeatDetail(text, removals)
+        seatMatch?.removalRange?.let { removals += it }
+
         val locationMatch = findLocation(text, removals)
         locationMatch?.removalRange?.let { removals += it }
 
@@ -317,7 +340,8 @@ object SmartScheduleParser {
             location = locationMatch?.value,
             rawInput = text,
             hasExplicitDate = hasExplicitDate,
-            teacher = teacherMatch?.value
+            teacher = teacherMatch?.value,
+            detail = seatMatch?.value
         )
     }
 
@@ -357,8 +381,11 @@ object SmartScheduleParser {
             val day = parseNumber(match.groupValues[2])
             if (month != null && day != null) {
                 var candidate = buildDate(today.year, month, day)
-                if (candidate != null && candidate < today) {
-                    candidate = buildDate(today.year + 1, month, day)
+                if (candidate == null || candidate < today) {
+                    val nextYearCandidate = buildDate(today.year + 1, month, day)
+                    if (nextYearCandidate != null) {
+                        candidate = nextYearCandidate
+                    }
                 }
                 return DateMatch(candidate, match.range)
             }
@@ -613,6 +640,38 @@ object SmartScheduleParser {
         else -> null
     }
 
+    private fun findSeatDetail(text: String, occupied: List<IntRange> = emptyList()): LocationMatch? {
+        SEAT_INFO_REGEX.findAll(text)
+            .firstOrNull { match -> occupied.none { overlaps(match.range, it) } }
+            ?.let { match ->
+                val seat = match.groupValues[1].trim()
+                if (seat.isNotEmpty()) {
+                    return LocationMatch("座位号 $seat", match.range)
+                }
+            }
+        SEAT_ORDINAL_REGEX.findAll(text)
+            .firstOrNull { match -> occupied.none { overlaps(match.range, it) } }
+            ?.let { match ->
+                val seat = match.groupValues[1].trim()
+                if (seat.isNotEmpty()) {
+                    return LocationMatch("座位号 $seat", match.range)
+                }
+            }
+        return null
+    }
+
+    private fun expandLocationRemovalWithLabel(
+        text: String,
+        range: IntRange,
+        occupied: List<IntRange>
+    ): IntRange {
+        if (range.first <= 0) return range
+        val prefix = text.substring(0, range.first)
+        val labelMatch = LOCATION_LABEL_PREFIX_REGEX.find(prefix) ?: return range
+        val expanded = labelMatch.range.first..range.last
+        return if (occupied.any { overlaps(expanded, it) }) range else expanded
+    }
+
     private fun findLocation(text: String, occupied: List<IntRange> = emptyList()): LocationMatch? {
         ROOM_LOCATION_REGEX.findAll(text)
             .firstOrNull { match -> occupied.none { overlaps(match.range, it) } }
@@ -620,13 +679,23 @@ object SmartScheduleParser {
                 val value = match.value.trim()
                 if (value.isNotBlank()) {
                     val prevChar = text.getOrNull(match.range.first - 1)
-                    val removal = when (prevChar) {
+                    val baseRemoval = when (prevChar) {
                         '在' -> (match.range.first - 1)..match.range.last
                         // 保留“去教三 206 上课”这类口语化动宾短语作为标题，避免剥离教室导致语义残缺。
                         '去' -> null
                         else -> match.range
                     }
+                    val removal = baseRemoval?.let { expandLocationRemovalWithLabel(text, it, occupied) }
                     return LocationMatch(value, removal)
+                }
+            }
+
+        LABELED_LOCATION_REGEX.findAll(text)
+            .firstOrNull { match -> occupied.none { overlaps(match.range, it) } }
+            ?.let { match ->
+                val value = match.groupValues[1].trim()
+                if (!NON_LOCATION_LABEL_START_REGEX.containsMatchIn(value) && looksLikeLocation(value)) {
+                    return LocationMatch(value, match.range)
                 }
             }
 
@@ -651,11 +720,16 @@ object SmartScheduleParser {
         PLAIN_LOCATION_REGEX.findAll(text)
             .firstOrNull { match -> occupied.none { overlaps(match.range, it) } }
             ?.let { match ->
-                val removal = if (match.range.first > 0 && text[match.range.first - 1] == '在') {
+                val baseRemoval = if (match.range.first > 0 && text[match.range.first - 1] == '在') {
                     (match.range.first - 1)..match.range.last
                 } else {
                     null
                 }
+                val removal = baseRemoval?.let { expandLocationRemovalWithLabel(text, it, occupied) }
+                    ?: run {
+                        val expanded = expandLocationRemovalWithLabel(text, match.range, occupied)
+                        if (expanded != match.range) expanded else null
+                    }
                 return LocationMatch(match.value, removal)
             }
 
@@ -701,10 +775,7 @@ object SmartScheduleParser {
     }
 
     private fun detectType(text: String, hasSchedulingHint: Boolean): String = when {
-        text.contains("考") ||
-            text.contains("期末") ||
-            text.contains("期中") ||
-            text.contains("测试") -> TYPE_EXAM
+        EXAM_TYPE_REGEX.containsMatchIn(text) -> TYPE_EXAM
 
         text.contains("补课") || text.contains("实验") -> TYPE_MAKEUP
 
@@ -715,6 +786,7 @@ object SmartScheduleParser {
 
     private fun cleanTitle(text: String, removals: List<IntRange>, type: String): String {
         var cleaned = removeRanges(text, removals)
+        cleaned = cleaned.replace(EMPTY_FIELD_LABEL_REGEX, " ")
         cleaned = cleaned.replace(PERIOD_WORD_REGEX, " ")
         cleaned = cleaned.replace(WHITESPACE_REGEX, " ")
         cleaned = cleaned.trim()
