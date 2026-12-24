@@ -281,4 +281,200 @@ class AiSchedulePostProcessorTest {
         assertEquals("教4-415", event.location)
         assertEquals("AI原解析", event.detail)
     }
+
+    @Test
+    fun explicitDateOverridesWrongWeeksAndClearsWeeksForOneOffExam() {
+        val today = LocalDate(2026, 12, 24) // 第17周周四
+        val semesterStart = LocalDate(2026, 8, 31) // 第17周周一 = 2026-12-21
+        val input = "下周三（12月30日）12:00 到 13:15 地点：计算机学科楼204 座位号：50 c语言阶段考试"
+
+        val wrongModelEvents = listOf(
+            AiParsedEvent(
+                type = SmartScheduleParser.TYPE_EXAM,
+                title = "C语言阶段考试",
+                date = LocalDate(2026, 12, 23),
+                isAllDay = false,
+                startTime = "12:00",
+                endTime = "13:15",
+                location = "计算机学科楼204",
+                teacher = null,
+                detail = "座位号:50 · 第17周",
+                weeks = listOf(17)
+            )
+        )
+
+        val refined = AiSchedulePostProcessor.refine(
+            events = wrongModelEvents,
+            inputText = input,
+            today = today,
+            semesterStartDate = semesterStart,
+            currentWeek = 17
+        )
+
+        assertEquals(1, refined.size)
+        val event = refined.single()
+        assertEquals(SmartScheduleParser.TYPE_EXAM, event.type)
+        assertEquals(LocalDate(2026, 12, 30), event.date)
+        assertNull(event.weeks)
+        assertEquals("座位号:50", event.detail)
+
+        val candidates = AiScheduleEventConverter.expandEvents(
+            parsedEvents = refined,
+            semesterStartDate = semesterStart,
+            currentWeek = 17,
+            today = today,
+            idGenerator = { "cand-1" }
+        )
+        assertEquals(1, candidates.size)
+        val candidate = candidates.single()
+        assertEquals(LocalDate(2026, 12, 30), candidate.date)
+        assertNull(candidate.weekLabel)
+        assertEquals("座位号:50", candidate.detail)
+        assertFalse(candidate.detail.orEmpty().contains("第17周"))
+    }
+
+    @Test
+    fun followUpDateCorrectionAndRelativeNextWednesdayWorkWithoutWeeksOverwrite() {
+        val today = LocalDate(2026, 12, 24) // 第17周周四
+        val semesterStart = LocalDate(2026, 8, 31)
+
+        // 用户在下一轮追问纠正“是12.30日”
+        val correctionRefined = AiSchedulePostProcessor.refine(
+            events = listOf(
+                AiParsedEvent(
+                    type = SmartScheduleParser.TYPE_EXAM,
+                    title = "C语言阶段考试",
+                    date = LocalDate(2026, 12, 23),
+                    isAllDay = false,
+                    startTime = "12:00",
+                    endTime = "13:15",
+                    location = "计算机学科楼204",
+                    teacher = null,
+                    detail = "座位号:50",
+                    weeks = listOf(17)
+                )
+            ),
+            inputText = "是12.30日",
+            today = today,
+            semesterStartDate = semesterStart,
+            currentWeek = 17
+        ).single()
+        assertEquals(LocalDate(2026, 12, 30), correctionRefined.date)
+        assertNull(correctionRefined.weeks)
+
+        // 原文仅写“下周三”未写明确公历日期时，按今天周四 12-24 换算为 12-30，且一次性考试不填 weeks
+        val relativeRefined = AiSchedulePostProcessor.refine(
+            events = listOf(
+                AiParsedEvent(
+                    type = SmartScheduleParser.TYPE_EXAM,
+                    title = "C语言阶段考试",
+                    date = LocalDate(2026, 12, 23),
+                    isAllDay = false,
+                    startTime = "12:00",
+                    endTime = "13:15",
+                    location = "计算机学科楼204",
+                    teacher = null,
+                    detail = "座位号:50",
+                    weeks = listOf(17)
+                )
+            ),
+            inputText = "下周三 12:00到13:15 计算机学科楼204 座位号50 C语言阶段考试",
+            today = today,
+            semesterStartDate = semesterStart,
+            currentWeek = 17
+        ).single()
+        assertEquals(LocalDate(2026, 12, 30), relativeRefined.date)
+        assertNull(relativeRefined.weeks)
+    }
+
+    @Test
+    fun multipleExplicitDatesMatchEachEventWithoutCorruptingUnrelatedEvents() {
+        val today = LocalDate(2026, 12, 24)
+        val input = "12月28日晚上8点前交计网实验报告；12月30日12:00到13:15在计算机学科楼204进行C语言阶段考试，座位号50"
+        val modelEvents = listOf(
+            AiParsedEvent(
+                type = SmartScheduleParser.TYPE_DAILY,
+                title = "交计网实验报告",
+                date = LocalDate(2026, 12, 28),
+                isAllDay = false,
+                startTime = "20:00",
+                endTime = null,
+                location = null,
+                teacher = null,
+                detail = null,
+                weeks = null
+            ),
+            AiParsedEvent(
+                type = SmartScheduleParser.TYPE_EXAM,
+                title = "C语言阶段考试",
+                date = LocalDate(2026, 12, 23),
+                isAllDay = false,
+                startTime = "12:00",
+                endTime = "13:15",
+                location = "计算机学科楼204",
+                teacher = null,
+                detail = "座位号 50",
+                weeks = listOf(17)
+            )
+        )
+
+        val refined = AiSchedulePostProcessor.refine(
+            events = modelEvents,
+            inputText = input,
+            today = today,
+            semesterStartDate = null,
+            currentWeek = 17
+        )
+        assertEquals(2, refined.size)
+        assertEquals(LocalDate(2026, 12, 28), refined[0].date)
+        assertNull(refined[0].weeks)
+        assertEquals(LocalDate(2026, 12, 30), refined[1].date)
+        assertNull(refined[1].weeks)
+    }
+
+    @Test
+    fun preservesRecurringWeeksAndExpandsEveryWednesdayEvent() {
+        val today = LocalDate(2026, 12, 24)
+        val semesterStart = LocalDate(2026, 9, 7)
+        val input = "第8-10周每周三 14:00-15:35 在实验楼302 计网实验补课"
+        val modelEvents = listOf(
+            AiParsedEvent(
+                type = SmartScheduleParser.TYPE_MAKEUP,
+                title = "计网实验补课",
+                date = LocalDate(2026, 10, 28),
+                isAllDay = false,
+                startTime = "14:00",
+                endTime = "15:35",
+                location = "实验楼302",
+                teacher = null,
+                detail = null,
+                weeks = listOf(8, 9, 10)
+            )
+        )
+
+        val refined = AiSchedulePostProcessor.refine(
+            events = modelEvents,
+            inputText = input,
+            today = today,
+            semesterStartDate = semesterStart,
+            currentWeek = 16
+        )
+        assertEquals(1, refined.size)
+        assertEquals(listOf(8, 9, 10), refined.single().weeks)
+
+        var seq = 0
+        val expanded = AiScheduleEventConverter.expandEvents(
+            parsedEvents = refined,
+            semesterStartDate = semesterStart,
+            currentWeek = 16,
+            today = today,
+            idGenerator = { "ev-${++seq}" }
+        )
+        assertEquals(3, expanded.size)
+        assertEquals(
+            listOf(LocalDate(2026, 10, 28), LocalDate(2026, 11, 4), LocalDate(2026, 11, 11)),
+            expanded.map { it.date }
+        )
+        assertEquals(listOf("第8周", "第9周", "第10周"), expanded.map { it.weekLabel })
+    }
 }

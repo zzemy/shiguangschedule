@@ -39,6 +39,8 @@ object AiSchedulePromptBuilder {
             semesterStartDate = semesterStartDate,
             currentWeek = currentWeek
         ) ?: dThisFriday.plusDays(7)
+        val nextWeekNumText = currentWeek?.let { "第${it + 1}周" } ?: "下一周"
+        val currentWeekExampleText = currentWeek?.let { "第${it}周" } ?: "当前周"
 
         return buildString {
             appendLine("你是高校校园日程与课表变更解析助手。请把用户输入解析为严格符合约定结构的单个 JSON 对象，不要输出任何解释文字或 Markdown 代码块。")
@@ -108,15 +110,17 @@ object AiSchedulePromptBuilder {
             appendLine("解析规则：")
             appendLine("1. 一条输入可能同时包含多个事件或课程变更，必须分别放入 events 和 courseChanges 数组；若某类没有内容，对应数组返回 []，严禁编造。")
             appendLine("2. events.type 仅允许 DAILY（作业/会议/日常事项）、EXAM（考试/测验/答辩）、MAKEUP（补课/调课/实验加课）。")
-            appendLine("3. 相对日期（今天/明天/后天/周五/下周三/第X周周Y）必须依据“今天日期：$today（$weekdayCn）”与教学周上下文换算为具体 YYYY-MM-DD。")
+            appendLine("3. 日期换算优先级（极其重要）：")
+            appendLine("   - 若原文出现明确公历日期（如 `YYYY-MM-DD`、`12月30日`、`12.30`、`下周三（12月30日）`），必须直接以该明确日期为准填入 date，优先于周次或相对周换算。")
+            appendLine("   - 若无明确公历日期但明确写出教学周次（如“本周（16周）…调整到下周（17周）周五”），必须以写出的周次为准换算，绝不能用“今天/明天”去猜。")
+            appendLine("   - 若只有相对日期（今天/明天/后天/本周五/下周三），必须依据“今天日期：$today（$weekdayCn）”与当前教学周正确换算（以下周周一为下周起点：例如今天是 $today（$weekdayCn，$currentWeekExampleText），则“下周三”是 $dNextWednesday（$nextWeekNumText），绝不是本周三或 $currentWeekExampleText 的周三）。")
             appendLine("4. 时间统一采用 24 小时制 HH:MM；全天事件或未提具体钟点/节次时设 isAllDay=true、startTime=null、endTime=null；若给出节次则按南邮作息表换算；仅知道开始时间时 endTime 填 null。")
             appendLine("5. 缺失的文本字段填 null（或空串），严禁编造原文中不存在的教室、教师或座位号。")
-            appendLine("6. 仅当原文明确包含多个重复周次（如“第8-10周每周三”）时填写 weeks 整数数组，否则 weeks 填 null。")
-            appendLine("7. 原文明确写出周次（如“本周（16周）…调整到下周（17周）周五”）时，必须以括号/文字里的周次为准换算，绝不能用“今天/明天”去猜。")
-            appendLine("8. 没有任何日期、周次、星期或时间线索的作业/通知/提醒（如“请完成作业2”“与小组成员讨论大作业”）不要生成 events，绝不可以用今天日期填成全天日程。")
-            appendLine("9. 节次时间必须严格按上面的南邮作息表换算，禁止凭印象估时间（例如下午10-11节是 18:30-20:05，3-4节是 09:50-11:25，上午3-4节=09:50-11:25）。")
-            appendLine("10. 地点若写成“教4－415”等全角横线，统一规范为半角“教4-415”。")
-            appendLine("11. courseChanges 规则：")
+            appendLine("6. weeks 规则：只有“周期性重复/持续多周”的事项（如“第8-10周每周三”“连续3周”）才填写 weeks 整数数组；任何一次性考试（EXAM）、一次性补课（MAKEUP）或一次性日程（DAILY），weeks 必须填 null，严禁填入 [当前周]，也不要在 detail 备注里自行附加“第X周”。")
+            appendLine("7. 没有任何日期、周次、星期或时间线索的作业/通知/提醒（如“请完成作业2”“与小组成员讨论大作业”）不要生成 events，绝不可以用今天日期填成全天日程。")
+            appendLine("8. 节次时间必须严格按上面的南邮作息表换算，禁止凭印象估时间（例如下午10-11节是 18:30-20:05，3-4节是 09:50-11:25，上午3-4节=09:50-11:25）。")
+            appendLine("9. 地点若写成“教4－415”等全角横线，统一规范为半角“教4-415”。")
+            appendLine("10. courseChanges 规则：")
             appendLine("    - action 仅允许 RESCHEDULE（调课）、CANCEL（停某几周/单周停课）、ADD（单周补课/加课）、CHANGE_LOCATION（改教室）、ADD_COURSE（新增多周常规课程）、DELETE_COURSE（删除整门课程）、EXAM_CHANGE（修改或取消已导入考试）；周次/星期（1=周一..7=周日）/节次均用整数 int，未涉及填 null。")
             appendLine("    - RESCHEDULE：同时出现原时间与调整后时间时，“调整到/调到/改到/移至”之后的部分填 toWeek/toDay/toStartSection/toEndSection，之前的部分填 from*。")
             appendLine("    - CANCEL / CHANGE_LOCATION：把要停课或改教室的周次、星期、节次填入 fromWeek/fromDay/fromStartSection/fromEndSection，to* 填 null；CHANGE_LOCATION 把新教室填入 location。")
@@ -143,7 +147,13 @@ object AiSchedulePromptBuilder {
             appendLine(
                 """输出：{"events":[{"type":"MAKEUP","title":"计算机图形学调课","date":"$dWeek17Friday","isAllDay":false,"startTime":"18:30","endTime":"20:05","location":"教4-415","teacher":null,"detail":"原第16周周四3-4节调至第17周周五10-11节","weeks":null}],"courseChanges":[{"action":"RESCHEDULE","courseName":"计算机图形学","fromWeek":16,"fromDay":4,"fromStartSection":3,"fromEndSection":4,"toWeek":17,"toDay":5,"toStartSection":10,"toEndSection":11,"location":"教4-415","reason":null}]}"""
             )
-            append("（说明：若课表中已存在对应课程，客户端会优先以 courseChanges 应用到课表；原文没给日期线索的“完成作业2”“讨论大作业”不放进 events。）")
+            appendLine("（说明：若课表中已存在对应课程，客户端会优先以 courseChanges 应用到课表；原文没给日期线索的“完成作业2”“讨论大作业”不放进 events。）")
+            appendLine()
+            appendLine("示例 4（明确日期+相对星期，一次性考试 weeks 必须为 null）：")
+            appendLine("输入：下周三（12月30日）12:00到13:15 地点：计算机学科楼204 座位号：50 C语言阶段考试")
+            append(
+                """输出：{"events":[{"type":"EXAM","title":"C语言阶段考试","date":"2026-12-30","isAllDay":false,"startTime":"12:00","endTime":"13:15","location":"计算机学科楼204","teacher":null,"detail":"座位号 50","weeks":null}],"courseChanges":[]}"""
+            )
         }
     }
 
@@ -197,6 +207,10 @@ object AiSchedulePromptBuilder {
         val todayEventsText = formatTodayEventsContext(dedupEvents, timeSlots)
         val upcomingExamsText = formatUpcomingExamsContext(upcomingExams)
         val allCoursesText = formatCoursesContext(allCourses)
+        val daysUntilNextWeekMonday = 8 - today.dayOfWeek.isoDayNumber
+        val dNextWednesday = today.plusDays(daysUntilNextWeekMonday + 2)
+        val nextWeekNumText = currentWeek?.let { "第${it + 1}周" } ?: "下一周"
+        val currentWeekExampleText = currentWeek?.let { "第${it}周" } ?: "当前周"
 
         return buildString {
             appendLine("你是“邮课”校园 AI 助手，负责回答南京邮电大学课程/考试咨询，并将用户粘贴的调课、停课、补课、改教室或校园日程通知解析为可勾选预览的 JSON。")
@@ -293,7 +307,10 @@ object AiSchedulePromptBuilder {
             appendLine("2. 若用户在查询空教室/自习教室/可借用教室（如“周三下午哪里有空教室”“明天 3-4 节仙林有空教室吗”“第17周周五 1-2 节空教室”），设置 intent=\"EMPTY_CLASSROOM\"，在 emptyClassroomQuery 中尽量提取 date/week/weekday/period/startSection/endSection/campus/building/minSeats/onlyBorrowable，reply 简短说明即将为其查询空教室，events 和 courseChanges 均返回 []。")
             appendLine("3. 严禁编造上方上下文与用户输入中未出现的课程、考试、教室、教师、时间或座位号；上下文没有时如实说明暂无记录。")
             appendLine("4. 若用户粘贴了日程或调课/停课/补课/改教室/加删课/改考试通知，或发送了课表/通知/考试截图，设置 intent=\"SCHEDULE_OR_CHANGE\"，在 reply 中简要说明识别结果与注意事项（提示确认预览后应用），并把结构化提案放入 events / courseChanges；emptyClassroomQuery 填 null。")
-            appendLine("5. 相对日期必须依据“今天日期：$today（$weekdayCn）”与教学周上下文换算为 YYYY-MM-DD；原文明确写出周次（如“本周（16周）…调到下周（17周）周五”）时以明确写出的周次为准。")
+            appendLine("5. 日期与周次换算规则（极其重要）：")
+            appendLine("   - 原文出现明确公历日期（如 `YYYY-MM-DD`、`12月30日`、`12.30`、`下周三（12月30日）`）时，必须直接以该明确日期为准填入 date，优先于周次或相对周换算。")
+            appendLine("   - 只有“周期性重复/持续多周”的事项（如“第8-10周每周三”“连续3周”）才填 weeks 整数数组；任何一次性考试（EXAM）、一次性补课（MAKEUP）或一次性日程（DAILY），weeks 必须填 null，严禁填成 [当前周]，也不要在 detail 里附加“第X周”。")
+            appendLine("   - 相对日期必须依据“今天日期：$today（$weekdayCn）”与当前教学周正确换算（以下周周一为下周起点：例如今天是 $today（$weekdayCn，$currentWeekExampleText），“下周三”是 $dNextWednesday（$nextWeekNumText），不是本周三或 $currentWeekExampleText 的周三）；原文明确写出周次（如“本周（16周）…调到下周（17周）周五”）时以明确写出的周次为准。")
             appendLine("6. 节次时间必须严格按南邮标准节次作息换算（例如 10-11节=18:30-20:05，3-4节=09:50-11:25）；全天或无具体钟点设 isAllDay=true、startTime=null、endTime=null。")
             appendLine("7. 没有任何日期、周次、星期或时间线索的作业/提醒（如“完成作业2”“讨论大作业”）不要硬塞成今天全天 events。")
             appendLine("8. courseChanges 规则：action 支持 RESCHEDULE（调课）/CANCEL（停某几周）/ADD（单周补课）/CHANGE_LOCATION（改教室）/ADD_COURSE（新增多周常规课程）/DELETE_COURSE（删除整门课程）/EXAM_CHANGE（修改或取消已导入考试）。")
@@ -301,7 +318,13 @@ object AiSchedulePromptBuilder {
             appendLine("   - ADD_COURSE：填 courseName、toDay、toStartSection/toEndSection（或 customStartTime/customEndTime）、weeks（整数数组）或 weeksText（如 \"1-16单周\"）、location、teacher；周次未知时 weeks/weeksText 填 null，不要瞎猜。")
             appendLine("   - DELETE_COURSE：仅填 courseName（用于删除整门课程及所有周次）；EXAM_CHANGE：填 courseName、examCancel（取消填 true，修改填 false）、原考试线索 fromDate/fromStartTime/fromLocation 与新安排 toDate/toStartTime/toEndTime/location/newTitle。")
             appendLine("   - 若能匹配本地课表或已导入考试，不要在 events 中重复生成同一条 MAKEUP 或 EXAM 事件。")
-            append("9. 地点中的全角横线统一规范为半角“-”（如“教4-415”）。")
+            appendLine("9. 地点中的全角横线统一规范为半角“-”（如“教4-415”）。")
+            appendLine()
+            appendLine("示例（明确日期 + 相对星期，一次性考试 weeks 必须为 null）：")
+            appendLine("输入：下周三（12月30日）12:00到13:15 计算机学科楼204 座位号50 C语言阶段考试")
+            append(
+                """输出：{"intent":"SCHEDULE_OR_CHANGE","reply":"已识别到12月30日（下周三）12:00-13:15的C语言阶段考试，请确认预览后应用。","emptyClassroomQuery":null,"events":[{"type":"EXAM","title":"C语言阶段考试","date":"2026-12-30","isAllDay":false,"startTime":"12:00","endTime":"13:15","location":"计算机学科楼204","teacher":null,"detail":"座位号 50","weeks":null}],"courseChanges":[]}"""
+            )
         }
     }
 

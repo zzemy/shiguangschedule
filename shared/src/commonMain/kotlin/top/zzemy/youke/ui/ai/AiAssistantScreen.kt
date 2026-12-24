@@ -37,7 +37,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -807,22 +806,20 @@ private fun ContextSummaryChip(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QuickPromptChipsRow(
     enabled: Boolean,
     onPromptClick: (QuickPromptItem) -> Unit
 ) {
-    LazyRow(
+    FlowRow(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(
-            items = QUICK_PROMPTS,
-            key = { it.label }
-        ) { item ->
+        QUICK_PROMPTS.forEach { item ->
             Surface(
                 onClick = { onPromptClick(item) },
                 enabled = enabled,

@@ -3,6 +3,7 @@ package top.zzemy.youke.data.nlp
 import top.zzemy.youke.data.db.main.CourseWithWeeks
 import top.zzemy.youke.data.db.main.ScheduleEvent
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.isoDayNumber
 
 /**
  * 对 AI 返回的日程候选项及课程变更提案做确定性校正与协调：
@@ -35,6 +36,30 @@ internal object AiSchedulePostProcessor {
     )
 
     private val PUNCTUATION_REGEX = Regex("""[\s，,。；;：:！!？?《》()（）\[\]【】"'“”‘’、]""")
+
+    private val FULL_DATE_REGEX = Regex(
+        """(?<!\d)(20\d{2})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]\s*(\d{1,2})\s*[日号]?(?!\d)"""
+    )
+    private val MONTH_DAY_CN_REGEX = Regex(
+        """(?<!\d)(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]?(?!\d)"""
+    )
+    private val MONTH_DAY_SEP_REGEX = Regex(
+        """(?<![\d:：A-Za-z教楼室馆座号区栋第vV])(\d{1,2})\s*([./-])\s*(\d{1,2})\s*([日号])?(?![\d:：节周单双点时分秒楼室座号人元倍%个次名])"""
+    )
+    private val NON_DATE_PREFIX_REGEX = Regex("""(?:学分|绩点|均分|GPA|gpa|成绩|版本|教|楼|室|第)\s*[：:]?\s*$""")
+
+    private val RECURRING_WEEK_REGEX = Regex(
+        """(?:每\s*(?:周|星期|礼拜)|逢\s*(?:周|星期|礼拜)|连续\s*(?:\d+|[一二三四五六七八九十两多几]+)\s*周|第?\s*\d+\s*[-~～至到]\s*\d+\s*周|第?\s*\d+(?:\s*[,，、]\s*\d+)+\s*周|第?\s*\d+\s*周\s*[,，、和及与]\s*第?\s*\d+\s*周|(?:第?\s*\d+(?:\s*[-~～至到]\s*\d+)?\s*|每)[单双]周|(?:持续|共)\s*\d+\s*周|多周)"""
+    )
+    private val SINGLE_WEEK_NUM_REGEX = Regex("""第?\s*(\d{1,2})\s*周""")
+    private val NEXT_WEEKDAY_REGEX = Regex("""下\s*(?:周|星期|礼拜)\s*([一二三四五六日天])""")
+    private val THIS_WEEKDAY_REGEX = Regex("""(?:本|这)\s*(?:周|星期|礼拜)\s*([一二三四五六日天])""")
+    private val RELATIVE_DAY_REGEX = Regex("""(大后天|大后晚|后天|后晚|明天|明日|明晚|明早|今天|今日|今晚|今早)""")
+    private val EVERY_WEEKDAY_REGEX = Regex("""(?:每|逢)\s*(?:周|星期|礼拜)\s*([一二三四五六日天])""")
+    private val EVENT_TITLE_SUFFIX_REGEX = Regex("""(?:期末考试|期中考试|阶段考试|考试|补课|调课|实验报告|报告|作业)$""")
+    private val DETAIL_WEEK_TRAILING_REGEX = Regex("""(?:\s*[·•,，]\s*|\s+)第\s*(\d{1,2})\s*周\s*$""")
+    private val DETAIL_WEEK_LEADING_REGEX = Regex("""^\s*第\s*(\d{1,2})\s*周(?:\s*[·•,，]\s*|\s+)""")
+    private val DETAIL_WEEK_EXACT_REGEX = Regex("""^\s*第\s*(\d{1,2})\s*周\s*$""")
 
     fun refine(
         events: List<AiParsedEvent>,
@@ -130,21 +155,363 @@ internal object AiSchedulePostProcessor {
         result.addAll(working)
 
         val sentences = normalizedInput
-            .split(Regex("""[。！？；\n]"""))
+            .split(Regex("""[。！？；;\n]"""))
             .map { it.trim() }
             .filter { it.isNotEmpty() }
+
+        val inputExplicitDates = extractExplicitDates(normalizedInput, today)
 
         return result
             .filterNot { event -> isFabricatedUndatedTask(event, sentences, today) }
             .map { event ->
                 val normalizedLoc = event.location?.let(::normalizeDashes)?.trim()?.takeIf { it.isNotEmpty() }
-                if (normalizedLoc != event.location) {
+                val withLoc = if (normalizedLoc != event.location) {
                     event.copy(location = normalizedLoc)
                 } else {
                     event
                 }
+                if (withLoc === adjusted) {
+                    withLoc
+                } else {
+                    sanitizeEventDateAndWeeks(
+                        event = withLoc,
+                        sentences = sentences,
+                        normalizedInput = normalizedInput,
+                        inputExplicitDates = inputExplicitDates,
+                        totalEventsCount = result.size,
+                        today = today,
+                        semesterStartDate = semesterStartDate,
+                        currentWeek = currentWeek
+                    )
+                }
             }
     }
+
+    private fun sanitizeEventDateAndWeeks(
+        event: AiParsedEvent,
+        sentences: List<String>,
+        normalizedInput: String,
+        inputExplicitDates: List<LocalDate>,
+        totalEventsCount: Int,
+        today: LocalDate,
+        semesterStartDate: LocalDate?,
+        currentWeek: Int?
+    ): AiParsedEvent {
+        val matchedSegment = findBestMatchingSegment(event, sentences, today)
+        val sourceText = matchedSegment ?: if (totalEventsCount == 1) normalizedInput else null
+        val isRecurring = sourceText != null && hasRecurringWeekSemantics(sourceText)
+
+        // 1. 明确日期优先校正；仅当 matchedSegment 有唯一明确日期，或单事件全输入唯一明确日期（如纠正“是12.30日”）时校正。
+        val segmentExplicitDates = matchedSegment?.let { extractExplicitDates(it, today) }.orEmpty()
+        val resolvedExplicitDate = when {
+            segmentExplicitDates.size == 1 -> segmentExplicitDates.single()
+            segmentExplicitDates.size > 1 -> {
+                if (event.date in segmentExplicitDates) event.date else segmentExplicitDates.last()
+            }
+            matchedSegment == null && totalEventsCount == 1 && inputExplicitDates.size == 1 ->
+                inputExplicitDates.single()
+            else -> null
+        }
+
+        // 2. 无明确日期且非重复事件时，检查相对日期（下周三/本周五/明天等）或单周周次换算，避免依赖 weeks。
+        val resolvedRelativeDate = if (resolvedExplicitDate == null && !isRecurring && matchedSegment != null) {
+            resolveNonRecurringRelativeOrWeekDate(
+                segment = matchedSegment,
+                today = today,
+                semesterStartDate = semesterStartDate,
+                currentWeek = currentWeek
+            )
+        } else {
+            null
+        }
+
+        var nextDate = resolvedExplicitDate ?: resolvedRelativeDate ?: event.date
+        val nextWeeks = if (isRecurring) {
+            // 周期性重复事件保留 weeks；若日期星期与“每周X”冲突且可换算，顺带校正起算星期。
+            val recurringWeekdays = EVERY_WEEKDAY_REGEX.findAll(sourceText!!)
+                .mapNotNull { parseWeekday(it.groupValues[1]) }
+                .distinct()
+                .toList()
+            if (recurringWeekdays.size == 1 && !event.weeks.isNullOrEmpty()) {
+                val targetWeekday = recurringWeekdays.single()
+                if (nextDate.dayOfWeek.isoDayNumber != targetWeekday) {
+                    AiScheduleEventConverter.resolveWeekDate(
+                        targetWeek = event.weeks.min(),
+                        targetWeekday = targetWeekday,
+                        today = today,
+                        semesterStartDate = semesterStartDate,
+                        currentWeek = currentWeek
+                    )?.let { nextDate = it }
+                }
+            }
+            event.weeks
+        } else {
+            null
+        }
+
+        val nextDetail = if (!isRecurring) {
+            val referenceText = sourceText ?: normalizedInput
+            stripUnmentionedWeekNote(event.detail, referenceText)
+        } else {
+            event.detail
+        }
+
+        return if (nextDate != event.date || nextWeeks != event.weeks || nextDetail != event.detail) {
+            event.copy(
+                date = nextDate,
+                weeks = nextWeeks,
+                detail = nextDetail
+            )
+        } else {
+            event
+        }
+    }
+
+    private fun findBestMatchingSegment(
+        event: AiParsedEvent,
+        sentences: List<String>,
+        today: LocalDate
+    ): String? {
+        if (sentences.isEmpty()) return null
+        val scoredSentences = sentences.map { sentence ->
+            sentence to scoreSegmentMatch(event, sentence, today)
+        }
+        val bestSentencePair = scoredSentences.maxByOrNull { it.second } ?: return null
+        if (bestSentencePair.second <= 0) return null
+
+        val bestSentence = bestSentencePair.first
+        val sentenceExplicitDates = extractExplicitDates(bestSentence, today)
+        val sentenceRelativeDates = extractRelativeDates(bestSentence, today)
+        val distinctDateCount = (sentenceExplicitDates + sentenceRelativeDates).distinct().size
+        if (distinctDateCount <= 1) {
+            return bestSentence
+        }
+
+        // 同一句中包含多个日期线索（例如逗号分隔两个日程）时，进一步按逗号子句匹配对应事件。
+        val clauses = bestSentence.split(Regex("""[，,]"""))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (clauses.size <= 1) return bestSentence
+
+        val bestClausePair = clauses.map { clause ->
+            clause to scoreSegmentMatch(event, clause, today)
+        }.maxByOrNull { it.second } ?: return bestSentence
+
+        return if (bestClausePair.second > 0) bestClausePair.first else bestSentence
+    }
+
+    private fun scoreSegmentMatch(
+        event: AiParsedEvent,
+        segment: String,
+        today: LocalDate
+    ): Int {
+        val compactSeg = segment.lowercase().replace(PUNCTUATION_REGEX, "")
+        if (compactSeg.isEmpty()) return 0
+
+        var score = 0
+        val compactTitle = event.title.lowercase().replace(PUNCTUATION_REGEX, "")
+        if (compactTitle.length >= 2) {
+            if (compactSeg.contains(compactTitle)) {
+                score += 30
+            } else {
+                val coreTitle = compactTitle.replace(EVENT_TITLE_SUFFIX_REGEX, "")
+                if (coreTitle.length >= 2 && compactSeg.contains(coreTitle)) {
+                    score += 20
+                } else {
+                    val bigrams = compactTitle.windowed(2).toSet()
+                    score += bigrams.count { compactSeg.contains(it) } * 3
+                }
+            }
+        }
+
+        val compactLoc = event.location?.let(::normalizeDashes)
+            ?.lowercase()
+            ?.replace(PUNCTUATION_REGEX, "")
+        if (!compactLoc.isNullOrEmpty() && compactLoc.length >= 2 && compactSeg.contains(compactLoc)) {
+            score += 15
+        }
+
+        val startTime = event.startTime?.trim()
+        if (!startTime.isNullOrEmpty()) {
+            val noLeadingZero = startTime.removePrefix("0")
+            val hourPart = startTime.substringBefore(':').toIntOrNull()
+            val minutePart = startTime.substringAfter(':', "").toIntOrNull()
+            val timeMatched = segment.contains(startTime) ||
+                segment.contains(noLeadingZero) ||
+                (hourPart != null && minutePart == 0 && (
+                    segment.contains("${hourPart}点") ||
+                        segment.contains("${hourPart % 12}点")
+                    ))
+            if (timeMatched) score += 10
+        }
+
+        val teacher = event.teacher?.trim()?.takeIf { it.length >= 2 }
+        if (teacher != null) {
+            val surname = teacher.removeSuffix("老师").removeSuffix("教师").removeSuffix("教授")
+            if (segment.contains(teacher) || (surname.isNotEmpty() && segment.contains(surname))) {
+                score += 10
+            }
+        }
+
+        val detail = event.detail?.trim()
+        if (!detail.isNullOrEmpty()) {
+            val tokens = detail.split(Regex("""[\s，,；;·:：/]+"""))
+                .map { it.trim() }
+                .filter { it.length >= 2 && !DETAIL_WEEK_EXACT_REGEX.matches(it) }
+            val detailHits = tokens.count { segment.contains(it, ignoreCase = true) }
+            score += minOf(detailHits * 5, 15)
+        }
+
+        if (score > 0 && extractExplicitDates(segment, today).contains(event.date)) {
+            score += 4
+        }
+
+        return score
+    }
+
+    private fun hasRecurringWeekSemantics(text: String): Boolean {
+        return RECURRING_WEEK_REGEX.containsMatchIn(text)
+    }
+
+    private fun stripUnmentionedWeekNote(detail: String?, sourceText: String): String? {
+        val trimmed = detail?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val match = DETAIL_WEEK_TRAILING_REGEX.find(trimmed)
+            ?: DETAIL_WEEK_LEADING_REGEX.find(trimmed)
+            ?: DETAIL_WEEK_EXACT_REGEX.find(trimmed)
+            ?: return trimmed
+
+        val weekNum = match.groupValues[1].toIntOrNull() ?: return trimmed
+        val mentionedInSource = Regex("""(?:第\s*$weekNum\s*周|\b$weekNum\s*周)""").containsMatchIn(sourceText)
+        if (mentionedInSource) return trimmed
+
+        val cleaned = trimmed.removeRange(match.range).trim().trim('·', '•').trim()
+        return cleaned.takeIf { it.isNotEmpty() }
+    }
+
+    private fun extractExplicitDates(text: String, today: LocalDate): List<LocalDate> {
+        val matchedRanges = mutableListOf<IntRange>()
+        val found = mutableListOf<Pair<Int, LocalDate>>()
+
+        for (match in FULL_DATE_REGEX.findAll(text)) {
+            val y = match.groupValues[1].toIntOrNull() ?: continue
+            val m = match.groupValues[2].toIntOrNull() ?: continue
+            val d = match.groupValues[3].toIntOrNull() ?: continue
+            val date = runCatching { LocalDate(y, m, d) }.getOrNull() ?: continue
+            matchedRanges.add(match.range)
+            found.add(match.range.first to date)
+        }
+
+        for (match in MONTH_DAY_CN_REGEX.findAll(text)) {
+            if (matchedRanges.any { overlaps(it, match.range) }) continue
+            val m = match.groupValues[1].toIntOrNull() ?: continue
+            val d = match.groupValues[2].toIntOrNull() ?: continue
+            val date = resolveMonthDayClosestToToday(m, d, today) ?: continue
+            matchedRanges.add(match.range)
+            found.add(match.range.first to date)
+        }
+
+        for (match in MONTH_DAY_SEP_REGEX.findAll(text)) {
+            if (matchedRanges.any { overlaps(it, match.range) }) continue
+            val prefixWindow = text.substring(maxOf(0, match.range.first - 6), match.range.first)
+            if (NON_DATE_PREFIX_REGEX.containsMatchIn(prefixWindow)) continue
+            val sep = match.groupValues[2]
+            val dayStr = match.groupValues[3]
+            val hasDaySuffix = match.groupValues[4].isNotEmpty()
+            // 仅用点号分隔且无“日/号”后缀时，单数字小数（如 3.5 / 4.0）按普通数值忽略，避免误伤学分/绩点。
+            if (sep == "." && !hasDaySuffix && dayStr.length == 1) continue
+
+            val m = match.groupValues[1].toIntOrNull() ?: continue
+            val d = dayStr.toIntOrNull() ?: continue
+            val date = resolveMonthDayClosestToToday(m, d, today) ?: continue
+            matchedRanges.add(match.range)
+            found.add(match.range.first to date)
+        }
+
+        return found.sortedBy { it.first }.map { it.second }.distinct()
+    }
+
+    private fun resolveMonthDayClosestToToday(
+        month: Int,
+        day: Int,
+        today: LocalDate
+    ): LocalDate? {
+        if (month !in 1..12 || day !in 1..31) return null
+        val candidates = listOf(today.year - 1, today.year, today.year + 1).mapNotNull { year ->
+            runCatching { LocalDate(year, month, day) }.getOrNull()
+        }
+        if (candidates.isEmpty()) return null
+
+        val todayEpoch = today.toEpochDays()
+        val reasonablePool = candidates.filter { it.toEpochDays() - todayEpoch >= -30 }
+        val pool = reasonablePool.ifEmpty { candidates }
+        return pool.minWithOrNull(
+            compareBy<LocalDate> { kotlin.math.abs(it.toEpochDays() - todayEpoch) }
+                .thenByDescending { it.toEpochDays() >= todayEpoch }
+                .thenBy { kotlin.math.abs(it.year - today.year) }
+        )
+    }
+
+    private fun resolveNonRecurringRelativeOrWeekDate(
+        segment: String,
+        today: LocalDate,
+        semesterStartDate: LocalDate?,
+        currentWeek: Int?
+    ): LocalDate? {
+        val explicitWeeks = SINGLE_WEEK_NUM_REGEX.findAll(segment)
+            .mapNotNull { it.groupValues[1].toIntOrNull()?.takeIf { w -> w in 1..60 } }
+            .distinct()
+            .toList()
+        if (explicitWeeks.size == 1) {
+            val weekdays = Regex("""(?:周|星期|礼拜)\s*([一二三四五六日天])""")
+                .findAll(segment)
+                .mapNotNull { parseWeekday(it.groupValues[1]) }
+                .distinct()
+                .toList()
+            if (weekdays.size == 1) {
+                return AiScheduleEventConverter.resolveWeekDate(
+                    targetWeek = explicitWeeks.single(),
+                    targetWeekday = weekdays.single(),
+                    today = today,
+                    semesterStartDate = semesterStartDate,
+                    currentWeek = currentWeek
+                )
+            }
+            return null
+        }
+        if (explicitWeeks.size > 1) return null
+
+        val relativeDates = extractRelativeDates(segment, today).distinct()
+        return if (relativeDates.size == 1) relativeDates.single() else null
+    }
+
+    private fun extractRelativeDates(text: String, today: LocalDate): List<LocalDate> {
+        val dates = mutableListOf<LocalDate>()
+        val daysUntilNextMonday = 8 - today.dayOfWeek.isoDayNumber
+        val thisMonday = LocalDate.fromEpochDays(today.toEpochDays() + (1 - today.dayOfWeek.isoDayNumber))
+
+        for (match in NEXT_WEEKDAY_REGEX.findAll(text)) {
+            val weekday = parseWeekday(match.groupValues[1]) ?: continue
+            dates.add(LocalDate.fromEpochDays(today.toEpochDays() + daysUntilNextMonday + (weekday - 1)))
+        }
+        for (match in THIS_WEEKDAY_REGEX.findAll(text)) {
+            val weekday = parseWeekday(match.groupValues[1]) ?: continue
+            dates.add(LocalDate.fromEpochDays(thisMonday.toEpochDays() + (weekday - 1)))
+        }
+        for (match in RELATIVE_DAY_REGEX.findAll(text)) {
+            val token = match.groupValues[1]
+            val offset = when {
+                token.startsWith("大后") -> 3
+                token.startsWith("后") -> 2
+                token.startsWith("明") -> 1
+                else -> 0
+            }
+            dates.add(LocalDate.fromEpochDays(today.toEpochDays() + offset))
+        }
+        return dates
+    }
+
+    private fun overlaps(a: IntRange, b: IntRange): Boolean =
+        a.first <= b.last && b.first <= a.last
 
     /**
      * 综合校正日程事件与课程变更提案，并在已匹配本地课表课程时移除冗余 MAKEUP 冲突事件。

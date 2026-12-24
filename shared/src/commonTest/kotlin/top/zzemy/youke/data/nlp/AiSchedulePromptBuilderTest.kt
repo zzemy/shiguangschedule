@@ -48,9 +48,35 @@ class AiSchedulePromptBuilderTest {
         assertTrue(prompt.contains("示例 1"))
         assertTrue(prompt.contains("示例 2"))
         assertTrue(prompt.contains("示例 3"))
+        assertTrue(prompt.contains("示例 4"))
         assertTrue(prompt.contains("\"date\":\"2026-12-25\""))
         assertTrue(prompt.contains("\"date\":\"2026-12-30\""))
         assertTrue(prompt.contains("\"date\":\"2027-01-01\""))
+        assertTrue(prompt.contains("C语言阶段考试"))
+        assertTrue(prompt.contains("第17周"))
+        assertTrue(prompt.contains("weeks 必须填 null"))
+    }
+
+    @Test
+    fun promptsShowWeek18ForNextWednesdayWhenTodayIsDec24Week17() {
+        val today = LocalDate(2026, 12, 24)
+        val schedulePrompt = AiSchedulePromptBuilder.buildScheduleSystemPrompt(
+            today = today,
+            currentWeek = 17,
+            semesterStartDate = LocalDate(2026, 8, 31)
+        )
+        assertTrue(schedulePrompt.contains("2026-12-30（第18周）"))
+        assertTrue(schedulePrompt.contains("\"date\":\"2026-12-30\""))
+        assertTrue(schedulePrompt.contains("\"weeks\":null"))
+
+        val assistantPrompt = AiSchedulePromptBuilder.buildAssistantSystemPrompt(
+            today = today,
+            currentWeek = 17,
+            semesterStartDate = LocalDate(2026, 8, 31)
+        )
+        assertTrue(assistantPrompt.contains("2026-12-30（第18周）"))
+        assertTrue(assistantPrompt.contains("\"date\":\"2026-12-30\""))
+        assertTrue(assistantPrompt.contains("\"weeks\":null"))
     }
 
     @Test
@@ -132,6 +158,9 @@ class AiSchedulePromptBuilderTest {
         assertTrue(prompt.contains("\"events\""))
         assertTrue(prompt.contains("\"courseChanges\""))
         assertTrue(prompt.contains("18:30-20:05"))
+        assertTrue(prompt.contains("C语言阶段考试"))
+        assertTrue(prompt.contains("\"date\":\"2026-12-30\""))
+        assertTrue(prompt.contains("weeks 必须填 null"))
         assertFalse(prompt.contains("学号："))
         assertFalse(prompt.contains("密码："))
         assertFalse(prompt.contains("sk-"))
