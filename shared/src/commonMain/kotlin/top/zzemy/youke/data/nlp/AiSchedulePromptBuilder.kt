@@ -195,7 +195,21 @@ object AiSchedulePromptBuilder {
             appendLine(
                 """
                 {
+                  "intent": "CHAT|SCHEDULE_OR_CHANGE|EMPTY_CLASSROOM",
                   "reply": "简洁清晰的中文回复",
+                  "emptyClassroomQuery": {
+                    "date": "YYYY-MM-DD 或 null",
+                    "week": 17,
+                    "weekday": 5,
+                    "period": "MORNING|NOON|AFTERNOON|EVENING 或 null",
+                    "startSection": 1,
+                    "endSection": 2,
+                    "campus": "仙林|本部|锁金村 或 null",
+                    "building": "教4 或 null",
+                    "minSeats": 60,
+                    "onlyBorrowable": false,
+                    "keyword": null
+                  },
                   "events": [
                     {
                       "type": "DAILY|EXAM|MAKEUP",
@@ -231,14 +245,15 @@ object AiSchedulePromptBuilder {
             )
             appendLine()
             appendLine("对话与解析规则：")
-            appendLine("1. 若用户在提问或闲聊（如“今天有什么课？”“下周有什么考试？”），请严格依据上方注入上下文在 reply 中直接给出简洁中文回答，events 和 courseChanges 均返回 []。")
-            appendLine("2. 严禁编造上方上下文与用户输入中未出现的课程、考试、教室、教师、时间或座位号；上下文没有时如实说明暂无记录。")
-            appendLine("3. 若用户粘贴了日程或调课/停课/补课/改教室通知，在 reply 中简要说明识别结果与注意事项（提示确认预览后应用），并把结构化提案放入 events / courseChanges；没有对应项时返回 []。")
-            appendLine("4. 相对日期必须依据“今天日期：$today（$weekdayCn）”与教学周上下文换算为 YYYY-MM-DD；原文明确写出周次（如“本周（16周）…调到下周（17周）周五”）时以明确写出的周次为准。")
-            appendLine("5. 节次时间必须严格按南邮标准节次作息换算（例如 10-11节=18:30-20:05，3-4节=09:50-11:25）；全天或无具体钟点设 isAllDay=true、startTime=null、endTime=null。")
-            appendLine("6. 没有任何日期、周次、星期或时间线索的作业/提醒（如“完成作业2”“讨论大作业”）不要硬塞成今天全天 events。")
-            appendLine("7. courseChanges 规则：action 仅允许 RESCHEDULE/CANCEL/ADD/CHANGE_LOCATION；RESCHEDULE 原时间填 from*、新时间填 to*；CANCEL/CHANGE_LOCATION 填 from*、to* 填 null；ADD 填 to*、from* 填 null；若能匹配课表课程，不要在 events 中重复生成同一调课的 MAKEUP 事件。")
-            append("8. 地点中的全角横线统一规范为半角“-”（如“教4-415”）。")
+            appendLine("1. 若用户在提问或闲聊（如“今天有什么课？”“下周有什么考试？”），设置 intent=\"CHAT\"，依据上方注入上下文在 reply 中直接给出简洁中文回答，emptyClassroomQuery 填 null，events 和 courseChanges 均返回 []。")
+            appendLine("2. 若用户在查询空教室/自习教室/可借用教室（如“周三下午哪里有空教室”“明天 3-4 节仙林有空教室吗”“第17周周五 1-2 节空教室”），设置 intent=\"EMPTY_CLASSROOM\"，在 emptyClassroomQuery 中尽量提取 date/week/weekday/period/startSection/endSection/campus/building/minSeats/onlyBorrowable，reply 简短说明即将为其查询空教室，events 和 courseChanges 均返回 []。")
+            appendLine("3. 严禁编造上方上下文与用户输入中未出现的课程、考试、教室、教师、时间或座位号；上下文没有时如实说明暂无记录。")
+            appendLine("4. 若用户粘贴了日程或调课/停课/补课/改教室通知，设置 intent=\"SCHEDULE_OR_CHANGE\"，在 reply 中简要说明识别结果与注意事项（提示确认预览后应用），并把结构化提案放入 events / courseChanges；emptyClassroomQuery 填 null。")
+            appendLine("5. 相对日期必须依据“今天日期：$today（$weekdayCn）”与教学周上下文换算为 YYYY-MM-DD；原文明确写出周次（如“本周（16周）…调到下周（17周）周五”）时以明确写出的周次为准。")
+            appendLine("6. 节次时间必须严格按南邮标准节次作息换算（例如 10-11节=18:30-20:05，3-4节=09:50-11:25）；全天或无具体钟点设 isAllDay=true、startTime=null、endTime=null。")
+            appendLine("7. 没有任何日期、周次、星期或时间线索的作业/提醒（如“完成作业2”“讨论大作业”）不要硬塞成今天全天 events。")
+            appendLine("8. courseChanges 规则：action 仅允许 RESCHEDULE/CANCEL/ADD/CHANGE_LOCATION；RESCHEDULE 原时间填 from*、新时间填 to*；CANCEL/CHANGE_LOCATION 填 from*、to* 填 null；ADD 填 to*、from* 填 null；若能匹配课表课程，不要在 events 中重复生成同一调课的 MAKEUP 事件。")
+            append("9. 地点中的全角横线统一规范为半角“-”（如“教4-415”）。")
         }
     }
 

@@ -68,9 +68,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
 import top.zzemy.youke.Destination
+import top.zzemy.youke.data.api.exam.JwglxtClassroom
 import top.zzemy.youke.data.nlp.AiScheduleCandidate
 import top.zzemy.youke.data.nlp.CourseChangeAction
 import top.zzemy.youke.data.nlp.CourseChangePreviewItem
+import top.zzemy.youke.data.nlp.EmptyClassroomIntentParser
 import top.zzemy.youke.ui.today.AiAvailabilityState
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -100,6 +102,11 @@ private val QUICK_PROMPTS = listOf(
     QuickPromptItem(
         label = "下周有什么考试？",
         prompt = "下周以及近期有什么考试安排？",
+        sendImmediately = true
+    ),
+    QuickPromptItem(
+        label = "查空教室",
+        prompt = "明天 3-4 节仙林有空教室吗？",
         sendImmediately = true
     ),
     QuickPromptItem(
@@ -237,7 +244,9 @@ fun AiAssistantScreen(
                         ChatSender.ASSISTANT -> AssistantChatBubble(
                             message = message,
                             onConfigureAi = { onNavigate(Destination.AiSettings) },
+                            onGoToExamCenter = { onNavigate(Destination.ExamCenter) },
                             onRetry = { prompt -> dispatchSend(prompt) },
+                            onRetryClassroomQuery = { viewModel.retryClassroomQuery(message.id) },
                             onToggleCourseChange = { changeId ->
                                 viewModel.toggleCourseChangeSelected(message.id, changeId)
                             },
@@ -439,7 +448,7 @@ private fun AssistantWelcomeCard(summary: AssistantContextSummary) {
                 )
             }
             Text(
-                text = "• 粘贴调课 / 停课 / 补课 / 改教室通知或日程安排，我将生成可勾选预览，经你确认后才会修改课表或日程。\n• 也可以直接问我今天的课程或近期已导入的考试安排。",
+                text = "• 粘贴调课 / 停课 / 补课 / 改教室通知或日程安排，我将生成可勾选预览，经你确认后才会修改课表或日程。\n• 也可以直接问我今天的课程、近期已导入的考试安排，或用自然语言查询空教室（如“周三下午哪里有空教室”）。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -552,7 +561,9 @@ private fun AssistantTypingBubble(modelName: String) {
 private fun AssistantChatBubble(
     message: AssistantChatMessage,
     onConfigureAi: () -> Unit,
+    onGoToExamCenter: () -> Unit,
     onRetry: (String) -> Unit,
+    onRetryClassroomQuery: () -> Unit,
     onToggleCourseChange: (String) -> Unit,
     onToggleEvent: (String) -> Unit,
     onToggleSelectAll: () -> Unit,
@@ -615,6 +626,14 @@ private fun AssistantChatBubble(
                     }
                 }
             }
+        }
+
+        message.classroomQuery?.let { classroomResult ->
+            AssistantClassroomQueryCard(
+                result = classroomResult,
+                onRetry = onRetryClassroomQuery,
+                onGoToExamCenter = onGoToExamCenter
+            )
         }
 
         if (hasProposals) {
@@ -1003,5 +1022,242 @@ private fun BadgeChip(
             color = accent,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
         )
+    }
+}
+
+@Composable
+private fun AssistantClassroomQueryCard(
+    result: AssistantClassroomQueryResult,
+    onRetry: () -> Unit,
+    onGoToExamCenter: () -> Unit
+) {
+    val query = result.resolvedQuery
+    val dateWeekText = buildString {
+        append(query.date)
+        append("（")
+        query.week?.let { append("第${it}周 ") }
+        append(EmptyClassroomIntentParser.weekdayLabel(query.weekday))
+        append("）· ")
+        append(query.periodSummary)
+    }
+    val filterSummary = buildList {
+        add("${query.campusLabel}校区")
+        query.classroomQuery.building?.let { add("楼栋:$it") }
+        query.classroomQuery.keyword?.let { add("关键词:$it") }
+        query.classroomQuery.minSeats?.let { add("≥${it}座") }
+        if (query.onlyBorrowable) add("仅可借用")
+    }.joinToString(" · ")
+
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                BadgeChip(text = "空教室查询", accent = MaterialTheme.colorScheme.primary)
+                BadgeChip(text = "${query.campusLabel}校区", accent = Color(0xFF2E9E6B))
+            }
+
+            Text(
+                text = dateWeekText,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            Text(
+                text = "条件：$filterSummary",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (query.assumptions.isNotEmpty()) {
+                Text(
+                    text = "说明：${query.assumptions.joinToString("；")}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            when (val status = result.status) {
+                is AssistantClassroomQueryStatus.Loading -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Text(
+                            text = "正在查询教务场地库，可继续发送其他问题…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                is AssistantClassroomQueryStatus.Error -> {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = status.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (status.needsJwglxtLogin) {
+                                    TextButton(onClick = onGoToExamCenter) {
+                                        Text(
+                                            text = "去教务页登录",
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                                TextButton(onClick = onRetry) {
+                                    Text(
+                                        text = "重试",
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                is AssistantClassroomQueryStatus.Success -> {
+                    if (status.totalCount == 0) {
+                        Text(
+                            text = "未查询到符合条件的教室/场地，可尝试更换校区或放宽筛选条件。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        var expanded by remember(result) { mutableStateOf(false) }
+                        val defaultLimit = 6
+                        val visibleRooms = if (expanded || status.classrooms.size <= defaultLimit) {
+                            status.classrooms
+                        } else {
+                            status.classrooms.take(defaultLimit)
+                        }
+
+                        Text(
+                            text = "共找到 ${status.totalCount} 个场地，其中 ${status.borrowableCount} 个可借用",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+
+                        visibleRooms.forEach { room ->
+                            AssistantClassroomItemRow(classroom = room)
+                        }
+
+                        if (status.classrooms.size > defaultLimit) {
+                            TextButton(
+                                onClick = { expanded = !expanded },
+                                modifier = Modifier.align(Alignment.End)
+                            ) {
+                                Text(
+                                    if (expanded) "收起列表" else "展开其余 ${status.classrooms.size - defaultLimit} 个场地"
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "数据来自教务场地库（只读），具体时段是否空闲请以借用申请为准。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AssistantClassroomItemRow(classroom: JwglxtClassroom) {
+    val meta = listOfNotNull(
+        classroom.campus.takeIf { it.isNotBlank() },
+        classroom.building.takeIf { it.isNotBlank() },
+        classroom.category.takeIf { it.isNotBlank() }
+    ).joinToString(" · ").ifBlank { "—" }
+    val seatsText = classroom.seats?.let { "${it} 座" } ?: "座位数未知"
+
+    OutlinedCard(
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = classroom.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = seatsText,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                BadgeChip(
+                    text = if (classroom.borrowable) "可借用" else "不可借用",
+                    accent = if (classroom.borrowable) Color(0xFF2E9E6B) else MaterialTheme.colorScheme.outline
+                )
+            }
+        }
     }
 }

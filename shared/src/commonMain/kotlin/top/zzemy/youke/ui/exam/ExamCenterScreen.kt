@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -45,17 +46,21 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -97,6 +102,7 @@ import top.zzemy.youke.data.api.exam.semesterSortPair
 import top.zzemy.youke.data.db.main.ScheduleEvent
 import top.zzemy.youke.data.repository.JwglxtSession
 import top.zzemy.youke.ui.schedule.components.WeekSelectorBottomSheet
+import top.zzemy.youke.ui.today.AiAvailabilityState
 import kotlinx.coroutines.delay
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -109,6 +115,7 @@ import org.jetbrains.compose.resources.painterResource
 import org.koin.compose.viewmodel.koinViewModel
 import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.arrow_drop_down_24px
+import youke.shared.generated.resources.auto_awesome_24px
 import youke.shared.generated.resources.calendar_today_24px
 import youke.shared.generated.resources.close_24px
 import youke.shared.generated.resources.delete_24px
@@ -156,6 +163,8 @@ fun ExamCenterScreen(
         { onNavigate(Destination.JwglxtWebVpn) }
     }
     val state by viewModel.syncState.collectAsState()
+    val aiAvailability by viewModel.aiAvailability.collectAsState()
+    val gradeAnalysisState by viewModel.gradeAnalysisState.collectAsState()
     val savedClassCode by viewModel.njuptExamClassCode.collectAsState()
     val importedExams by viewModel.importedExams.collectAsState()
     val currentTeachingWeek by viewModel.currentTeachingWeek.collectAsState()
@@ -186,6 +195,7 @@ fun ExamCenterScreen(
     var showScheduleImportConfirm by remember { mutableStateOf(false) }
     var selectedScheduleEntryForDetail by remember { mutableStateOf<JwglxtScheduleEntry?>(null) }
     var selectedClassroomForDetail by remember { mutableStateOf<JwglxtClassroom?>(null) }
+    var showGradeAnalysisPrivacyDialog by remember { mutableStateOf(false) }
 
     val selectedGradeFilter = GradeCourseTypeFilter.entries
         .getOrElse(selectedGradeFilterIndex) { GradeCourseTypeFilter.ALL }
@@ -869,6 +879,30 @@ fun ExamCenterScreen(
                                         modifier = Modifier.padding(horizontal = 4.dp)
                                     )
                                 }
+                                AiGradeAnalysisEntryCard(
+                                    hasAnyGrades = state.grades.isNotEmpty(),
+                                    filteredGradeCount = filteredGrades.size,
+                                    filterLabel = selectedGradeFilter.label,
+                                    aiAvailability = aiAvailability,
+                                    isAnalyzing = gradeAnalysisState.isLoading,
+                                    hasInMemoryResult = gradeAnalysisState.resultText != null &&
+                                        gradeAnalysisState.filterLabel == selectedGradeFilter.label &&
+                                        gradeAnalysisState.analyzedCount == filteredGrades.size,
+                                    onAnalyzeClick = {
+                                        if (filteredGrades.isEmpty()) return@AiGradeAnalysisEntryCard
+                                        if (!aiAvailability.isReady) {
+                                            onNavigate(Destination.AiSettings)
+                                        } else if (!aiAvailability.privacyAcknowledged) {
+                                            showGradeAnalysisPrivacyDialog = true
+                                        } else {
+                                            viewModel.openGradeAnalysis(
+                                                grades = filteredGrades,
+                                                filterLabel = selectedGradeFilter.label
+                                            )
+                                        }
+                                    },
+                                    onConfigureAiClick = { onNavigate(Destination.AiSettings) }
+                                )
                             }
                         }
 
@@ -1270,6 +1304,68 @@ fun ExamCenterScreen(
         JwglxtClassroomDetailBottomSheet(
             classroom = classroom,
             onDismissRequest = { selectedClassroomForDetail = null }
+        )
+    }
+
+    if (showGradeAnalysisPrivacyDialog) {
+        AlertDialog(
+            onDismissRequest = { showGradeAnalysisPrivacyDialog = false },
+            title = {
+                Text(
+                    text = "AI 成绩分析数据说明",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "点击确认后，仅将当前筛选范围内的课程名称、学期、学分、成绩/等级、绩点与课程性质发送给您配置的 AI 服务用于只读分析，绝不会上传学号、姓名、账号、密码、Cookie 或 API Key，也不会修改或保存分析结果。",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showGradeAnalysisPrivacyDialog = false
+                        viewModel.acknowledgeAiPrivacy()
+                        viewModel.openGradeAnalysis(
+                            grades = filteredGrades,
+                            filterLabel = selectedGradeFilter.label
+                        )
+                    }
+                ) {
+                    Text("同意并分析")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showGradeAnalysisPrivacyDialog = false }) {
+                    Text("取消")
+                }
+            }
+        )
+    }
+
+    if (gradeAnalysisState.isOpen) {
+        GradeAnalysisBottomSheet(
+            analysisState = gradeAnalysisState,
+            onRetry = {
+                viewModel.openGradeAnalysis(
+                    grades = filteredGrades,
+                    filterLabel = selectedGradeFilter.label,
+                    forceRefresh = true
+                )
+            },
+            onReanalyze = {
+                viewModel.openGradeAnalysis(
+                    grades = filteredGrades,
+                    filterLabel = selectedGradeFilter.label,
+                    forceRefresh = true
+                )
+            },
+            onConfigureAi = {
+                viewModel.dismissGradeAnalysis()
+                onNavigate(Destination.AiSettings)
+            },
+            onDismissRequest = viewModel::dismissGradeAnalysis
         )
     }
 
@@ -3099,5 +3195,285 @@ private fun formatDecimal(value: Double, decimals: Int = 2): String {
         "$sign$intPart"
     } else {
         "$sign$intPart.${fracPart.toString().padStart(decimals, '0')}"
+    }
+}
+
+@Composable
+private fun AiGradeAnalysisEntryCard(
+    hasAnyGrades: Boolean,
+    filteredGradeCount: Int,
+    filterLabel: String,
+    aiAvailability: AiAvailabilityState,
+    isAnalyzing: Boolean,
+    hasInMemoryResult: Boolean,
+    onAnalyzeClick: () -> Unit,
+    onConfigureAiClick: () -> Unit
+) {
+    val canClick = filteredGradeCount > 0
+    val containerColor = when {
+        !canClick -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        !aiAvailability.isReady -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+        else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+    }
+    val contentColor = when {
+        !canClick -> MaterialTheme.colorScheme.onSurfaceVariant
+        !aiAvailability.isReady -> MaterialTheme.colorScheme.onSecondaryContainer
+        else -> MaterialTheme.colorScheme.onPrimaryContainer
+    }
+    val subtitle = when {
+        !hasAnyGrades -> "请先同步至少一门成绩后使用 AI 分析"
+        filteredGradeCount == 0 -> "当前筛选「$filterLabel」下暂无课程"
+        aiAvailability.decryptionError -> "本地 API Key 解密失败，点击前往 AI 设置重新保存"
+        !aiAvailability.isEnabled -> "AI 功能尚未开启，点击前往 AI 设置开启"
+        !aiAvailability.isReady -> "AI 接口或密钥未配置完整，点击前往 AI 设置"
+        isAnalyzing -> "正在分析「$filterLabel」$filteredGradeCount 门成绩…"
+        hasInMemoryResult -> "已生成「$filterLabel」分析报告（$filteredGradeCount 门），点击查看"
+        else -> "基于「$filterLabel」$filteredGradeCount 门成绩生成学业概览与改进建议"
+    }
+
+    Card(
+        onClick = {
+            if (!canClick) return@Card
+            if (!aiAvailability.isReady) {
+                onConfigureAiClick()
+            } else {
+                onAnalyzeClick()
+            }
+        },
+        enabled = canClick,
+        colors = CardDefaults.cardColors(
+            containerColor = containerColor,
+            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+        ),
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isAnalyzing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Icon(
+                        painter = painterResource(Res.drawable.auto_awesome_24px),
+                        contentDescription = null,
+                        tint = if (canClick) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = "AI 分析成绩",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = contentColor
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = contentColor.copy(alpha = 0.85f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            when {
+                !canClick -> {
+                    Text(
+                        text = "暂无数据",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+                !aiAvailability.isReady -> {
+                    TextButton(onClick = onConfigureAiClick) {
+                        Text("去设置", fontWeight = FontWeight.Bold)
+                    }
+                }
+                else -> {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primary,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = if (hasInMemoryResult) "查看" else "分析",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GradeAnalysisBottomSheet(
+    analysisState: GradeAnalysisUiState,
+    onRetry: () -> Unit,
+    onReanalyze: () -> Unit,
+    onConfigureAi: () -> Unit,
+    onDismissRequest: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismissRequest,
+        sheetState = rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    painter = painterResource(Res.drawable.auto_awesome_24px),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "AI 成绩分析",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "范围：${analysisState.filterLabel} · ${analysisState.analyzedCount} 门课程（只读）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (!analysisState.isLoading && analysisState.analyzedCount > 0 && analysisState.resultText != null) {
+                    TextButton(onClick = onReanalyze) {
+                        Text("重新分析")
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            when {
+                analysisState.isLoading -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(180.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(34.dp),
+                                strokeWidth = 3.dp
+                            )
+                            Text(
+                                text = "正在分析当前成绩数据…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                analysisState.errorMessage != null -> {
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = analysisState.errorMessage,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (analysisState.needsAiConfig) {
+                                    TextButton(onClick = onConfigureAi) {
+                                        Text(
+                                            text = "前往 AI 设置",
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                if (analysisState.analyzedCount > 0) {
+                                    Button(onClick = onRetry) {
+                                        Text("重试")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                !analysisState.resultText.isNullOrBlank() -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SelectionContainer {
+                            Text(
+                                text = analysisState.resultText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Text(
+                            text = "以上内容仅基于当前传入成绩生成，仅供学习规划参考，不会修改成绩或写入本地数据库。",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    }
+                }
+            }
+        }
     }
 }

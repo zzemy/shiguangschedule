@@ -2,6 +2,8 @@ package top.zzemy.youke.ui.exam
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import top.zzemy.youke.data.api.ai.AiClientException
+import top.zzemy.youke.data.api.ai.AiGradeAnalysisService
 import top.zzemy.youke.data.api.exam.ExamArrangementChange
 import top.zzemy.youke.data.api.exam.ExamDiff
 import top.zzemy.youke.data.api.exam.ExamImportItem
@@ -24,10 +26,14 @@ import top.zzemy.youke.data.api.exam.filterClassrooms
 import top.zzemy.youke.data.api.exam.semesterSortPair
 import top.zzemy.youke.data.db.main.ScheduleEvent
 import top.zzemy.youke.data.db.main.TimeSlot
+import top.zzemy.youke.data.nlp.AiGradeAnalysisPromptBuilder
+import top.zzemy.youke.data.repository.AiConfigRepository
 import top.zzemy.youke.data.repository.AppSettingsRepository
 import top.zzemy.youke.data.repository.CourseTableRepository
 import top.zzemy.youke.data.repository.ExamChangeSnapshotRepository
 import top.zzemy.youke.data.repository.GradeCacheSnapshot
+import top.zzemy.youke.data.repository.JwglxtClassroomRepository
+import top.zzemy.youke.data.repository.JwglxtFallbackResult
 import top.zzemy.youke.data.repository.JwglxtGradeRepository
 import top.zzemy.youke.data.repository.JwglxtSession
 import top.zzemy.youke.data.repository.JwglxtSessionRepository
@@ -37,6 +43,7 @@ import top.zzemy.youke.data.repository.TimeScheduleRepository
 import top.zzemy.youke.data.repository.WebVpnCredentialRepository
 import top.zzemy.youke.data.repository.WebVpnSession
 import top.zzemy.youke.tool.PlatformExamChangeNotifier
+import top.zzemy.youke.ui.today.AiAvailabilityState
 import top.zzemy.youke.ui.jwglxt.SilentWebVpnLoginResult
 import top.zzemy.youke.ui.jwglxt.WebVpnBridgeMessage
 import top.zzemy.youke.ui.jwglxt.extractWebVpnBasePath
@@ -79,11 +86,14 @@ class ExamCenterViewModel(
     private val timeScheduleRepository: TimeScheduleRepository,
     private val njuptJwcExamClient: NjuptJwcExamClient,
     private val jwglxtClient: JwglxtClient,
+    private val jwglxtClassroomRepository: JwglxtClassroomRepository,
     private val jwglxtGradeRepository: JwglxtGradeRepository,
     private val jwglxtSessionRepository: JwglxtSessionRepository,
     private val examChangeSnapshotRepository: ExamChangeSnapshotRepository,
     private val webVpnCredentialRepository: WebVpnCredentialRepository,
-    private val styleSettingsRepository: StyleSettingsRepository
+    private val styleSettingsRepository: StyleSettingsRepository,
+    private val aiConfigRepository: AiConfigRepository,
+    private val aiGradeAnalysisService: AiGradeAnalysisService
 ) : ViewModel() {
 
     companion object {
@@ -156,8 +166,26 @@ class ExamCenterViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /** AI 服务可用性与隐私确认状态。 */
+    val aiAvailability: StateFlow<AiAvailabilityState> = aiConfigRepository.snapshotFlow
+        .map { snapshot ->
+            AiAvailabilityState(
+                isEnabled = snapshot.config.enabled,
+                isConfigured = snapshot.config.isConfigured && !snapshot.decryptionError,
+                isReady = snapshot.config.isReady && !snapshot.decryptionError,
+                decryptionError = snapshot.decryptionError,
+                privacyAcknowledged = snapshot.privacyAcknowledged,
+                modelName = snapshot.config.model
+            )
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AiAvailabilityState())
+
+    private val _gradeAnalysisState = MutableStateFlow(GradeAnalysisUiState())
+    val gradeAnalysisState: StateFlow<GradeAnalysisUiState> = _gradeAnalysisState.asStateFlow()
+
     private var syncJob: Job? = null
     private var gradeJob: Job? = null
+    private var gradeAnalysisJob: Job? = null
     private var scheduleJob: Job? = null
     private var classroomJob: Job? = null
     private var silentWebVpnJob: Job? = null
@@ -305,6 +333,8 @@ class ExamCenterViewModel(
         silentWebVpnJob?.cancel()
         syncJob?.cancel()
         gradeJob?.cancel()
+        gradeAnalysisJob?.cancel()
+        _gradeAnalysisState.value = GradeAnalysisUiState()
         scheduleJob?.cancel()
         classroomJob?.cancel()
         _syncState.value = _syncState.value.copy(
@@ -359,6 +389,7 @@ class ExamCenterViewModel(
         scheduleCacheBySemester.clear()
         syncJob = viewModelScope.launch {
             jwglxtClient.logout()
+            jwglxtClassroomRepository.clearCache()
             jwglxtGradeRepository.clear()
             examChangeSnapshotRepository.clear()
             val hasSaved = runCatching { webVpnCredentialRepository.load() != null }
@@ -917,6 +948,126 @@ class ExamCenterViewModel(
     }
 
     /**
+     * 记录用户已确认成绩/AI 数据发送说明。
+     */
+    fun acknowledgeAiPrivacy() {
+        viewModelScope.launch {
+            aiConfigRepository.acknowledgePrivacy()
+        }
+    }
+
+    /**
+     * 触发 AI 只读成绩分析（仅基于当前传入列表在内存分析，不修改成绩、不落库）。
+     */
+    fun openGradeAnalysis(
+        grades: List<GradeItem>,
+        filterLabel: String,
+        forceRefresh: Boolean = false
+    ) {
+        val normalizedFilter = filterLabel.trim().ifEmpty { "全部" }
+        if (grades.isEmpty()) {
+            gradeAnalysisJob?.cancel()
+            _gradeAnalysisState.value = GradeAnalysisUiState(
+                isOpen = true,
+                filterLabel = normalizedFilter,
+                analyzedCount = 0,
+                isLoading = false,
+                resultText = null,
+                errorMessage = AiGradeAnalysisPromptBuilder.EMPTY_DATA_FALLBACK,
+                needsAiConfig = false
+            )
+            return
+        }
+
+        val signature = buildGradeAnalysisSignature(grades, normalizedFilter)
+        val current = _gradeAnalysisState.value
+        if (!forceRefresh &&
+            current.resultText != null &&
+            current.lastAnalyzedSignature == signature
+        ) {
+            _gradeAnalysisState.value = current.copy(isOpen = true, errorMessage = null)
+            return
+        }
+
+        gradeAnalysisJob?.cancel()
+        _gradeAnalysisState.value = GradeAnalysisUiState(
+            isOpen = true,
+            filterLabel = normalizedFilter,
+            analyzedCount = grades.size,
+            isLoading = true,
+            resultText = null,
+            errorMessage = null,
+            needsAiConfig = false,
+            lastAnalyzedSignature = signature
+        )
+
+        gradeAnalysisJob = viewModelScope.launch {
+            try {
+                val result = aiGradeAnalysisService.analyzeGrades(
+                    grades = grades,
+                    filterLabel = normalizedFilter
+                )
+                _gradeAnalysisState.value = _gradeAnalysisState.value.copy(
+                    isLoading = false,
+                    resultText = result.content,
+                    errorMessage = null,
+                    needsAiConfig = false,
+                    lastAnalyzedSignature = signature
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                val needsConfig = e is AiClientException.InvalidConfig ||
+                    e is AiClientException.AuthError ||
+                    !aiAvailability.value.isReady
+                _gradeAnalysisState.value = _gradeAnalysisState.value.copy(
+                    isLoading = false,
+                    errorMessage = aiGradeAnalysisService.toUserMessage(e),
+                    needsAiConfig = needsConfig
+                )
+            }
+        }
+    }
+
+    /**
+     * 关闭 AI 成绩分析弹窗；若仍在加载中则取消当前请求，已完成结果保留在内存中。
+     */
+    fun dismissGradeAnalysis() {
+        if (_gradeAnalysisState.value.isLoading) {
+            gradeAnalysisJob?.cancel()
+            _gradeAnalysisState.value = _gradeAnalysisState.value.copy(
+                isOpen = false,
+                isLoading = false
+            )
+        } else {
+            _gradeAnalysisState.value = _gradeAnalysisState.value.copy(isOpen = false)
+        }
+    }
+
+    private fun buildGradeAnalysisSignature(
+        grades: List<GradeItem>,
+        filterLabel: String
+    ): String = buildString {
+        append(filterLabel)
+        for (item in grades) {
+            append('|')
+            append(item.semesterKey)
+            append(':')
+            append(item.courseName)
+            append(':')
+            append(item.score.orEmpty())
+            append(':')
+            append(item.scoreNumeric?.toString().orEmpty())
+            append(':')
+            append(item.gpa?.toString().orEmpty())
+            append(':')
+            append(item.credit?.toString().orEmpty())
+            append(':')
+            append(item.courseType.orEmpty())
+        }
+    }
+
+    /**
      * 切换教务课表查看的学期，清空旧课表状态并重新按该学期拉取。
      */
     fun setScheduleSemester(xnm: String, xqm: String) {
@@ -1128,21 +1279,21 @@ class ExamCenterViewModel(
             }
 
             try {
-                val fetched = executeWithWebVpnFallback(
-                    directCall = {
-                        jwglxtClient.fetchClassrooms(
-                            JwglxtClassroomQuery(campusId = normalizedCampusId)
-                        )
-                    },
-                    webVpnCall = { vpnSession ->
-                        jwglxtClient.fetchClassrooms(
-                            JwglxtClassroomQuery(campusId = normalizedCampusId),
-                            webVpnSession = vpnSession
-                        )
-                    }
+                val latestBefore = _syncState.value
+                val effectiveBefore = if (latestBefore.classroomQuery.campusId == normalizedCampusId) {
+                    latestBefore.classroomQuery
+                } else {
+                    normalizedQuery
+                }
+                val result = jwglxtClassroomRepository.queryClassrooms(
+                    query = effectiveBefore,
+                    onlyBorrowable = latestBefore.classroomOnlyBorrowable,
+                    onlyFavorites = latestBefore.classroomOnlyFavorites,
+                    favoriteIds = latestBefore.favoriteClassroomIds,
+                    force = force
                 )
-                val allCampusItems = fetched.value
-                val fetchedAt = Clock.System.now().toEpochMilliseconds()
+                val allCampusItems = result.allCampusClassrooms
+                val fetchedAt = result.fetchedAt
                 loadedClassroomCampusId = normalizedCampusId
 
                 val latestState = _syncState.value
@@ -1151,13 +1302,21 @@ class ExamCenterViewModel(
                 } else {
                     normalizedQuery
                 }
-                val filtered = filterClassrooms(
-                    classrooms = allCampusItems,
-                    query = effectiveQuery,
-                    onlyBorrowable = latestState.classroomOnlyBorrowable,
-                    onlyFavorites = latestState.classroomOnlyFavorites,
-                    favoriteIds = latestState.favoriteClassroomIds
-                )
+                val filtered = if (effectiveQuery == effectiveBefore &&
+                    latestState.classroomOnlyBorrowable == latestBefore.classroomOnlyBorrowable &&
+                    latestState.classroomOnlyFavorites == latestBefore.classroomOnlyFavorites &&
+                    latestState.favoriteClassroomIds == latestBefore.favoriteClassroomIds
+                ) {
+                    result.classrooms
+                } else {
+                    filterClassrooms(
+                        classrooms = allCampusItems,
+                        query = effectiveQuery,
+                        onlyBorrowable = latestState.classroomOnlyBorrowable,
+                        onlyFavorites = latestState.classroomOnlyFavorites,
+                        favoriteIds = latestState.favoriteClassroomIds
+                    )
+                }
                 _syncState.value = latestState.copy(
                     classrooms = filtered,
                     allCampusClassrooms = allCampusItems,
@@ -1166,7 +1325,7 @@ class ExamCenterViewModel(
                     classroomsFetchedAt = fetchedAt,
                     jwglxtLoggedIn = true,
                     jwglxtError = null,
-                    jwglxtSessionSource = if (fetched.usedWebVpn) JwglxtSession.SOURCE_WEBVPN else jwglxtClient.getSessionSource(),
+                    jwglxtSessionSource = result.sessionSource,
                     needsWebVpnLoginPrompt = false,
                     silentWebVpnAutoAttempted = false
                 )
@@ -1954,62 +2113,20 @@ class ExamCenterViewModel(
         return computeExamDiff(previousMatched, currentMatched)
     }
 
-    private data class FallbackFetchResult<T>(
-        val value: T,
-        val usedWebVpn: Boolean
-    )
-
     private suspend fun hasAnyJwglxtSession(): Boolean =
-        jwglxtClient.isLoggedIn() ||
-            runCatching { jwglxtSessionRepository.loadValidWebVpnSession() != null }.getOrDefault(false)
+        jwglxtClassroomRepository.hasAnyJwglxtSession()
 
     /**
-     * 统一教务数据加载顺序：
-     * 1. 若存在校园网直连会话，优先直连请求；
-     * 2. 直连失败（或无直连会话）且存在 8 小时内的有效 WebVPN 会话，静默使用 WebVPN 模式重试；
-     * 3. WebVPN 会话失效时清理本地 WebVPN 会话并抛出 [WebVpnSessionExpiredException]。
+     * 统一教务数据加载顺序，委托 [JwglxtClassroomRepository.executeWithWebVpnFallback] 执行。
      */
     private suspend fun <T> executeWithWebVpnFallback(
         directCall: suspend () -> T,
         webVpnCall: suspend (WebVpnSession) -> T
-    ): FallbackFetchResult<T> {
-        if (jwglxtClient.hasDirectSession()) {
-            try {
-                return FallbackFetchResult(directCall(), usedWebVpn = false)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (directError: Exception) {
-                val vpnSession = runCatching { jwglxtSessionRepository.loadValidWebVpnSession() }
-                    .getOrNull()
-                    ?: throw directError
-                return try {
-                    FallbackFetchResult(webVpnCall(vpnSession), usedWebVpn = true)
-                } catch (expired: WebVpnSessionExpiredException) {
-                    runCatching { jwglxtSessionRepository.clearWebVpnSession() }
-                    throw expired
-                }
-            }
-        }
-
-        val vpnSession = runCatching { jwglxtSessionRepository.loadValidWebVpnSession() }.getOrNull()
-        if (vpnSession != null) {
-            return try {
-                FallbackFetchResult(webVpnCall(vpnSession), usedWebVpn = true)
-            } catch (expired: WebVpnSessionExpiredException) {
-                runCatching { jwglxtSessionRepository.clearWebVpnSession() }
-                throw expired
-            }
-        }
-
-        if (jwglxtClient.isLoggedIn()) {
-            return FallbackFetchResult(
-                directCall(),
-                usedWebVpn = jwglxtClient.getSessionSource() == JwglxtSession.SOURCE_WEBVPN
-            )
-        }
-
-        throw ExamSyncException("请先登录教务系统或通过 WebVPN 登录")
-    }
+    ): JwglxtFallbackResult<T> =
+        jwglxtClassroomRepository.executeWithWebVpnFallback(
+            directCall = directCall,
+            webVpnCall = webVpnCall
+        )
 
     private suspend fun recordExamChangesAndNotify(
         snapshotKey: String,
@@ -2209,6 +2326,20 @@ data class ExamCenterSyncUiState(
     val silentWebVpnAutoAttempted: Boolean = false,
     val silentWebVpnLoggingIn: Boolean = false,
     val silentWebVpnError: String? = null
+)
+
+/**
+ * AI 成绩分析弹窗的界面状态（仅内存保留，不落库）。
+ */
+data class GradeAnalysisUiState(
+    val isOpen: Boolean = false,
+    val filterLabel: String = "全部",
+    val analyzedCount: Int = 0,
+    val isLoading: Boolean = false,
+    val resultText: String? = null,
+    val errorMessage: String? = null,
+    val needsAiConfig: Boolean = false,
+    val lastAnalyzedSignature: String? = null
 )
 
 /**

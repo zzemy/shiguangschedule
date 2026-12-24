@@ -5,14 +5,21 @@ import androidx.lifecycle.viewModelScope
 import top.zzemy.youke.data.api.ai.AiChatMessage
 import top.zzemy.youke.data.api.ai.AiClientException
 import top.zzemy.youke.data.api.ai.AiScheduleRecognizer
+import top.zzemy.youke.data.api.exam.JwglxtClassroom
+import top.zzemy.youke.data.api.exam.classroomFavoriteKey
+import top.zzemy.youke.data.api.exam.isClassroomFavorite
+import top.zzemy.youke.data.nlp.AiAssistantIntent
 import top.zzemy.youke.data.nlp.AiScheduleApplier
 import top.zzemy.youke.data.nlp.AiScheduleCandidate
 import top.zzemy.youke.data.nlp.AiScheduleEventConverter
 import top.zzemy.youke.data.nlp.CourseChangePlanner
 import top.zzemy.youke.data.nlp.CourseChangePreviewItem
+import top.zzemy.youke.data.nlp.EmptyClassroomIntentParser
+import top.zzemy.youke.data.nlp.ResolvedEmptyClassroomQuery
 import top.zzemy.youke.data.repository.AiConfigRepository
 import top.zzemy.youke.data.repository.AppSettingsRepository
 import top.zzemy.youke.data.repository.CourseTableRepository
+import top.zzemy.youke.data.repository.JwglxtClassroomRepository
 import top.zzemy.youke.data.repository.ScheduleEventRepository
 import top.zzemy.youke.data.repository.TimeScheduleRepository
 import top.zzemy.youke.ui.today.AiAvailabilityState
@@ -45,6 +52,25 @@ enum class ChatSender {
     ASSISTANT
 }
 
+sealed interface AssistantClassroomQueryStatus {
+    data object Loading : AssistantClassroomQueryStatus
+    data class Success(
+        val classrooms: List<JwglxtClassroom>,
+        val totalCount: Int,
+        val borrowableCount: Int
+    ) : AssistantClassroomQueryStatus
+
+    data class Error(
+        val message: String,
+        val needsJwglxtLogin: Boolean
+    ) : AssistantClassroomQueryStatus
+}
+
+data class AssistantClassroomQueryResult(
+    val resolvedQuery: ResolvedEmptyClassroomQuery,
+    val status: AssistantClassroomQueryStatus
+)
+
 data class AssistantChatMessage(
     val id: String,
     val sender: ChatSender,
@@ -52,6 +78,7 @@ data class AssistantChatMessage(
     val isError: Boolean = false,
     val showConfigureAiAction: Boolean = false,
     val retryPrompt: String? = null,
+    val classroomQuery: AssistantClassroomQueryResult? = null,
     val courseChanges: List<CourseChangePreviewItem> = emptyList(),
     val selectedCourseChangeIds: Set<String> = emptySet(),
     val appliedCourseChangeIds: Set<String> = emptySet(),
@@ -112,7 +139,8 @@ class AiAssistantViewModel(
     private val timeScheduleRepository: TimeScheduleRepository,
     private val aiConfigRepository: AiConfigRepository,
     private val aiScheduleRecognizer: AiScheduleRecognizer,
-    private val aiScheduleApplier: AiScheduleApplier
+    private val aiScheduleApplier: AiScheduleApplier,
+    private val jwglxtClassroomRepository: JwglxtClassroomRepository
 ) : ViewModel() {
 
     companion object {
@@ -173,6 +201,7 @@ class AiAssistantViewModel(
     val uiState: StateFlow<AiAssistantUiState> = _uiState.asStateFlow()
 
     private var sendJob: Job? = null
+    private val classroomQueryJobs = mutableMapOf<String, Job>()
 
     fun onInputTextChanged(text: String) {
         _uiState.update { it.copy(inputText = text) }
@@ -195,6 +224,8 @@ class AiAssistantViewModel(
     fun clearConversation() {
         sendJob?.cancel()
         sendJob = null
+        classroomQueryJobs.values.forEach { it.cancel() }
+        classroomQueryJobs.clear()
         _uiState.update {
             it.copy(
                 messages = emptyList(),
@@ -286,6 +317,43 @@ class AiAssistantViewModel(
                     allCourses = allCourses,
                     timeSlots = timeSlots
                 )
+
+                if (parsed.intent == AiAssistantIntent.EMPTY_CLASSROOM) {
+                    val resolvedQuery = EmptyClassroomIntentParser.mergeAndResolve(
+                        aiParams = parsed.emptyClassroomParams,
+                        inputText = trimmed,
+                        today = today,
+                        currentWeek = currentWeek,
+                        semesterStartDate = semesterStartDate
+                    )
+                    val replyText = if (parsed.reply.contains("无法") || parsed.reply.contains("不支持")) {
+                        "已为你按以下条件查询教务空教室："
+                    } else {
+                        parsed.reply
+                    }
+                    val messageId = Uuid.random().toString()
+                    val assistantMessage = AssistantChatMessage(
+                        id = messageId,
+                        sender = ChatSender.ASSISTANT,
+                        text = replyText,
+                        classroomQuery = AssistantClassroomQueryResult(
+                            resolvedQuery = resolvedQuery,
+                            status = AssistantClassroomQueryStatus.Loading
+                        )
+                    )
+                    _uiState.update { state ->
+                        state.copy(
+                            messages = state.messages + assistantMessage,
+                            isSending = false
+                        )
+                    }
+                    launchClassroomQuery(
+                        messageId = messageId,
+                        resolvedQuery = resolvedQuery,
+                        force = false
+                    )
+                    return@launch
+                }
 
                 val candidates = AiScheduleEventConverter.expandEvents(
                     parsedEvents = parsed.events,
@@ -478,6 +546,86 @@ class AiAssistantViewModel(
                 }
             }
         }
+    }
+
+    fun retryClassroomQuery(messageId: String) {
+        val target = _uiState.value.messages.firstOrNull { it.id == messageId } ?: return
+        val query = target.classroomQuery?.resolvedQuery ?: return
+        launchClassroomQuery(
+            messageId = messageId,
+            resolvedQuery = query,
+            force = true
+        )
+    }
+
+    private fun launchClassroomQuery(
+        messageId: String,
+        resolvedQuery: ResolvedEmptyClassroomQuery,
+        force: Boolean
+    ) {
+        classroomQueryJobs[messageId]?.cancel()
+        updateMessage(messageId) { msg ->
+            msg.copy(
+                classroomQuery = AssistantClassroomQueryResult(
+                    resolvedQuery = resolvedQuery,
+                    status = AssistantClassroomQueryStatus.Loading
+                )
+            )
+        }
+        val job = viewModelScope.launch {
+            try {
+                val favoriteIds = runCatching {
+                    appSettingsRepository.getFavoriteClassroomIds().first()
+                }.getOrDefault(emptySet())
+                val fetched = jwglxtClassroomRepository.queryClassrooms(
+                    query = resolvedQuery.classroomQuery,
+                    onlyBorrowable = resolvedQuery.onlyBorrowable,
+                    favoriteIds = favoriteIds,
+                    force = force
+                )
+                val sorted = fetched.classrooms.sortedWith(
+                    compareByDescending<JwglxtClassroom> { isClassroomFavorite(it, favoriteIds) }
+                        .thenByDescending { it.borrowable }
+                        .thenBy { it.building }
+                        .thenBy { it.name }
+                )
+                updateMessage(messageId) { msg ->
+                    msg.copy(
+                        classroomQuery = AssistantClassroomQueryResult(
+                            resolvedQuery = resolvedQuery,
+                            status = AssistantClassroomQueryStatus.Success(
+                                classrooms = sorted,
+                                totalCount = sorted.size,
+                                borrowableCount = sorted.count { it.borrowable }
+                            )
+                        )
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                val needsLogin = jwglxtClassroomRepository.isAuthRequiredError(e)
+                val message = if (needsLogin) {
+                    "教务系统未登录或 WebVPN 会话已失效，请前往「教务」页登录后重试。"
+                } else {
+                    e.message?.takeIf { it.isNotBlank() } ?: "查询空教室失败，请检查网络后重试"
+                }
+                updateMessage(messageId) { msg ->
+                    msg.copy(
+                        classroomQuery = AssistantClassroomQueryResult(
+                            resolvedQuery = resolvedQuery,
+                            status = AssistantClassroomQueryStatus.Error(
+                                message = message,
+                                needsJwglxtLogin = needsLogin
+                            )
+                        )
+                    )
+                }
+            } finally {
+                classroomQueryJobs.remove(messageId)
+            }
+        }
+        classroomQueryJobs[messageId] = job
     }
 
     private fun updateMessage(

@@ -208,4 +208,68 @@ class AiAssistantResponseParserTest {
         assertEquals(CourseChangeAction.RESCHEDULE, refinedNotice.courseChanges.single().action)
         assertTrue(refinedNotice.events.isEmpty())
     }
+
+    @Test
+    fun parsesEmptyClassroomIntentAndParamsWhilePreservingBackwardCompatibility() {
+        val raw = """
+            {
+              "intent": "EMPTY_CLASSROOM",
+              "reply": "正在为你查询仙林校区明天第3-4节空教室。",
+              "emptyClassroomQuery": {
+                "date": "2026-12-25",
+                "week": 16,
+                "weekday": 5,
+                "period": "MORNING",
+                "startSection": 3,
+                "endSection": 4,
+                "campus": "仙林",
+                "building": "教4",
+                "minSeats": 60,
+                "onlyBorrowable": true
+              },
+              "events": [],
+              "courseChanges": []
+            }
+        """.trimIndent()
+
+        val parsed = AiAssistantResponseParser.parseOrThrow(raw)
+        assertEquals(AiAssistantIntent.EMPTY_CLASSROOM, parsed.intent)
+        assertEquals("正在为你查询仙林校区明天第3-4节空教室。", parsed.reply)
+        val params = parsed.emptyClassroomParams!!
+        assertEquals(LocalDate(2026, 12, 25), params.date)
+        assertEquals(16, params.week)
+        assertEquals(5, params.weekday)
+        assertEquals(ClassroomDayPeriod.MORNING, params.period)
+        assertEquals(3, params.startSection)
+        assertEquals(4, params.endSection)
+        assertEquals("仙林", params.campus)
+        assertEquals("教4", params.building)
+        assertEquals(60, params.minSeats)
+        assertEquals(true, params.onlyBorrowable)
+        assertTrue(parsed.events.isEmpty())
+        assertTrue(parsed.courseChanges.isEmpty())
+    }
+
+    @Test
+    fun refineAssistantFallsBackToEmptyClassroomIntentWithoutGeneratingScheduleProposals() {
+        val today = LocalDate(2026, 12, 24)
+        val semesterStart = LocalDate(2026, 9, 7)
+        val parsed = AiAssistantParsedResponse(
+            intent = AiAssistantIntent.CHAT,
+            reply = "我试试帮你查一下。",
+            events = emptyList(),
+            courseChanges = emptyList()
+        )
+        val refined = AiSchedulePostProcessor.refineAssistant(
+            parsed = parsed,
+            inputText = "明天 3-4 节仙林有空教室吗",
+            today = today,
+            semesterStartDate = semesterStart,
+            currentWeek = 16,
+            coursesWithWeeks = emptyList()
+        )
+        assertEquals(AiAssistantIntent.EMPTY_CLASSROOM, refined.intent)
+        assertTrue(refined.events.isEmpty())
+        assertTrue(refined.courseChanges.isEmpty())
+    }
 }

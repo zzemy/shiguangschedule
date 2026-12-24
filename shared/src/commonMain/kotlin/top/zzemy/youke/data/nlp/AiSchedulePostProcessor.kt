@@ -198,6 +198,7 @@ internal object AiSchedulePostProcessor {
 
     /**
      * 对 AI 助手返回的结构化结果做事件与课程变更协调，保留助手的 reply 文案。
+     * 若识别为空教室查询意图（AI 显式返回或确定性兜底命中且无日程/调课提案），仅保留空教室参数而不生成日程变更提案。
      */
     fun refineAssistant(
         parsed: AiAssistantParsedResponse,
@@ -207,6 +208,17 @@ internal object AiSchedulePostProcessor {
         currentWeek: Int?,
         coursesWithWeeks: List<CourseWithWeeks>
     ): AiAssistantParsedResponse {
+        val isDeterministicClassroom = EmptyClassroomIntentParser.isEmptyClassroomQuery(inputText)
+        if (parsed.intent == AiAssistantIntent.EMPTY_CLASSROOM ||
+            (isDeterministicClassroom && parsed.events.isEmpty() && parsed.courseChanges.isEmpty())
+        ) {
+            return parsed.copy(
+                intent = AiAssistantIntent.EMPTY_CLASSROOM,
+                events = emptyList(),
+                courseChanges = emptyList()
+            )
+        }
+
         val refinedSchedule = refineSchedule(
             parsed = AiParsedScheduleResult(
                 events = parsed.events,
