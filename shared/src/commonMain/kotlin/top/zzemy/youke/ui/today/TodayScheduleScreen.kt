@@ -90,6 +90,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.zzemy.youke.Destination
+import top.zzemy.youke.ui.ai.AiAssistantPendingRequest
 import top.zzemy.youke.data.api.exam.ExamImportItem
 import top.zzemy.youke.data.api.exam.ExamMatchState
 import top.zzemy.youke.data.api.exam.IcsExamParser
@@ -535,7 +536,8 @@ fun TodayScheduleScreen(
                 viewModel.updateAddDraft(currentDraft)
                 viewModel.clearAiRecognition()
                 showAddSheet = false
-                onNavigate(Destination.AiSettings)
+                AiAssistantPendingRequest.requestOpenSettings()
+                onNavigate(Destination.AiAssistant)
             }
         )
     }
@@ -574,7 +576,8 @@ fun TodayScheduleScreen(
             onNavigateToAiSettings = {
                 viewModel.clearAiRecognition()
                 editingEvent = null
-                onNavigate(Destination.AiSettings)
+                AiAssistantPendingRequest.requestOpenSettings()
+                onNavigate(Destination.AiAssistant)
             }
         )
     }

@@ -13,15 +13,18 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -88,7 +91,7 @@ import youke.shared.generated.resources.visibility_off_24px
 
 private val TIMEOUT_OPTIONS = listOf(15, 25, 40, 60)
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AiSettingsScreen(
     onBack: () -> Unit,
@@ -97,6 +100,7 @@ fun AiSettingsScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val bottomInsets = WindowInsets.ime.union(WindowInsets.navigationBars)
 
     LaunchedEffect(state.feedbackMessage) {
         val msg = state.feedbackMessage ?: return@LaunchedEffect
@@ -108,11 +112,12 @@ fun AiSettingsScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
                 title = {
                     Text(
-                        text = "AI 智能识别设置",
+                        text = "AI 设置",
                         fontWeight = FontWeight.Bold
                     )
                 },
@@ -126,78 +131,60 @@ fun AiSettingsScreen(
                 }
             )
         },
-        snackbarHost = { YouKeSnackbarHost(hostState = snackbarHostState) },
-        bottomBar = {
-            Surface(
-                tonalElevation = YouKeElevation.none,
-                shadowElevation = YouKeElevation.none,
-                color = MaterialTheme.colorScheme.surface
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .imePadding()
-                        .navigationBarsPadding()
-                ) {
-                    HorizontalDivider(
-                        thickness = YouKeStroke.hairline,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = YouKeSpacing.pageHorizontal, vertical = YouKeSpacing.md),
-                        horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
-                    ) {
-                        OutlinedButton(
-                            onClick = viewModel::testConnection,
-                            enabled = !state.isTesting && !state.isSaving,
-                            shape = RoundedCornerShape(YouKeRadius.button),
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 48.dp)
-                        ) {
-                            if (state.isTesting) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("测试中…")
-                            } else {
-                                Text("测试连接", fontWeight = FontWeight.Medium)
-                            }
-                        }
-
-                        Button(
-                            onClick = viewModel::saveConfig,
-                            enabled = !state.isSaving && !state.isTesting,
-                            shape = RoundedCornerShape(YouKeRadius.button),
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 48.dp)
-                        ) {
-                            if (state.isSaving) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("保存中…")
-                            } else {
-                                Text("保存设置", fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                }
-            }
+        snackbarHost = {
+            YouKeSnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.windowInsetsPadding(bottomInsets)
+            )
         }
     ) { padding ->
-        Column(
+        AiSettingsContent(
+            state = state,
+            onEnabledChanged = viewModel::onEnabledChanged,
+            onWifiOnlyChanged = viewModel::onWifiOnlyChanged,
+            onPresetSelected = viewModel::onPresetSelected,
+            onBaseUrlChanged = viewModel::onBaseUrlChanged,
+            onModelChanged = viewModel::onModelChanged,
+            onApiKeyInputChanged = viewModel::onApiKeyInputChanged,
+            onClearApiKey = viewModel::clearApiKey,
+            onTimeoutSecondsChanged = viewModel::onTimeoutSecondsChanged,
+            onTestConnection = viewModel::testConnection,
+            onSaveConfig = viewModel::saveConfig,
+            onOpenAssistant = onOpenAssistant,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
+                .padding(top = padding.calculateTopPadding())
+                .windowInsetsPadding(bottomInsets)
+        )
+    }
+}
+
+/**
+ * 可复用的 AI 配置表单与底部操作栏内容（不含外层 Scaffold 顶栏），
+ * 供 AI 助手页内切换视图与兼容独立设置路由共同复用。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AiSettingsContent(
+    state: AiSettingsUiState,
+    onEnabledChanged: (Boolean) -> Unit,
+    onWifiOnlyChanged: (Boolean) -> Unit,
+    onPresetSelected: (AiProviderPreset) -> Unit,
+    onBaseUrlChanged: (String) -> Unit,
+    onModelChanged: (String) -> Unit,
+    onApiKeyInputChanged: (String) -> Unit,
+    onClearApiKey: () -> Unit,
+    onTimeoutSecondsChanged: (Int) -> Unit,
+    onTestConnection: () -> Unit,
+    onSaveConfig: () -> Unit,
+    modifier: Modifier = Modifier,
+    onOpenAssistant: (() -> Unit)? = null
+) {
+    Column(modifier = modifier) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
                 .padding(horizontal = YouKeSpacing.pageHorizontal)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(YouKeSpacing.sectionGap)
@@ -276,7 +263,7 @@ fun AiSettingsScreen(
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 52.dp)
                         .clip(RoundedCornerShape(YouKeRadius.control))
-                        .clickable { viewModel.onEnabledChanged(!state.enabled) }
+                        .clickable { onEnabledChanged(!state.enabled) }
                         .padding(vertical = YouKeSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -299,7 +286,7 @@ fun AiSettingsScreen(
                     }
                     Switch(
                         checked = state.enabled,
-                        onCheckedChange = viewModel::onEnabledChanged
+                        onCheckedChange = onEnabledChanged
                     )
                 }
 
@@ -312,7 +299,7 @@ fun AiSettingsScreen(
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 52.dp)
                             .clip(RoundedCornerShape(YouKeRadius.control))
-                            .clickable { viewModel.onWifiOnlyChanged(!state.wifiOnly) }
+                            .clickable { onWifiOnlyChanged(!state.wifiOnly) }
                             .padding(vertical = YouKeSpacing.sm),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -335,7 +322,7 @@ fun AiSettingsScreen(
                         }
                         Switch(
                             checked = state.wifiOnly,
-                            onCheckedChange = viewModel::onWifiOnlyChanged
+                            onCheckedChange = onWifiOnlyChanged
                         )
                     }
                 }
@@ -358,7 +345,7 @@ fun AiSettingsScreen(
                             AiProviderPreset.entries.forEach { preset ->
                                 FilterChip(
                                     selected = state.selectedPreset == preset,
-                                    onClick = { viewModel.onPresetSelected(preset) },
+                                    onClick = { onPresetSelected(preset) },
                                     label = { Text(preset.displayName, maxLines = 1, softWrap = false) }
                                 )
                             }
@@ -367,7 +354,7 @@ fun AiSettingsScreen(
 
                     OutlinedTextField(
                         value = state.baseUrl,
-                        onValueChange = viewModel::onBaseUrlChanged,
+                        onValueChange = onBaseUrlChanged,
                         label = { Text("Base URL") },
                         placeholder = { Text("https://api.openai.com/v1") },
                         singleLine = true,
@@ -381,7 +368,7 @@ fun AiSettingsScreen(
 
                     OutlinedTextField(
                         value = state.model,
-                        onValueChange = viewModel::onModelChanged,
+                        onValueChange = onModelChanged,
                         label = { Text("模型名称") },
                         placeholder = { Text("gpt-4o-mini") },
                         singleLine = true,
@@ -394,7 +381,7 @@ fun AiSettingsScreen(
 
                         OutlinedTextField(
                             value = state.apiKeyInput,
-                            onValueChange = viewModel::onApiKeyInputChanged,
+                            onValueChange = onApiKeyInputChanged,
                             label = { Text("API Key") },
                             placeholder = {
                                 Text(
@@ -446,7 +433,7 @@ fun AiSettingsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.End
                             ) {
-                                TextButton(onClick = viewModel::clearApiKey) {
+                                TextButton(onClick = onClearApiKey) {
                                     Text("清除已保存密钥", color = MaterialTheme.colorScheme.error)
                                 }
                             }
@@ -466,7 +453,7 @@ fun AiSettingsScreen(
                             TIMEOUT_OPTIONS.forEach { seconds ->
                                 FilterChip(
                                     selected = state.timeoutSeconds == seconds,
-                                    onClick = { viewModel.onTimeoutSecondsChanged(seconds) },
+                                    onClick = { onTimeoutSecondsChanged(seconds) },
                                     label = { Text("${seconds}s", maxLines = 1, softWrap = false) }
                                 )
                             }
@@ -580,6 +567,66 @@ fun AiSettingsScreen(
             }
 
             Spacer(modifier = Modifier.height(YouKeSpacing.md))
+        }
+
+        Surface(
+            tonalElevation = YouKeElevation.none,
+            shadowElevation = YouKeElevation.none,
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                HorizontalDivider(
+                    thickness = YouKeStroke.hairline,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = YouKeStroke.borderAlpha)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = YouKeSpacing.pageHorizontal, vertical = YouKeSpacing.sm),
+                    horizontalArrangement = Arrangement.spacedBy(YouKeSpacing.md)
+                ) {
+                    OutlinedButton(
+                        onClick = onTestConnection,
+                        enabled = !state.isTesting && !state.isSaving,
+                        shape = RoundedCornerShape(YouKeRadius.button),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 46.dp)
+                    ) {
+                        if (state.isTesting) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("测试中…")
+                        } else {
+                            Text("测试连接", fontWeight = FontWeight.Medium)
+                        }
+                    }
+
+                    Button(
+                        onClick = onSaveConfig,
+                        enabled = !state.isSaving && !state.isTesting,
+                        shape = RoundedCornerShape(YouKeRadius.button),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 46.dp)
+                    ) {
+                        if (state.isSaving) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("保存中…")
+                        } else {
+                            Text("保存设置", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
         }
     }
 }

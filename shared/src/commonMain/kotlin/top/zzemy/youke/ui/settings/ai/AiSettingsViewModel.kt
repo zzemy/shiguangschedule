@@ -5,7 +5,9 @@ import androidx.lifecycle.viewModelScope
 import top.zzemy.youke.data.api.ai.OpenAiCompatibleClient
 import top.zzemy.youke.data.model.AiConfig
 import top.zzemy.youke.data.repository.AiConfigRepository
+import top.zzemy.youke.data.repository.AiConfigSnapshot
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -70,31 +72,29 @@ class AiSettingsViewModel(
     private val openAiCompatibleClient: OpenAiCompatibleClient
 ) : ViewModel() {
 
+    internal companion object {
+        internal var testScopeProvider: (() -> CoroutineScope)? = null
+    }
+
+    private val activeScope: CoroutineScope = testScopeProvider?.invoke() ?: viewModelScope
+
     private val _uiState = MutableStateFlow(AiSettingsUiState())
     val uiState: StateFlow<AiSettingsUiState> = _uiState.asStateFlow()
 
     private var savedDecryptedKey: String = ""
+    private var latestSnapshot: AiConfigSnapshot? = null
     private var hasLoadedInitialConfig = false
     private var testJob: Job? = null
 
     init {
-        viewModelScope.launch {
+        activeScope.launch {
             aiConfigRepository.snapshotFlow.collectLatest { snapshot ->
+                latestSnapshot = snapshot
                 savedDecryptedKey = snapshot.config.apiKey
                 _uiState.update { current ->
                     if (!hasLoadedInitialConfig) {
                         hasLoadedInitialConfig = true
-                        current.copy(
-                            enabled = snapshot.config.enabled,
-                            baseUrl = snapshot.config.baseUrl,
-                            model = snapshot.config.model,
-                            hasSavedApiKey = snapshot.hasSavedApiKey,
-                            apiKeyHint = snapshot.apiKeyHint,
-                            decryptionError = snapshot.decryptionError,
-                            wifiOnly = snapshot.config.wifiOnly,
-                            timeoutSeconds = snapshot.config.timeoutSeconds,
-                            selectedPreset = AiProviderPreset.match(snapshot.config.baseUrl)
-                        )
+                        current.applySnapshot(snapshot)
                     } else {
                         current.copy(
                             hasSavedApiKey = snapshot.hasSavedApiKey,
@@ -106,6 +106,55 @@ class AiSettingsViewModel(
             }
         }
     }
+
+    /**
+     * 将表单草稿重置为最近一次已持久化保存的配置，避免重新打开页内设置时残留未保存编辑。
+     */
+    fun resetDraftToSaved() {
+        testJob?.cancel()
+        testJob = null
+        val snapshot = latestSnapshot
+        if (snapshot != null) {
+            savedDecryptedKey = snapshot.config.apiKey
+            _uiState.update { current ->
+                current.applySnapshot(snapshot).copy(
+                    apiKeyInput = "",
+                    isTesting = false,
+                    testResult = AiTestResult.Idle,
+                    feedbackMessage = null,
+                    isFeedbackError = false
+                )
+            }
+        } else {
+            activeScope.launch {
+                val fetched = aiConfigRepository.getSnapshot()
+                latestSnapshot = fetched
+                savedDecryptedKey = fetched.config.apiKey
+                hasLoadedInitialConfig = true
+                _uiState.update { current ->
+                    current.applySnapshot(fetched).copy(
+                        apiKeyInput = "",
+                        isTesting = false,
+                        testResult = AiTestResult.Idle,
+                        feedbackMessage = null,
+                        isFeedbackError = false
+                    )
+                }
+            }
+        }
+    }
+
+    private fun AiSettingsUiState.applySnapshot(snapshot: AiConfigSnapshot): AiSettingsUiState = copy(
+        enabled = snapshot.config.enabled,
+        baseUrl = snapshot.config.baseUrl,
+        model = snapshot.config.model,
+        hasSavedApiKey = snapshot.hasSavedApiKey,
+        apiKeyHint = snapshot.apiKeyHint,
+        decryptionError = snapshot.decryptionError,
+        wifiOnly = snapshot.config.wifiOnly,
+        timeoutSeconds = snapshot.config.timeoutSeconds,
+        selectedPreset = AiProviderPreset.match(snapshot.config.baseUrl)
+    )
 
     fun onEnabledChanged(enabled: Boolean) {
         _uiState.update { it.copy(enabled = enabled) }
@@ -178,7 +227,7 @@ class AiSettingsViewModel(
             return
         }
 
-        viewModelScope.launch {
+        activeScope.launch {
             _uiState.update { it.copy(isSaving = true) }
             val result = aiConfigRepository.saveConfig(
                 enabled = current.enabled,
@@ -215,7 +264,7 @@ class AiSettingsViewModel(
     }
 
     fun clearApiKey() {
-        viewModelScope.launch {
+        activeScope.launch {
             aiConfigRepository.clearApiKey()
             savedDecryptedKey = ""
             _uiState.update {
@@ -258,7 +307,7 @@ class AiSettingsViewModel(
             return
         }
 
-        testJob = viewModelScope.launch {
+        testJob = activeScope.launch {
             _uiState.update { it.copy(isTesting = true, testResult = AiTestResult.Idle) }
             try {
                 val result = openAiCompatibleClient.testConnection(candidateConfig)

@@ -93,6 +93,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import top.zzemy.youke.Destination
+import top.zzemy.youke.ui.ai.AiAssistantPendingRequest
 import top.zzemy.youke.data.api.exam.ExamDiff
 import top.zzemy.youke.data.api.exam.ExamImportItem
 import top.zzemy.youke.data.api.exam.ExamMatchState
@@ -897,7 +898,8 @@ fun ExamCenterScreen(
                                     onAnalyzeClick = {
                                         if (filteredGrades.isEmpty()) return@AiGradeAnalysisEntryCard
                                         if (!aiAvailability.isReady) {
-                                            onNavigate(Destination.AiSettings)
+                                            AiAssistantPendingRequest.requestOpenSettings()
+                                            onNavigate(Destination.AiAssistant)
                                         } else if (!aiAvailability.privacyAcknowledged) {
                                             showGradeAnalysisPrivacyDialog = true
                                         } else {
@@ -907,7 +909,10 @@ fun ExamCenterScreen(
                                             )
                                         }
                                     },
-                                    onConfigureAiClick = { onNavigate(Destination.AiSettings) }
+                                    onConfigureAiClick = {
+                                        AiAssistantPendingRequest.requestOpenSettings()
+                                        onNavigate(Destination.AiAssistant)
+                                    }
                                 )
                             }
                         }
@@ -1312,7 +1317,8 @@ fun ExamCenterScreen(
             },
             onConfigureAi = {
                 viewModel.dismissGradeAnalysis()
-                onNavigate(Destination.AiSettings)
+                AiAssistantPendingRequest.requestOpenSettings()
+                onNavigate(Destination.AiAssistant)
             },
             onDismissRequest = viewModel::dismissGradeAnalysis
         )

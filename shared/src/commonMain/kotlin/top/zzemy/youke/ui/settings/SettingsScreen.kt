@@ -52,7 +52,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import top.zzemy.youke.Destination
-import top.zzemy.youke.data.model.AiConfig
 import top.zzemy.youke.ui.components.NativeNumberPicker
 import top.zzemy.youke.ui.components.SectionHeader
 import top.zzemy.youke.ui.components.YouKeLeadingIcon
@@ -75,7 +74,6 @@ import youke.shared.generated.resources.Res
 import youke.shared.generated.resources.action_cancel
 import youke.shared.generated.resources.action_confirm
 import youke.shared.generated.resources.archive_24px
-import youke.shared.generated.resources.auto_awesome_24px
 import youke.shared.generated.resources.calendar_month_24px
 import youke.shared.generated.resources.calendar_today_24px
 import youke.shared.generated.resources.chevron_right_24px
@@ -228,7 +226,6 @@ fun SettingsScreen(
                 }
                 item {
                     AdvancedSettingsSection(
-                        aiConfig = uiState.aiConfig,
                         onNavigate = onNavigate
                     )
                 }
@@ -441,15 +438,9 @@ private fun GeneralSettingsSection(
  */
 @Composable
 private fun AdvancedSettingsSection(
-    aiConfig: AiConfig,
     onNavigate: (Destination) -> Unit
 ) {
     var showWidgetGuideDialog by remember { mutableStateOf(false) }
-    val aiStatusText = when {
-        !aiConfig.enabled -> "未开启"
-        !aiConfig.isConfigured -> "未配置密钥"
-        else -> "已启用 · ${aiConfig.model}"
-    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -534,13 +525,6 @@ private fun AdvancedSettingsSection(
                     title = stringResource(Res.string.holiday_management_title),
                     subtitle = stringResource(Res.string.holiday_management_desc),
                     onClick = { onNavigate(Destination.HolidayManagement) }
-                )
-                SettingGroupDivider()
-                SettingItem(
-                    leadingIcon = vectorResource(Res.drawable.auto_awesome_24px),
-                    title = "AI 智能识别",
-                    subtitle = aiStatusText,
-                    onClick = { onNavigate(Destination.AiSettings) }
                 )
                 SettingGroupDivider()
                 SettingItem(

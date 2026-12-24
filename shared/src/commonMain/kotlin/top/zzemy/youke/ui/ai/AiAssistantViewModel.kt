@@ -183,6 +183,16 @@ data class AiAssistantUiState(
     val feedbackMessage: String? = null
 )
 
+internal fun top.zzemy.youke.data.repository.AiConfigSnapshot.toAvailabilityState(): AiAvailabilityState =
+    AiAvailabilityState(
+        isEnabled = config.enabled,
+        isConfigured = config.isConfigured && !decryptionError,
+        isReady = config.isReady && !decryptionError,
+        decryptionError = decryptionError,
+        privacyAcknowledged = privacyAcknowledged,
+        modelName = config.model
+    )
+
 @OptIn(ExperimentalUuidApi::class, ExperimentalCoroutinesApi::class)
 @KoinViewModel
 class AiAssistantViewModel(
@@ -202,16 +212,7 @@ class AiAssistantViewModel(
     }
 
     val aiAvailability: StateFlow<AiAvailabilityState> = aiConfigRepository.snapshotFlow
-        .map { snapshot ->
-            AiAvailabilityState(
-                isEnabled = snapshot.config.enabled,
-                isConfigured = snapshot.config.isConfigured && !snapshot.decryptionError,
-                isReady = snapshot.config.isReady && !snapshot.decryptionError,
-                decryptionError = snapshot.decryptionError,
-                privacyAcknowledged = snapshot.privacyAcknowledged,
-                modelName = snapshot.config.model
-            )
-        }
+        .map { it.toAvailabilityState() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AiAvailabilityState())
 
     val contextSummary: StateFlow<AssistantContextSummary> = appSettingsRepository.getAppSettings()

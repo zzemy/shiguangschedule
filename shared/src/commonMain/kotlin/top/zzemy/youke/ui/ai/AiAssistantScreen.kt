@@ -1,7 +1,14 @@
 package top.zzemy.youke.ui.ai
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -72,6 +79,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,10 +87,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import top.zzemy.youke.Destination
 import top.zzemy.youke.data.api.exam.JwglxtClassroom
 import top.zzemy.youke.data.nlp.AiScheduleCandidate
@@ -93,6 +105,8 @@ import top.zzemy.youke.ui.components.ErrorCard
 import top.zzemy.youke.ui.components.StatusBadge
 import top.zzemy.youke.ui.components.StatusPlaceholder
 import top.zzemy.youke.ui.components.YouKeSnackbarHost
+import top.zzemy.youke.ui.settings.ai.AiSettingsContent
+import top.zzemy.youke.ui.settings.ai.AiSettingsViewModel
 import top.zzemy.youke.ui.theme.YouKeElevation
 import top.zzemy.youke.ui.theme.YouKeRadius
 import top.zzemy.youke.ui.theme.YouKeSpacing
@@ -113,6 +127,7 @@ import youke.shared.generated.resources.image_24px
 import youke.shared.generated.resources.search_24px
 import youke.shared.generated.resources.send_24px
 import youke.shared.generated.resources.title_ai_assistant
+import youke.shared.generated.resources.tune_24px
 
 private data class QuickPromptItem(
     val label: String,
@@ -143,22 +158,66 @@ private val QUICK_PROMPTS = listOf(
     )
 )
 
+/** 从其它页面跳转到 AI 页时，请求直接打开页内「AI 设置」视图。 */
+internal object AiAssistantPendingRequest {
+    var openSettings by mutableStateOf(false)
+
+    fun requestOpenSettings() {
+        openSettings = true
+    }
+
+    fun consumeOpenSettings(): Boolean {
+        if (!openSettings) return false
+        openSettings = false
+        return true
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AiAssistantScreen(
     onNavigate: (Destination) -> Unit,
     onBack: () -> Unit,
-    viewModel: AiAssistantViewModel = koinViewModel()
+    viewModel: AiAssistantViewModel = koinViewModel(),
+    settingsViewModel: AiSettingsViewModel = koinViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val aiAvailability by viewModel.aiAvailability.collectAsState()
     val contextSummary by viewModel.contextSummary.collectAsState()
+    val settingsState by settingsViewModel.uiState.collectAsState()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
+    val focusManager = LocalFocusManager.current
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     var pendingSendOverride by remember { mutableStateOf<String?>(null) }
     var hasPendingSendRequest by remember { mutableStateOf(false) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
+
+    val openSettings: () -> Unit = {
+        focusManager.clearFocus()
+        settingsViewModel.resetDraftToSaved()
+        showSettings = true
+    }
+
+    val closeSettings: () -> Unit = {
+        focusManager.clearFocus()
+        settingsViewModel.consumeFeedbackMessage()
+        showSettings = false
+    }
+
+    val navEventState = rememberNavigationEventState(currentInfo = NavigationEventInfo.None)
+    NavigationBackHandler(
+        state = navEventState,
+        isBackEnabled = showSettings,
+        onBackCompleted = { closeSettings() }
+    )
+
+    LaunchedEffect(AiAssistantPendingRequest.openSettings) {
+        if (AiAssistantPendingRequest.consumeOpenSettings()) {
+            openSettings()
+        }
+    }
 
     val aiImagePicker = rememberAiImagePicker(
         onImagePicked = viewModel::onImageSelected,
@@ -180,10 +239,18 @@ fun AiAssistantScreen(
         viewModel.consumeFeedbackMessage()
     }
 
-    LaunchedEffect(uiState.messages.size, uiState.isSending, isImeVisible) {
-        val totalItems = uiState.messages.size + 1 + (if (uiState.isSending) 1 else 0)
-        if (totalItems > 1) {
-            listState.animateScrollToItem(totalItems - 1)
+    LaunchedEffect(settingsState.feedbackMessage) {
+        val msg = settingsState.feedbackMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
+        settingsViewModel.consumeFeedbackMessage()
+    }
+
+    LaunchedEffect(uiState.messages.size, uiState.isSending, isImeVisible, showSettings) {
+        if (!showSettings) {
+            val totalItems = uiState.messages.size + 1 + (if (uiState.isSending) 1 else 0)
+            if (totalItems > 1) {
+                listState.animateScrollToItem(totalItems - 1)
+            }
         }
     }
 
@@ -212,25 +279,41 @@ fun AiAssistantScreen(
         topBar = {
             CenterAlignedTopAppBar(
                 title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            painter = painterResource(Res.drawable.auto_awesome_24px),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Text(
-                            text = stringResource(Res.string.title_ai_assistant),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
+                    AnimatedContent(
+                        targetState = showSettings,
+                        transitionSpec = {
+                            fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                        },
+                        label = "ai_topbar_title"
+                    ) { inSettings ->
+                        if (inSettings) {
+                            Text(
+                                text = "AI 设置",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(Res.drawable.auto_awesome_24px),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = stringResource(Res.string.title_ai_assistant),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = { if (showSettings) closeSettings() else onBack() }) {
                         Icon(
                             imageVector = vectorResource(Res.drawable.arrow_back_24px),
                             contentDescription = stringResource(Res.string.a11y_back)
@@ -238,11 +321,20 @@ fun AiAssistantScreen(
                     }
                 },
                 actions = {
-                    if (uiState.messages.isNotEmpty()) {
-                        IconButton(onClick = viewModel::clearConversation) {
+                    if (!showSettings) {
+                        if (uiState.messages.isNotEmpty()) {
+                            IconButton(onClick = viewModel::clearConversation) {
+                                Icon(
+                                    painter = painterResource(Res.drawable.delete_24px),
+                                    contentDescription = "清空对话",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        IconButton(onClick = openSettings) {
                             Icon(
-                                painter = painterResource(Res.drawable.delete_24px),
-                                contentDescription = "清空对话",
+                                painter = painterResource(Res.drawable.tune_24px),
+                                contentDescription = "AI 设置",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -252,62 +344,90 @@ fun AiAssistantScreen(
             )
         }
     ) { innerPadding ->
-        Column(
+        AnimatedContent(
+            targetState = showSettings,
+            transitionSpec = {
+                if (targetState) {
+                    (slideInHorizontally(tween(240)) { it / 4 } + fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(tween(200)) { -it / 6 } + fadeOut(tween(180)))
+                } else {
+                    (slideInHorizontally(tween(240)) { -it / 6 } + fadeIn(tween(220))) togetherWith
+                        (slideOutHorizontally(tween(200)) { it / 4 } + fadeOut(tween(180)))
+                }
+            },
+            label = "ai_tab_content",
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = innerPadding.calculateTopPadding())
                 .windowInsetsPadding(contentBottomInsets)
-        ) {
-            AnimatedVisibility(visible = !aiAvailability.isReady) {
-                AiUnavailableBanner(
-                    aiAvailability = aiAvailability,
-                    onConfigureAi = { onNavigate(Destination.AiSettings) },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+        ) { inSettings ->
+            if (inSettings) {
+                AiSettingsContent(
+                    state = settingsState,
+                    onEnabledChanged = settingsViewModel::onEnabledChanged,
+                    onWifiOnlyChanged = settingsViewModel::onWifiOnlyChanged,
+                    onPresetSelected = settingsViewModel::onPresetSelected,
+                    onBaseUrlChanged = settingsViewModel::onBaseUrlChanged,
+                    onModelChanged = settingsViewModel::onModelChanged,
+                    onApiKeyInputChanged = settingsViewModel::onApiKeyInputChanged,
+                    onClearApiKey = settingsViewModel::clearApiKey,
+                    onTimeoutSecondsChanged = settingsViewModel::onTimeoutSecondsChanged,
+                    onTestConnection = settingsViewModel::testConnection,
+                    onSaveConfig = settingsViewModel::saveConfig,
+                    modifier = Modifier.fillMaxSize()
                 )
-            }
-
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                item(key = "welcome_card") {
-                    AssistantWelcomeCard(summary = contextSummary)
-                }
-
-                items(
-                    items = uiState.messages,
-                    key = { it.id }
-                ) { message ->
-                    when (message.sender) {
-                        ChatSender.USER -> UserChatBubble(message = message)
-                        ChatSender.ASSISTANT -> AssistantChatBubble(
-                            message = message,
-                            onConfigureAi = { onNavigate(Destination.AiSettings) },
-                            onGoToExamCenter = { onNavigate(Destination.ExamCenter) },
-                            onRetry = { prompt -> dispatchSend(prompt) },
-                            onRetryClassroomQuery = { viewModel.retryClassroomQuery(message.id) },
-                            onToggleCourseChange = { changeId ->
-                                viewModel.toggleCourseChangeSelected(message.id, changeId)
-                            },
-                            onToggleEvent = { eventId ->
-                                viewModel.toggleEventSelected(message.id, eventId)
-                            },
-                            onToggleSelectAll = { viewModel.toggleSelectAll(message.id) },
-                            onApplySelected = { viewModel.applyMessageSelections(message.id) }
+            } else {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    AnimatedVisibility(visible = !aiAvailability.isReady) {
+                        AiUnavailableBanner(
+                            aiAvailability = aiAvailability,
+                            onConfigureAi = openSettings,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                         )
                     }
-                }
 
-                if (uiState.isSending) {
-                    item(key = "typing_indicator") {
-                        AssistantTypingBubble(modelName = aiAvailability.modelName)
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        item(key = "welcome_card") {
+                            AssistantWelcomeCard(summary = contextSummary)
+                        }
+
+                        items(
+                            items = uiState.messages,
+                            key = { it.id }
+                        ) { message ->
+                            when (message.sender) {
+                                ChatSender.USER -> UserChatBubble(message = message)
+                                ChatSender.ASSISTANT -> AssistantChatBubble(
+                                    message = message,
+                                    onConfigureAi = openSettings,
+                                    onGoToExamCenter = { onNavigate(Destination.ExamCenter) },
+                                    onRetry = { prompt -> dispatchSend(prompt) },
+                                    onRetryClassroomQuery = { viewModel.retryClassroomQuery(message.id) },
+                                    onToggleCourseChange = { changeId ->
+                                        viewModel.toggleCourseChangeSelected(message.id, changeId)
+                                    },
+                                    onToggleEvent = { eventId ->
+                                        viewModel.toggleEventSelected(message.id, eventId)
+                                    },
+                                    onToggleSelectAll = { viewModel.toggleSelectAll(message.id) },
+                                    onApplySelected = { viewModel.applyMessageSelections(message.id) }
+                                )
+                            }
+                        }
+
+                        if (uiState.isSending) {
+                            item(key = "typing_indicator") {
+                                AssistantTypingBubble(modelName = aiAvailability.modelName)
+                            }
+                        }
                     }
-                }
-            }
 
             QuickPromptChipsRow(
                 enabled = !uiState.isSending,
@@ -475,6 +595,8 @@ fun AiAssistantScreen(
                             }
                         }
                     }
+                }
+            }
                 }
             }
         }

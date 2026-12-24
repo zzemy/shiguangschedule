@@ -5,11 +5,9 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import top.zzemy.youke.data.db.main.CourseTableConfig
-import top.zzemy.youke.data.model.AiConfig
 import top.zzemy.youke.data.model.AppSettingsModel
 import top.zzemy.youke.data.model.AppThemeMode
 import top.zzemy.youke.data.model.StartScreen
-import top.zzemy.youke.data.repository.AiConfigRepository
 import top.zzemy.youke.data.repository.AppSettingsRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
@@ -34,14 +32,12 @@ data class SettingsUiState(
     val appSettings: AppSettingsModel = AppSettingsModel(),
     val courseConfig: CourseTableConfig? = null,
     val currentWeek: Int? = null,
-    val aiConfig: AiConfig = AiConfig(),
     val isReady: Boolean = false
 )
 
 @KoinViewModel
 class SettingsViewModel(
-    private val appSettingsRepository: AppSettingsRepository,
-    private val aiConfigRepository: AiConfigRepository
+    private val appSettingsRepository: AppSettingsRepository
 ) : ViewModel() {
 
     // 1. 基础配置流 (DataStore)
@@ -61,9 +57,8 @@ class SettingsViewModel(
      */
     val uiState: StateFlow<SettingsUiState> = combine(
         appSettingsFlow,
-        courseTableConfigFlow,
-        aiConfigRepository.configFlow
-    ) { settings, config, aiConfig ->
+        courseTableConfigFlow
+    ) { settings, config ->
         val week = if (config != null) {
             val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date
             val rawWeek = appSettingsRepository.getWeekIndexAtDate(
@@ -78,7 +73,6 @@ class SettingsViewModel(
             appSettings = settings,
             courseConfig = config,
             currentWeek = week,
-            aiConfig = aiConfig,
             isReady = true
         )
     }.stateIn(
